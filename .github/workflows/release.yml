@@ -178,10 +178,10 @@ jobs:
           if [ "${status}" -eq 0 ]; then
             exit 0
           fi
-          node -e '
-            const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))
+          node - "$RUNNER_TEMP/release/derive.json" <<'NODE' || true
+            const r = JSON.parse(require("node:fs").readFileSync(process.argv[2], "utf8"))
             for (const item of r.refusals ?? []) console.log(`  ${item.code}: ${item.message}`)
-          ' "$RUNNER_TEMP/release/derive.json" || true
+          NODE
           echo "REFUSED=1" >> "$GITHUB_ENV"
           echo "::warning::${PACKAGE} refused at derivation; skipping it, the other packages carry on"
 
