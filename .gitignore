@@ -2,6 +2,8 @@ node_modules/
 *.log
 .DS_Store
 dist/
+# Exception: oc-plugin-view ships compiled dist; check:dist verifies it against the build
+!packages/oc-plugin-view/dist/
 *.tgz
 coverage/
 target/
