@@ -17,6 +17,11 @@ const test = require('node:test');
 
 const craft = require('../lib/craft.js');
 const sources = require('../lib/sources.js');
+const PKG = require('../package.json');
+
+// The release rewrites the manifest version in the runner, so the expected
+// CLI output comes from that cell rather than from a literal in this file.
+const VERSION_LINE = new RegExp(`^${PKG.version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\r?\\n$`);
 
 const PACKAGE_DIR = path.join(__dirname, '..');
 const BIN = path.join(PACKAGE_DIR, 'bin', 'rea-shim.js');
@@ -332,7 +337,7 @@ test('the shipped source carries no legacy REA, Ghidra, JDK, agent or updater pa
     }
   }
   const manifest = JSON.parse(fs.readFileSync(path.join(PACKAGE_DIR, 'package.json'), 'utf8'));
-  assert.equal(manifest.version, '0.4.0');
+  assert.equal(manifest.version, PKG.version);
   for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies', 'devDependencies']) {
     assert.ok(manifest[field] === undefined || Object.keys(manifest[field]).length === 0);
   }
@@ -359,7 +364,7 @@ test('the package check script syntax-checks every shipped bin and lib file', ()
 test('the CLI offers --mcp and rejects unknown arguments', () => {
   const version = runCli(['--version']);
   assert.equal(version.status, 0);
-  assert.match(version.stdout, /^0\.4\.0\r?\n$/);
+  assert.match(version.stdout, VERSION_LINE);
   const help = runCli(['--help']);
   assert.equal(help.status, 0);
   assert.match(help.stdout, /--mcp/);
