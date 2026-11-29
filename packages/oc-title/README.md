@@ -20,6 +20,8 @@ Open a session after the restart. Its title follows the session lifecycle:
 - Closed is final: an archived session is never reopened by a late idle.
 - A tool call is never invented: a record without a string title is left alone.
 
+Verify it after the restart: open a new session and its title reads `active: <text>`; park the session and the prefix changes to `parked: <text>`. The session metadata carries the same state as `oc-title: { state, at }`.
+
 ## Scope refresh
 
 In a long session the state stays right while the scope text goes stale. The

@@ -18,6 +18,8 @@ Add the plugin to `~/.config/opencode/opencode.jsonc` and restart OpenCode:
 
 That is all: the plugin ships with a bundled application id and publishes a card out of the box. No Discord Developer Portal account or setup step is needed.
 
+Verify it after the restart: trigger any tool call in a session. The Discord desktop client should show a `Playing OpenCode` card with the model and reasoning lines and an elapsed timer (for example `0:31`, counted from when OpenCode opened) that keeps running while OpenCode stays open. If nothing appears, confirm the Discord client is running locally and the plugin loaded; `OC_DISCORD_RPC_TRACE=1` logs each decision.
+
 To use your own application for different branding, create an application in the Discord Developer Portal, **enable Rich Presence** for it, and pass its id as `appId` (or set `OC_DISCORD_APP_ID`). A custom application without Rich Presence enabled cannot publish a card; the bundled one already has it enabled.
 
 ```jsonc

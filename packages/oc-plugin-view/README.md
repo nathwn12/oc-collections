@@ -24,7 +24,7 @@ Restart OpenCode. List this package before any other sidebar TUI plugin to keep 
 
 The plugin manager hides its list behind a dialog. `oc-plugin-view` puts the loaded plugins in a sidebar section with their state, so you can see at a glance which ones the server actually mounted. It ships a no-op server entry next to the TUI export; that is what places the section in the plugin order.
 
-The section appears when at least one other package or local server plugin is installed. It excludes its own entries, so with no other plugin installed the section is hidden. Each row shows a state:
+The section appears when at least one other package or local server plugin is installed. It excludes its own entries, so with no other plugin installed the section is hidden. Verify it after the restart: with another plugin installed, open a session and look for the Plugins section in the sidebar; each row shows a state:
 
 - **Active** — the server loaded the plugin; a green bullet.
 - **Error** — the server failed to load it; a red bullet.
