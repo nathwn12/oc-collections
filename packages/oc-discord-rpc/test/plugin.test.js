@@ -1233,16 +1233,49 @@ test('a reload in the same process reuses the exact persisted epoch', async (t) 
   assert.equal(second.rec.sends()[0].timestamps.start, Math.floor(record1.openedAt / 1000));
 });
 
-test('a different pid with a fresh record still reuses the epoch', async (t) => {
+test('a different pid with a fresh record restarts the clock for the new host', async (t) => {
   const stateFile = path.join(epochDir(t), 'discord-rpc.json');
   const openedAt = 1795869962203 - 3000;
   fs.writeFileSync(stateFile, JSON.stringify({ openedAt, hostPid: 1111, updatedAt: openedAt }));
-  const { rec } = await bootEpoch({ stateFile, pid: 2222, uptime: () => 99 }, openedAt + 1000, t);
-  assert.equal(rec.sends()[0].timestamps.start, Math.floor(openedAt / 1000));
+  const now = openedAt + 1000;
+  const uptime = 99;
+  const expected = now - uptime * 1000;
+  const { rec } = await bootEpoch({ stateFile, pid: 2222, uptime: () => uptime }, now, t);
+
+  // A real restart is a new host instance even inside the freshness window:
+  // the old epoch belongs to the previous service, so this card counts from
+  // this process's own start. Same-pid /reload is covered above and differs.
+  assert.equal(rec.sends()[0].timestamps.start, Math.floor(expected / 1000));
   const record = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-  assert.equal(record.openedAt, openedAt, 'the epoch is unchanged across a restart');
+  assert.notEqual(record.openedAt, openedAt, 'a restart does not inherit the old epoch');
+  assert.equal(record.openedAt, expected);
   assert.equal(record.hostPid, 2222, 'the record tracks the new host');
-  assert.equal(record.updatedAt, openedAt + 1000);
+  assert.equal(record.updatedAt, now);
+});
+
+test('a fresh record with no host pid cannot pin the epoch to this host', async (t) => {
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const now = 1795869962203;
+  fs.writeFileSync(stateFile, JSON.stringify({ openedAt: now - 1000, updatedAt: now - 1000 }));
+  const openedAt = resolveOpenedAt({ now: () => now, uptime: () => 3, pid: 9, stateFile });
+  assert.equal(openedAt, now - 3000, 'an incomplete record cannot prove a same-host reload');
+});
+
+test('a future-dated record with a matching pid re-derives instead of reusing it', async (t) => {
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const now = 1795869962203;
+  const future = now + 60 * 1000;
+  fs.writeFileSync(stateFile, JSON.stringify({ openedAt: future, hostPid: 9, updatedAt: future }));
+  const uptime = 4;
+  const expected = now - uptime * 1000;
+  const openedAt = resolveOpenedAt({ now: () => now, uptime: () => uptime, pid: 9, stateFile });
+  assert.equal(openedAt, expected, 'a negative age cannot be a fresh record');
+  const { rec } = await bootEpoch({ stateFile, pid: 9, uptime: () => uptime }, now, t);
+  assert.equal(rec.sends()[0].timestamps.start, Math.floor(expected / 1000));
+  const record = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  assert.equal(record.openedAt, expected);
+  assert.equal(record.hostPid, 9);
+  assert.equal(record.updatedAt, now);
 });
 
 test('a record older than MAX_AGE is re-derived from host uptime, not reused', async (t) => {
@@ -1298,4 +1331,14 @@ test('a non-finite resolution leaves no timestamps key on the card', async (t) =
   const { activity } = buildActivity({ appName: 'OpenCode', openedAt }, { appName: 'OpenCode' });
   assert.equal('timestamps' in activity, false);
   assert.equal(fs.existsSync(stateFile), false, 'garbage is never persisted');
+});
+
+test('a throwing trace logger cannot fail setup', (t) => {
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const now = 1795869962203;
+  const openedAt = resolveOpenedAt({
+    now: () => now, uptime: () => 2, pid: 9, stateFile,
+    trace: () => { throw new Error('broken logger'); },
+  });
+  assert.equal(openedAt, now - 2000);
 });

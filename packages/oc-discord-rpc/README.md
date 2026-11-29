@@ -63,7 +63,7 @@ The last shown model and reasoning level are sticky: a session event with no mod
 
 The clock is `timestamps.start`, set when OpenCode opens, and it counts up perpetually, idle or not. There is no end timestamp and no mode or option that moves the anchor: the timer is the length of time OpenCode has been open. Discord advances the timer on its own from `timestamps.start`, so keeping it running costs no updates — the same epoch second sent again continues the same clock instead of restarting it.
 
-That epoch is stable. It is resolved once at setup from a persisted record when that record is fresh (within 12 hours), otherwise from the host process start time (`now - process.uptime()`), never from a bare load-time `Date.now()`. The record lives at `~/.local/state/opencode/discord-rpc.json` and holds `{ openedAt, hostPid, updatedAt }`; writing it is best-effort, so an unwritable or corrupt file never blocks the plugin. A `/reload` reuses the same epoch and the clock keeps running. A host restart reuses it too while the record is fresh, as long as the 12-hour window has not passed; after a longer gap (a sleep or a machine off for days) the clock re-anchors to the new host start.
+That epoch is stable across a soft `/reload`. It is resolved once at setup from a persisted record when that record is fresh (within 12 hours) and was written by the same host process (`hostPid`), otherwise from the host process start time (`now - process.uptime()`), never from a bare load-time `Date.now()`. The record lives at `~/.local/state/opencode/discord-rpc.json` and holds `{ openedAt, hostPid, updatedAt }`; writing it is best-effort, so an unwritable or corrupt file never blocks the plugin. A `/reload` keeps the same pid, reuses the epoch and the clock keeps running. A host restart has a new pid, so the clock re-anchors to that instance's start even while the record is fresh; a long gap (a sleep or a machine off for days) re-anchors it too.
 
 ## Privacy
 
@@ -84,7 +84,7 @@ The alternative is `https://raw.githubusercontent.com/lobehub/lobe-icons/refs/he
 
 ## Known limitations
 
-- Real-host restart behaviour is proven in unit tests but not yet on a live Discord host: the tests inject pid, uptime and the state file, so an actual OpenCode restart with Discord watching the card has not been observed.
+- Restart and reload behaviour is proven in unit tests but not yet on a live Discord host: the tests inject pid, uptime and the state file, so an actual OpenCode restart with Discord watching the card has not been observed.
 
 ## Options
 
