@@ -47,7 +47,7 @@ process.env.OC_PHONE_LINK_NO_UDP = "1";
 const { __test, startBeacon } = await import("./beacon.mjs");
 
 const KEY = "stored-key";
-const PIN = "12345678";
+const PIN = "1234";
 const nowMs = () => Date.now();
 const ownerHeaders = () => ({ cookie: "ocpl_owner=" + __test.getState().owner });
 const keyHeaders = () => ({ "x-ocpl-key": KEY });
@@ -59,6 +59,8 @@ async function seed() {
   st.keys = [{ h: __test.sha256hex(KEY), issued: nowMs(), lastUsed: nowMs(),
     lastIp: null, device: "phone-a", name: "Pixel 9" }];
   __test.setState(st);
+  // startBeacon() loads state from disk: keep the fixture deterministic there too.
+  writeFileSync(__test.paths.state, JSON.stringify(st));
   __test.clearLimits();
   __test.setClock();
   __test.setUpstreamPort(HTTPS_PORT);
@@ -147,12 +149,12 @@ describe("seam unit tests", { concurrency: false }, () => {
     assert.match(__test.cookieAttrs, /Secure/);
     assert.match(__test.cookieAttrs, /HttpOnly/);
     assert.match(__test.cookieAttrs, /SameSite=Strict/);
-    assert.match(__test.cookieAttrs, /Max-Age=7776000/);
+    assert.match(__test.cookieAttrs, /Max-Age=15552000/);
     const h = {};
     __test.addCookie(h, "ocpl_key", KEY);
     assert.equal(h["set-cookie"].length, 1);
     assert.match(h["set-cookie"][0], /^ocpl_key=/);
-    assert.match(h["set-cookie"][0], /Max-Age=7776000/);
+    assert.match(h["set-cookie"][0], /Max-Age=15552000/);
     assert.match(__test.ownerCookieAttrs, /HttpOnly/);
     assert.match(__test.ownerCookieAttrs, /SameSite=Strict/);
     assert.doesNotMatch(__test.ownerCookieAttrs, /Secure/);
@@ -220,7 +222,7 @@ describe("seam unit tests", { concurrency: false }, () => {
     assert.equal(JSON.parse(s.body).error, "pin");
   });
 
-  test("L3 key expires after 90 days idle", async () => {
+  test("L3 key expires after 180 days idle", async () => {
     __test.getState().keys[0].lastUsed = nowMs() - __test.constants.KEY_TTL - 1;
     const s = await call(__test.handleAgent, { headers: keyHeaders() });
     assert.equal(s.statusCode, 401);
@@ -234,7 +236,7 @@ describe("seam unit tests", { concurrency: false }, () => {
     const first = {};
     __test.addCookie(first, "ocpl_key", KEY);
     const firstLine = first["set-cookie"][0];
-    assert.match(firstLine, /Max-Age=7776000/);
+    assert.match(firstLine, /Max-Age=15552000/);
     const m1 = /Expires=([^;]+)/.exec(firstLine);
     assert.ok(m1, "the cookie carries an absolute expiry");
     const e1 = Date.parse(m1[1]);
@@ -243,7 +245,7 @@ describe("seam unit tests", { concurrency: false }, () => {
     const later = {};
     __test.addCookie(later, "ocpl_key", KEY);
     const secondLine = later["set-cookie"][0];
-    assert.match(secondLine, /Max-Age=7776000/, "the 90-day window is reissued at day 80");
+    assert.match(secondLine, /Max-Age=15552000/, "the 180-day window is reissued at day 80");
     const m2 = /Expires=([^;]+)/.exec(secondLine);
     assert.ok(m2, "the renewed cookie carries an absolute expiry");
     assert.equal(Date.parse(m2[1]) - e1, 80 * day, "the cookie expiry slid 80 days with the clock");
@@ -294,7 +296,7 @@ describe("seam unit tests", { concurrency: false }, () => {
     const onDisk = JSON.parse(readFileSync(__test.paths.state, "utf8"));
     assert.deepEqual(onDisk, loaded.state);
     const logs = readFileSync(__test.paths.log, "utf8");
-    assert.match(logs, /state migrated: PIN and keys cleared; set an 8-digit PIN on the PC, then pair the phone again/);
+    assert.match(logs, /state migrated: PIN and keys cleared; set a 4-digit PIN on the PC, then pair the phone again/);
     assert.equal((logs.match(/state migrated/g) || []).length, 1, "one migration line only");
   });
 
@@ -344,7 +346,7 @@ describe("seam unit tests", { concurrency: false }, () => {
   test("PIN derivations never exceed the global semaphore of 2", async () => {
     const salt = "cd".repeat(16);
     __test.resetDeriveStats();
-    const hashes = await Promise.all(Array.from({ length: 5 }, () => __test.pinHash("87654321", salt)));
+    const hashes = await Promise.all(Array.from({ length: 5 }, () => __test.pinHash("8765", salt)));
     assert.equal(hashes.length, 5);
     assert.ok(__test.deriveStats().peak <= 2, "peak " + __test.deriveStats().peak);
     assert.equal(__test.deriveStats().total, 5);
@@ -360,6 +362,187 @@ describe("seam unit tests", { concurrency: false }, () => {
     const wire = bytes.join("");
     assert.match(wire, /^HTTP\/1\.1 401 Unauthorized/);
     assert.match(wire, /"error":"pin"/);
+  });
+
+  test("four-digit pairing constants and validation pattern", () => {
+    assert.equal(__test.pinPattern, "^\\d{4}$");
+    assert.equal(__test.constants.AUTH_FAIL_MAX, 5);
+    assert.equal(__test.constants.AUTH_WINDOW_MS, 5 * 60 * 1000);
+    assert.equal(__test.constants.AUTH_LOCKOUT_MS, 15 * 60 * 1000);
+    assert.equal(__test.constants.KEY_TTL, 180 * 24 * 60 * 60 * 1000);
+    assert.equal(__test.constants.KEY_COOKIE_MAX_AGE, 180 * 24 * 60 * 60);
+    assert.equal(__test.constants.STATE_VERSION, 5, "existing device keys survive the upgrade");
+  });
+
+  test("/setup accepts exactly four digits and mints a device key", async () => {
+    __test.setState(__test.freshState());
+    const s = await call(__test.handleAgent,
+      { url: "/setup", method: "POST", ip: "192.168.1.50" },
+      { pin: "4821", device: "phone-a", name: "Pixel 9" });
+    assert.equal(s.statusCode, 200, s.body);
+    assert.match(JSON.parse(s.body).key, /^[0-9a-f]{48}$/);
+    assert.equal(__test.getState().keys.length, 1);
+    assert.equal(__test.getState().keys[0].device, "phone-a");
+  });
+
+  test("three, five and eight digit codes are rejected by /auth, /setup and the panel", async () => {
+    for (const pin of ["123", "12345", "12345678"]) {
+      const auth = await call(__test.handleAgent, { url: "/auth", method: "POST" }, { pin });
+      assert.equal(auth.statusCode, 400, pin + " " + auth.body);
+      assert.equal(JSON.parse(auth.body).error, "pin-invalid");
+    }
+    __test.setState(__test.freshState());
+    for (const pin of ["123", "12345", "12345678"]) {
+      const setup = await call(__test.handleAgent,
+        { url: "/setup", method: "POST", ip: "192.168.1.50" }, { pin });
+      assert.equal(setup.statusCode, 400, pin + " " + setup.body);
+      assert.equal(JSON.parse(setup.body).error, "pin-invalid");
+      const panel = await call(__test.handleLoopback,
+        { url: "/setup", method: "POST", ip: "127.0.0.1",
+          headers: { ...ownerHeaders(), "content-type": "application/json" } }, { pin });
+      assert.equal(panel.statusCode, 400, "panel rejects " + pin);
+    }
+    assert.equal(__test.getState().pin, null, "no invalid code created a PIN");
+  });
+
+  test("rate limit: five wrong PINs then a 429 lockout logged once, expiring after 15 minutes", async () => {
+    let t = nowMs();
+    __test.setClock(() => t);
+    const ip = "198.51.100.7";
+    try {
+      for (let i = 0; i < 5; i += 1) {
+        const r = await call(__test.handleAgent,
+          { url: "/auth", method: "POST", ip }, { pin: "0000" });
+        assert.equal(r.statusCode, 401, "wrong attempt " + i + ": " + r.body);
+      }
+      const blocked = await call(__test.handleAgent,
+        { url: "/auth", method: "POST", ip }, { pin: PIN });
+      assert.equal(blocked.statusCode, 429, blocked.body);
+      assert.equal(JSON.parse(blocked.body).error, "throttled");
+      const retry = JSON.parse(blocked.body).retryAfter;
+      assert.ok(retry >= 890 && retry <= 900, "retryAfter " + retry);
+      assert.equal(blocked.headers["Retry-After"], String(retry));
+      const logs = readFileSync(__test.paths.log, "utf8");
+      assert.equal((logs.match(/auth lockout 198\.51\.100\.7/g) || []).length, 1,
+        "the lockout is logged exactly once");
+      t += __test.constants.AUTH_LOCKOUT_MS + 1;
+      const ok = await call(__test.handleAgent,
+        { url: "/auth", method: "POST", ip }, { pin: PIN });
+      assert.equal(ok.statusCode, 200, "a correct PIN works after the lockout: " + ok.body);
+      assert.match(JSON.parse(ok.body).key, /^[0-9a-f]{48}$/);
+    } finally { __test.setClock(); }
+  });
+
+  test("rate limit: failures older than five minutes stop counting", async () => {
+    let t = nowMs();
+    __test.setClock(() => t);
+    const ip = "198.51.100.9";
+    try {
+      for (let i = 0; i < 4; i += 1) {
+        const r = await call(__test.handleAgent,
+          { url: "/auth", method: "POST", ip }, { pin: "0000" });
+        assert.equal(r.statusCode, 401, "attempt " + i);
+      }
+      t += 5 * 60 * 1000 + 1;
+      const fifth = await call(__test.handleAgent,
+        { url: "/auth", method: "POST", ip }, { pin: "0000" });
+      assert.equal(fifth.statusCode, 401, "the window reset the counter, no lockout");
+      const ok = await call(__test.handleAgent,
+        { url: "/auth", method: "POST", ip }, { pin: PIN });
+      assert.equal(ok.statusCode, 200, "a correct PIN is still accepted");
+    } finally { __test.setClock(); }
+  });
+
+  test("key idle expiry boundary: accepted at 180 days exactly, refused after it", async () => {
+    const day = 24 * 60 * 60 * 1000;
+    let t = nowMs();
+    __test.setClock(() => t);
+    try {
+      const rec = __test.getState().keys[0];
+      rec.issued = t;
+      rec.lastUsed = t - 180 * day;
+      const at = await call(__test.handleAgent, { headers: keyHeaders() });
+      assert.equal(at.statusCode, 200, "exactly 180 days idle is still valid");
+      rec.lastUsed = t - 180 * day - 1;
+      const over = await call(__test.handleAgent, { headers: keyHeaders() });
+      assert.equal(over.statusCode, 401, "one ms past 180 days is refused");
+      assert.equal(JSON.parse(over.body).error, "pin");
+    } finally { __test.setClock(); }
+  });
+
+  test("a presented key with an old issue date is not expired by wall clock alone", async () => {
+    const st = __test.getState();
+    st.keys[0].issued = nowMs() - 1000 * 24 * 60 * 60 * 1000;
+    st.keys[0].lastUsed = nowMs();
+    const r = await call(__test.handleAgent, { headers: keyHeaders() });
+    assert.equal(r.statusCode, 200);
+    assert.equal(st.keys.length, 2, "rotation minted a replacement on use");
+    assert.equal(st.keys[1].device, "phone-a");
+  });
+
+  test("revoke-all fails closed after rotation", async () => {
+    const st = __test.getState();
+    st.keys[0].issued = nowMs() - __test.constants.KEY_ROTATE_AFTER - 1;
+    assert.equal((await call(__test.handleAgent, { headers: keyHeaders() })).statusCode, 200);
+    assert.equal(st.keys.length, 2);
+    const r = await call(__test.handleAgent,
+      { url: "/revoke", method: "POST", ip: "127.0.0.1",
+        headers: { ...ownerHeaders(), "content-type": "application/json" } }, {});
+    assert.equal(r.statusCode, 200);
+    assert.deepEqual(JSON.parse(r.body), { ok: true, revoked: 2, keys: 0 });
+    const after = await call(__test.handleAgent, { headers: keyHeaders() });
+    assert.equal(after.statusCode, 401);
+    assert.equal(JSON.parse(after.body).error, "pin");
+  });
+
+  test("/info?pair=1 with a code set exposes LAN URLs, HTTPS port and pinRequired=false, never the code", async () => {
+    const r = await call(__test.handleAgent, { url: "/info?pair=1", ip: "198.51.100.20" });
+    assert.equal(r.statusCode, 200, r.body);
+    const j = JSON.parse(r.body);
+    assert.equal(j.v, 2);
+    assert.equal(j.pinRequired, false);
+    assert.equal(j.httpsPort, __test.constants.HTTPS_PORT);
+    assert.equal(j.proxyPort, __test.constants.PROXY_PORT);
+    assert.ok(Array.isArray(j.urls) && j.urls.length > 0, "LAN URLs present");
+    assert.ok(j.urls.every((u) => /^https:\/\//.test(u)));
+    assert.ok(Array.isArray(j.agentUrls) && j.agentUrls.length > 0);
+    for (const field of ["pin", "hash", "salt", "password", "owner", "key", "devices", "paired"]) {
+      assert.equal(j[field], undefined, field + " is not exposed");
+    }
+    assert.ok(!r.body.includes(PIN));
+    assert.ok(!r.body.includes(process.env.OC_PHONE_LINK_PASSWORD));
+  });
+
+  test("/info?pair=1 without a code reports pinRequired=true and plain /info stays gated", async () => {
+    __test.setState({ ...__test.freshState(), keys: [] });
+    const r = await call(__test.handleAgent, { url: "/info?pair=1", ip: "198.51.100.21" });
+    assert.equal(r.statusCode, 200);
+    const j = JSON.parse(r.body);
+    assert.equal(j.pinRequired, true);
+    assert.equal(j.pin, undefined);
+    assert.equal(j.hash, undefined);
+    const gated = await call(__test.handleAgent, { url: "/info" });
+    assert.equal(gated.statusCode, 401, "plain /info keeps its device-key gate");
+    assert.equal(JSON.parse(gated.body).error, "setup");
+  });
+
+  test("discovery log line names the answer addresses and logs an unexpected source once", () => {
+    __test.clearLimits();
+    const src = "203.0.113.77";
+    const other = "203.0.113.78";
+    const dotEsc = (s) => s.replace(/\./g, "\\.");
+    __test.discoveryRequest({ address: src, port: 41337 });
+    __test.discoveryRequest({ address: src, port: 41337 });
+    __test.discoveryRequest({ address: other, port: 41337 });
+    const logs = readFileSync(__test.paths.log, "utf8");
+    const list = __test.discoveryAddresses().join(",") || "none";
+    assert.equal((logs.match(new RegExp("discovery request " + dotEsc(src) + " answer on", "g")) || []).length, 2);
+    assert.equal((logs.match(new RegExp("discovery unexpected source " + dotEsc(src) + " answer on", "g")) || []).length, 1);
+    assert.equal((logs.match(new RegExp("discovery unexpected source " + dotEsc(other) + " answer on", "g")) || []).length, 1);
+    assert.ok(logs.includes("discovery request " + src + " answer on " + list));
+    __test.discoveryRequest({ address: __test.discoveryAddresses()[0] || "127.0.0.1", port: 41337 });
+    const after = readFileSync(__test.paths.log, "utf8");
+    assert.ok(!after.includes("discovery unexpected source 127.0.0.1"), "loopback is expected");
   });
 });
 
@@ -470,7 +653,7 @@ describe("socket integration", { concurrency: false }, () => {
       const r = await httpsGet(PROXY_PORT, "/info?ocpl_key=" + KEY, { headers: keyHeaders() });
       assert.equal(r.status, 200, r.body);
       const cookies = r.headers["set-cookie"] || [];
-      assert.ok(cookies.some((c) => /^ocpl_key=/.test(c) && /Max-Age=7776000/.test(c)), JSON.stringify(cookies));
+      assert.ok(cookies.some((c) => /^ocpl_key=/.test(c) && /Max-Age=15552000/.test(c)), JSON.stringify(cookies));
     } finally { stop(); await close(upstream); }
   });
 
@@ -561,5 +744,19 @@ describe("socket integration", { concurrency: false }, () => {
     assert.doesNotMatch(JSON.stringify(fresh.ips), /10\.9\.8\.7/);
     assert.ok(fresh.ips.includes("127.0.0.1"));
     assert.match(readFileSync(join(DIR, "tls", "cert.pem"), "utf8"), /BEGIN CERTIFICATE/);
+  });
+
+  test("startup logs the interface addresses discovery answers on", async () => {
+    writeFileSync(__test.paths.log, "");
+    const stop = startBeacon();
+    try {
+      await wait(200);
+      const logs = readFileSync(__test.paths.log, "utf8");
+      const addrs = __test.discoveryAddresses();
+      assert.match(logs, /discovery addresses /);
+      for (const a of addrs) {
+        assert.ok(logs.includes("discovery addresses " + a), a + " is named at startup");
+      }
+    } finally { stop(); }
   });
 });

@@ -6,6 +6,43 @@ release digests, not the server version.
 
 ## [Unreleased]
 
+Ships with the 2.4.0 app. The app and beacon must be upgraded together.
+
+- The shared code is exactly four digits: `pinPattern` is `^\d{4}$` in
+  `beacon.mjs` and is used by `setPin`, `/setup` and `/auth`. The panel
+  input and its client-side check were updated to match. PBKDF2-SHA256 at
+  600,000 iterations and the 16-byte salt are unchanged.
+- Wrong-code rate limiting: `AUTH_FAIL_MAX = 5` wrong PINs per source in
+  `AUTH_WINDOW_MS = 5 * 60 * 1000`, then `AUTH_LOCKOUT_MS = 15 * 60 * 1000`
+  of lockout, logged once per episode. Only a wrong PIN counts; the old
+  double-counting guess path is gone.
+- `GET /info?pair=1` returns LAN `urls` and `agentUrls`, `httpsPort`,
+  `proxyPort`, the existing `hosts`/`fingerprint` and `pinRequired`,
+  with no code, key, owner or password. Plain `/info` keeps its device-key
+  gate, so no auth was weakened beyond the code format.
+- Device keys idle-expire after 180 days (`KEY_TTL`) with a matching 180-day
+  cookie `Max-Age`; rotation-on-use, per-device revoke and revoke-all stay as
+  they were. `STATE_VERSION` stays 5, so existing keys and the owner token
+  survive the upgrade.
+- Discovery self-reports: a `discovery addresses` line at startup and one
+  `discovery request <ip> answer on <addresses>` line per PROBE; a source
+  outside those addresses is logged once per source as `discovery unexpected
+  source`. Diagnostics only; UDP replies are unchanged.
+- Wire changes for a 2.2.0 app: an eight-digit code now gets `pin-invalid`,
+  and pre-pair discovery must use `/info?pair=1`. The added `/info` fields
+  are ignored by older callers. Key format, headers, ports, `/health`,
+  `/auth`, `/setup`, `/request`, `/revoke` and the proxy contract are
+  unchanged.
+- `beacon.test.mjs` adds twelve cases: four-digit accept/reject (3, 5, 8),
+  rate limit and lockout expiry, the 180-day idle boundary, rotation and
+  revoke-fails-closed, both `/info` shapes and the once-per-source discovery
+  log.
+
+Proof: `node --test beacon.test.mjs` EXIT 0 — 37 tests, 37 pass, 0 fail
+(baseline 25/25). `bun run check` was already EXIT 1 at baseline on the
+unrelated `packages/janua` MCP conformance timeout; the `oc-phone-link`
+workspace portion passes 37/37.
+
 ## 2.0.11
 
 - A targeted `revoke(id)` fails closed. Keys with no device association,

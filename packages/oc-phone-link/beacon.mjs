@@ -35,9 +35,9 @@ const REQ_WINDOW_MS = 60 * 1000;
 const REQ_MAX = 10;
 const BODY_CAP = 4096;
 const LOG_MAX = 5 * 1024 * 1024;
-const KEY_TTL = 90 * 24 * 60 * 60 * 1000;
+const KEY_TTL = 180 * 24 * 60 * 60 * 1000; // idle expiry; weekly use never re-pairs
 const KEY_ROTATE_AFTER = 45 * 24 * 60 * 60 * 1000;
-const KEY_COOKIE_MAX_AGE = 90 * 24 * 60 * 60;
+const KEY_COOKIE_MAX_AGE = 180 * 24 * 60 * 60; // matches KEY_TTL
 const KEY_PERSIST_MS = 60 * 1000;
 const KEY_CAP = 16;
 const UPSTREAM_TIMEOUT_MS = 5000;
@@ -48,10 +48,25 @@ const PASSWORD_NEG_TTL = 30000;
 const reqHits = new Map(); // ip -> [ts...] sliding window
 let now = () => Date.now();
 
-const AUTH_FAIL_MAX = 5;
-const AUTH_WINDOW_MS = 10 * 60 * 1000;
+const AUTH_FAIL_MAX = 5; // wrong PINs per source before a lockout
+const AUTH_WINDOW_MS = 5 * 60 * 1000; // window those wrong PINs are counted in
+const AUTH_LOCKOUT_MS = 15 * 60 * 1000; // lockout after the fifth wrong PIN
 const AUTH_MAP_MAX = 1024;
 const authFails = new Map(); // ip -> { count, first, until }
+
+function capAuthFails(t) {
+  if (authFails.size <= AUTH_MAP_MAX) return;
+  for (const [key, val] of authFails) if (t - val.first >= AUTH_WINDOW_MS && !val.until) authFails.delete(key);
+  if (authFails.size > AUTH_MAP_MAX) {
+    let oldestKey = null;
+    let oldest = Infinity;
+    for (const [key, val] of authFails) {
+      const age = val.until || val.first;
+      if (age < oldest) { oldest = age; oldestKey = key; }
+    }
+    if (oldestKey !== null) authFails.delete(oldestKey);
+  }
+}
 
 function authBlocked(ip) {
   const e = authFails.get(ip);
@@ -66,51 +81,30 @@ function authBlocked(ip) {
   return 0;
 }
 
+// Only a wrong PIN counts as a guess. beginGuess is the in-flight lockout gate;
+// noteAuthFail arms the lockout and logs it exactly once per episode.
 function noteAuthFail(ip) {
   const t = now();
   let e = authFails.get(ip);
   if (!e || (t - e.first >= AUTH_WINDOW_MS && !e.until)) e = { count: 0, first: t, until: 0 };
   e.count += 1;
-  if (e.count >= AUTH_FAIL_MAX) e.until = t + AUTH_WINDOW_MS;
-  authFails.set(ip, e);
-  if (authFails.size > AUTH_MAP_MAX) {
-    for (const [key, val] of authFails) if (t - val.first >= AUTH_WINDOW_MS) authFails.delete(key);
-    if (authFails.size > AUTH_MAP_MAX) {
-      let oldestKey = null;
-      let oldest = Infinity;
-      for (const [key, val] of authFails) {
-        const age = val.until || val.first;
-        if (age < oldest) { oldest = age; oldestKey = key; }
-      }
-      if (oldestKey !== null) authFails.delete(oldestKey);
-    }
+  let armed = false;
+  if (e.count >= AUTH_FAIL_MAX && !e.until) {
+    e.until = t + AUTH_LOCKOUT_MS;
+    armed = true;
   }
-  return e.count === AUTH_FAIL_MAX;
+  authFails.set(ip, e);
+  capAuthFails(t);
+  if (armed) log("auth lockout", ip, AUTH_FAIL_MAX, "wrong PINs in", (AUTH_WINDOW_MS / 60000) + "m; locked", (AUTH_LOCKOUT_MS / 60000) + "m");
+  return armed;
 }
 
 function beginGuess(ip) {
   const t = now();
-  let e = authFails.get(ip);
+  const e = authFails.get(ip);
   if (e && e.until) {
     if (t < e.until) return false;
     authFails.delete(ip);
-    e = null;
-  }
-  if (!e || t - e.first >= AUTH_WINDOW_MS) e = { count: 0, first: t, until: 0 };
-  e.count += 1;
-  if (e.count >= AUTH_FAIL_MAX) e.until = t + AUTH_WINDOW_MS;
-  authFails.set(ip, e);
-  if (authFails.size > AUTH_MAP_MAX) {
-    for (const [key, val] of authFails) if (t - val.first >= AUTH_WINDOW_MS) authFails.delete(key);
-    if (authFails.size > AUTH_MAP_MAX) {
-      let oldestKey = null;
-      let oldest = Infinity;
-      for (const [key, val] of authFails) {
-        const age = val.until || val.first;
-        if (age < oldest) { oldest = age; oldestKey = key; }
-      }
-      if (oldestKey !== null) authFails.delete(oldestKey);
-    }
   }
   return true;
 }
@@ -185,7 +179,7 @@ function log(...a) {
 
 const isHex = (s, bytes) => typeof s === "string" && s.length === bytes * 2 && /^[0-9a-f]+$/i.test(s);
 const validPin = (p) => !!p && typeof p === "object" && isHex(p.salt, 16) && isHex(p.hash, 32);
-const pinPattern = /^\d{8}$/;
+const pinPattern = /^\d{4}$/;
 const validPinClaim = (c) => !!c && typeof c === "object" &&
   typeof c.ip === "string" && c.ip.length > 0 &&
   (typeof c.name === "string" || c.name === null) && Number.isFinite(c.at);
@@ -247,12 +241,12 @@ function loadState() {
     return { ok: false, error: "state is not an object" };
   }
 
-  // Any pre-v5 state is discarded wholesale: its PIN may be shorter than 8
+  // Any pre-v5 state is discarded wholesale: its PIN may be longer than 4
   // digits and its key set may mix untagged keys with plaintext legacy tokens.
   // A fresh, fail-closed state is the only safe migration target.
   if (s.v !== STATE_VERSION) {
     const fresh = blankState();
-    log("state migrated: PIN and keys cleared; set an 8-digit PIN on the PC, then pair the phone again");
+    log("state migrated: PIN and keys cleared; set a 4-digit PIN on the PC, then pair the phone again");
     if (!saveState(fresh)) return { ok: false, error: "state migration not persisted" };
     return { ok: true, state: fresh };
   }
@@ -518,6 +512,28 @@ function lanAddresses() {
   return out;
 }
 
+const unexpectedDiscoverySources = new Set();
+const DISCOVERY_SOURCE_CAP = 256;
+
+function discoveryAddresses() { return lanAddresses().map((a) => a.address); }
+
+// One line per PROBE names the interfaces we answer on; an address outside
+// that set is logged once per source. This is a "check your Wi-Fi" diagnostic,
+// never a change to who UDP replies to.
+function discoveryRequest(rinfo) {
+  const addrs = discoveryAddresses();
+  const list = addrs.length ? addrs.join(",") : "none";
+  const src = String((rinfo && rinfo.address) || "?");
+  log("discovery request", src, "answer on", list);
+  if (src === "?" || src === "127.0.0.1" || src === "::1" || src === "::ffff:127.0.0.1" || addrs.includes(src)) return;
+  if (unexpectedDiscoverySources.has(src)) return;
+  unexpectedDiscoverySources.add(src);
+  if (unexpectedDiscoverySources.size > DISCOVERY_SOURCE_CAP) {
+    unexpectedDiscoverySources.delete(unexpectedDiscoverySources.values().next().value);
+  }
+  log("discovery unexpected source", src, "answer on", list);
+}
+
 function fingerprintOf(pemCert) {
   const body = pemCert.replace(/-----[^-]+-----/g, "").replace(/\s+/g, "");
   return createHash("sha256").update(Buffer.from(body, "base64")).digest("hex");
@@ -644,6 +660,22 @@ function publicInfo() {
 }
 
 function privateInfo() { return { ...publicInfo(), devices: state.keys.length }; }
+
+// A phone with no device key can call /info?pair=1 to learn every endpoint it
+// needs without UDP discovery. It never returns the PIN, its hash or any key.
+function pairingInfo() {
+  const addrs = lanAddresses();
+  const proxyUrls = addrs.map((a) => "https://" + a.address + ":" + PROXY_PORT);
+  const agentUrls = addrs.map((a) => "https://" + a.address + ":" + HTTPS_PORT);
+  return {
+    ...publicInfo(),
+    urls: proxyUrls.length ? proxyUrls : ["https://127.0.0.1:" + PROXY_PORT],
+    agentUrls: agentUrls.length ? agentUrls : ["https://127.0.0.1:" + HTTPS_PORT],
+    httpsPort: HTTPS_PORT,
+    proxyPort: PROXY_PORT,
+    pinRequired: !(state.pin && state.pin.hash),
+  };
+}
 function payload() { return Buffer.from(JSON.stringify(publicInfo())); }
 
 const LOOPBACK_ORIGIN = /^https?:\/\/(127\.0\.0\.1|\[::1\]|localhost)(:\d+)?$/i;
@@ -724,7 +756,7 @@ function loopPage() {
   const pinBlock = hasPin
     ? '<p class="dim">PIN set. Enter it once on the phone.</p>'
     : '<p class="dim">No PIN yet. Set one here, then enter the same PIN on the phone.</p>\n' +
-      '<p><input id="pin" type="password" inputmode="numeric" autocomplete="new-password" placeholder="8 digits" size="18">' +
+      '<p><input id="pin" type="password" inputmode="numeric" autocomplete="new-password" placeholder="4 digits" size="18">' +
       '<button data-set-pin="1">Set PIN</button></p>';
   const claim = state.pinClaim;
   const claimLine = claim
@@ -789,7 +821,7 @@ function loopPage() {
     '    b.onclick = () => {\n' +
     '      const el = document.getElementById("pin");\n' +
     '      const pin = el ? el.value.trim() : "";\n' +
-    '      if (!/^\\d{8}$/.test(pin)) { alert("Exactly 8 digits"); return; }\n' +
+    '      if (!/^\\d{4}$/.test(pin)) { alert("Exactly 4 digits"); return; }\n' +
     '      if (confirm("Set this PIN? The phone enters it once.")) post("/setup", { pin });\n' +
     '    });\n' +
     '  document.querySelectorAll("[data-revoke-all]").forEach((b) =>\n' +
@@ -1094,8 +1126,8 @@ async function handleAgent(req, res, opts) {
         return json(req, res, 400, { ok: false, error: "pin-invalid" });
       }
       if (!await pinMatches(pin)) {
-        const armed = (authFails.get(ip) || {}).count >= AUTH_FAIL_MAX;
-        log("pin rejected", ip, armed ? "locked " + (AUTH_WINDOW_MS / 60000) + "m" : "");
+        noteAuthFail(ip);
+        log("pin rejected", ip);
         release();
         return json(req, res, 401, { ok: false, error: "bad-pin" });
       }
@@ -1120,6 +1152,9 @@ async function handleAgent(req, res, opts) {
       log("device key minted", ip, "keys:", state.keys.length);
       release();
       return json(req, res, 200, { ok: true, key: key });
+    }
+    if (url.pathname === "/info" && url.searchParams.has("pair")) {
+      return json(req, res, 200, pairingInfo());
     }
     if (url.pathname === "/" || url.pathname === "/info") {
       const why = gate(req, { owner: true });
@@ -1278,6 +1313,8 @@ export function startBeacon(opts) {
     }
   }
   log("state loaded", "keys:", state.keys.length);
+  const startAddrs = discoveryAddresses();
+  log("discovery addresses", startAddrs.length ? startAddrs.join(",") : "none");
 
   let udp = null;
   let udpOk = !NO_UDP;
@@ -1289,6 +1326,7 @@ export function startBeacon(opts) {
     udp.on("error", (e) => { udpOk = false; log("udp unavailable", e.code || e.message); });
     udp.on("message", (msg, rinfo) => {
       if (msg.toString().trim() !== PROBE) return;
+      discoveryRequest(rinfo);
       try { udp.send(payload(), rinfo.port, rinfo.address); } catch (e) { log("reply fail", e.message); }
     });
     udp.bind(UDP_PORT, "0.0.0.0", () => { udp.setBroadcast(true); log("udp listening", UDP_PORT); });
@@ -1406,7 +1444,7 @@ export const __test = {
   setState: (s) => { state = s; },
   freshState: blankState,
   clearLimits: () => {
-    reqHits.clear(); authFails.clear(); setupRefused.clear();
+    reqHits.clear(); authFails.clear(); setupRefused.clear(); unexpectedDiscoverySources.clear();
     authInFlight = 0; authInFlightByIp.clear();
   },
   setClock: (fn) => { now = typeof fn === "function" ? fn : () => Date.now(); },
@@ -1428,6 +1466,9 @@ export const __test = {
   ownerToken,
   ownerPost,
   isPrivatePeer,
+  discoveryAddresses,
+  discoveryRequest,
+  pinPattern: pinPattern.source,
   shortFingerprint,
   selfPort,
   port,
@@ -1440,5 +1481,6 @@ export const __test = {
   constants: {
     STATE_VERSION, PIN_ITER, DERIVE_MAX, PASSWORD_NEG_TTL, KEY_TTL, KEY_ROTATE_AFTER,
     KEY_COOKIE_MAX_AGE, KEY_CAP, UPSTREAM_TIMEOUT_MS, UPSTREAM_PROBE_MS, EXPOSED_PORT,
+    AUTH_FAIL_MAX, AUTH_WINDOW_MS, AUTH_LOCKOUT_MS, DISCOVERY_SOURCE_CAP, HTTPS_PORT, PROXY_PORT, UDP_PORT,
   },
 };
