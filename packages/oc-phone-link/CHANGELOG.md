@@ -2,7 +2,10 @@
 
 This file records the beacon's server-side changes. APK and app release notes
 live in `../../CHANGELOG.md`; the `version` fields in `whitelist.json` are APK
-release digests, not the server version.
+release digests, not the server version. The app-side facts in the entries below
+are attributed to the app repository's own changelog
+(`nathwn12/my-opencode-app`, CHANGELOG.md), with the APK digest in
+`whitelist.json` as the in-repo anchor.
 
 ## [Unreleased]
 
@@ -42,6 +45,72 @@ Proof: `node --test beacon.test.mjs` EXIT 0 — 37 tests, 37 pass, 0 fail
 (baseline 25/25). `bun run check` was already EXIT 1 at baseline on the
 unrelated `packages/janua` MCP conformance timeout; the `oc-phone-link`
 workspace portion passes 37/37.
+
+## 2.3.3
+
+- Tagged as `oc-phone-link@2.3.3` (commit `680ff40`) and published as npm
+  latest. The only package change restored `repository`, `homepage` and
+  `bugs` in `package.json` so provenance publishing passes; no beacon, APK
+  or wire change shipped.
+- Scope: **server-only** packaging metadata. A 2.2.0 APK user does not need to
+  update; the PIN and key flow are unchanged.
+
+## 2.3.2
+
+- Tagged as `oc-phone-link@2.3.2` (commit `9f2938c`, the lint sweep).
+  `json()` spreads `extra` directly and two test helpers drop redundant
+  `|| {}` defaults; no runtime behaviour, endpoint or APK changed. The npm
+  registry has no 2.3.2 tarball, so this entry records the tagged server tree.
+- Scope: **server-only**, cosmetic. No APK update.
+
+## 2.3.1
+
+- Tagged as `oc-phone-link@2.3.1` (commit `87bd029`). `beacon.test.mjs`
+  gained socket-close guards so the suite stops hanging after socket failures;
+  no beacon source changed. The npm registry has no 2.3.1 tarball.
+- Scope: **server-only** test hygiene. No APK update.
+
+## 2.3.0
+
+- Tagged as `oc-phone-link@2.3.0` (merge `5d4c748`) and published to npm.
+  The server tree entered this monorepo in `bc0a0c4` with the front-door
+  README added in `44cb104`: eight-digit PIN, 90-day idle keys rotating at
+  45 days, UDP 41337 discovery, the HTTPS panel on 41338 and proxy on 41340,
+  and the loopback-only 41341 tunnel listener preview. The import itself made
+  no wire change.
+- The release ships Android APK 2.2.0 (digest in `whitelist.json`, release
+  notes in `nathwn12/my-opencode-app`). The APK sets the first PIN from the
+  phone in one `/setup` request, with a private-network guard and claim
+  attribution; the tunnel client and APK tunnel mode were deferred from 2.2.0
+  to 2.3.0.
+- Scope: **app-affecting**. A 2.2.0 APK already has the app side; an older APK
+  must update to pair with this beacon's eight-digit flow.
+
+## 2.2.0
+
+- App release 2.2.0 (APK digest in `whitelist.json`). The first PIN may be set
+  from the phone once via `POST /setup {pin, device, name}`, which also mints
+  that phone's key: private peers only, 409 `pin-exists` afterwards, 404 on
+  the tunnel listener. The claim is attributed in the panel and `agent.log`.
+  Eight-digit/600k PIN rules, owner token, 90-day idle / 45-day rotation keys
+  and the panel are unchanged.
+- Server 2.2.0 was staged in `bc0a0c4` and is the source of the 2.3.0 npm
+  release; its beacon carries the 41341 listener preview. App notes:
+  `nathwn12/my-opencode-app` CHANGELOG 2.2.0.
+- Scope: **app-affecting** for first-PIN-from-phone. A 2.2.0 APK user already
+  has it; only the 2.4.0 pairing rewrite needs a new APK.
+
+## 2.1.0
+
+- App release 2.1.0 (APK digest in `whitelist.json`, notes in
+  `nathwn12/my-opencode-app` CHANGELOG 2.1.0). No loopback auth bypass; no
+  password or token sent to the phone (upstream Basic auth is injected
+  in-process); auth-bound Android vault, re-lock and FLAG_SECURE; eight-digit
+  600k PIN with capped async derivation; per-device keys with 90-day idle /
+  45-day rotation; streaming and WebSocket proxy; cert SAN for active LAN IPs;
+  upstream port from the plugin context; minSdk 29.
+- Scope: **app-affecting** (APK and beacon together). A 2.2.0 APK already
+  carries all of it; an older APK must update.
 
 ## 2.0.11
 
