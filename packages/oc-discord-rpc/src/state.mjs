@@ -220,6 +220,15 @@ export function applyEvent(state, event, now) {
   const next = { ...(existing ?? blankRecord(id, seen)), lastSeen: seen };
   let currentID = previous.currentID;
 
+  // A step is a model signal for the session already on the card, never a
+  // reason to change which session the card shows. Promotion and model seeding
+  // stay with created/model.selected and the explicit picker; a step from an
+  // unrelated root, an unknown session, or a child whose parent metadata has
+  // not arrived yet must not claim the card before it can be classified.
+  if (type === 'session.step.started' && id !== currentID) {
+    return { sessions, currentID, lastModel: previous.lastModel, revision: previous.revision };
+  }
+
   // A child never owns the card. If the current session turns out to be a
   // child, recover another non-child session instead of blanking the card.
   if (parentID) {
@@ -255,6 +264,14 @@ export function applyEvent(state, event, now) {
     }
     case 'session.model.selected': {
       // A malformed event with no model must not erase a real selection.
+      seedModel(next, data);
+      break;
+    }
+    case 'session.step.started': {
+      // v2.4.2 carries the model actually used on a step, even when no picker
+      // event fired for a session opened before the plugin subscribed. Only
+      // the current session's step reaches here; the guard above stops every
+      // other id from promoting itself or seeding a model on the way through.
       seedModel(next, data);
       break;
     }

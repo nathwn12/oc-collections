@@ -87,6 +87,18 @@ function scripted(events) {
 const ev = (type, data) => ({ type, data });
 const created = (id, extra = {}) => ev('session.created', { sessionID: id, ...extra });
 const selected = (id, model) => ev('session.model.selected', { sessionID: id, model });
+// v2.4.2 Step.Started: the model actually used on a step, not a picker choice.
+const stepStarted = (id, model, at = 1) => ({
+  type: 'session.step.started',
+  data: {
+    sessionID: id,
+    assistantMessageID: 'msg_' + id,
+    agent: 'build',
+    model,
+    started: at,
+  },
+  durable: { aggregateID: id, seq: 1, version: 1 },
+});
 const tool = (id) => ev('session.tool.called', { sessionID: id, name: 'read', input: {} });
 const status = (id, kind) => ev('session.status', { sessionID: id, status: { type: kind } });
 
@@ -858,6 +870,172 @@ test('a session reporting a different model wins over the remembered one', async
   await tick(); await tick();
   assert.equal(rec.sends().at(-1).details, 'Coding with Second Model');
   await cleanup();
+});
+
+// --- A real step is a model signal; a worker's step is not ------------------
+
+test('a root-session step updates the card when no picker event fired for it', async () => {
+  const p = pushable();
+  const deepseek = { id: 'deepseek-v4.1-flash', providerID: 'opencode-go', variant: 'high' };
+  const gpt = { id: 'gpt-6.2-sol', providerID: 'openai', variant: 'medium' };
+  const { rec, cleanup } = await boot([], {}, undefined, 'OpenCode', {
+    // Production boot path: a sweep seeds the already-open session's model.
+    session: { list: async () => [{ id: 'ses_root', model: deepseek, time: { updated: 10 } }] },
+    event: { subscribe: p.subscribe },
+  });
+  const seeded = rec.sends().at(-1);
+  assert.equal(seeded.details, 'Coding with DeepSeek V4.1 Flash');
+  assert.equal(seeded.state, 'Reasoning High');
+
+  // The user is now on a root session whose step uses GPT. No model.selected
+  // event fired for it, so the step is the only signal with the real model.
+  p.push(stepStarted('ses_root', gpt, 2));
+  await tick(); await tick(); await tick();
+  const shown = rec.sends().at(-1);
+  assert.equal(shown.details, 'Coding with GPT 6.2 Sol', 'the actual step model reaches the card');
+  assert.equal(shown.state, 'Reasoning Medium');
+
+  // An explicit picker change still owns the card after a step.
+  p.push(selected('ses_root', { id: 'other/model', variant: 'low' }));
+  await tick(); await tick(); await tick();
+  assert.equal(rec.sends().at(-1).details, 'Coding with Other Model');
+  assert.equal(rec.sends().at(-1).state, 'Reasoning Low');
+  await cleanup();
+});
+
+test('a worker session step never overrides the root session model on the card', async () => {
+  const p = pushable();
+  const original = console.log;
+  console.log = () => {};
+  try {
+    const deepseek = { id: 'deepseek-v4.1-flash', providerID: 'opencode-go', variant: 'high' };
+    const gpt = { id: 'gpt-6.2-sol', providerID: 'openai', variant: 'medium' };
+    const { rec, cleanup } = await boot([], {}, undefined, 'OpenCode', {
+      session: { list: async () => [{ id: 'ses_root', model: deepseek, time: { updated: 10 } }] },
+      event: { subscribe: p.subscribe },
+    });
+    const before = rec.sends().at(-1);
+    assert.equal(before.details, 'Coding with DeepSeek V4.1 Flash');
+    // Root/worker attribution arrives once at created; children never own the card.
+    p.push(created('ses_worker', { parentID: 'ses_root', title: 'worker' }));
+    await tick(); await tick();
+    p.push(stepStarted('ses_worker', gpt, 3));
+    await tick(); await tick(); await tick();
+    const after = rec.sends().at(-1);
+    assert.equal(after.details, before.details, 'the worker model cannot replace the root model');
+    assert.equal(after.state, before.state);
+    assert.doesNotMatch(JSON.stringify(after), /gpt/i);
+    await cleanup();
+  } finally {
+    console.log = original;
+  }
+});
+
+test('a step from an unrelated root never takes over the card, known or unknown', async () => {
+  const p = pushable();
+  const original = console.log;
+  console.log = () => {};
+  try {
+    const deepseek = { id: 'deepseek-v4.1-flash', providerID: 'opencode-go', variant: 'high' };
+    const gpt = { id: 'gpt-6.2-sol', providerID: 'openai', variant: 'medium' };
+    const { rec, cleanup } = await boot([], {}, undefined, 'OpenCode', {
+      // Production boot path: a sweep seeds the session the card represents.
+      session: { list: async () => [{ id: 'ses_root', model: deepseek, time: { updated: 10 } }] },
+      event: { subscribe: p.subscribe },
+    });
+    assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash');
+
+    // Register a second root, then restore the real current session.
+    p.push(created('ses_other', { title: 'other' }));
+    await tick(); await tick();
+    p.push(selected('ses_root', deepseek));
+    await tick(); await tick();
+    assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash');
+
+    // A previously known unrelated root: its step carries a model but must
+    // never claim the card or seed its model.
+    p.push(stepStarted('ses_other', gpt, 2));
+    await tick(); await tick(); await tick();
+    assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash', 'a known unrelated root step cannot own the card');
+    assert.doesNotMatch(JSON.stringify(rec.sends().at(-1)), /gpt/i);
+
+    // A never-before-seen unrelated root: the same rule, with no record.
+    p.push(stepStarted('ses_unseen', { id: 'unseen-model', providerID: 'opencode-go' }, 3));
+    await tick(); await tick(); await tick();
+    assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash', 'an unknown root step cannot own the card');
+    assert.doesNotMatch(JSON.stringify(rec.sends().at(-1)), /unseen/i);
+
+    // Follow-on: a model-less update on the real current session still leaves
+    // its model on the card. If a foreign step had taken ownership, this event
+    // would be ignored and the foreign model would still be on screen.
+    p.push(status('ses_root', 'busy'));
+    await tick(); await tick(); await tick();
+    assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash');
+    await cleanup();
+  } finally {
+    console.log = original;
+  }
+});
+
+test('a step arriving before its parent metadata cannot seed the card as a root', async () => {
+  const p = pushable();
+  const original = console.log;
+  console.log = () => {};
+  try {
+    const deepseek = { id: 'deepseek-v4.1-flash', providerID: 'opencode-go', variant: 'high' };
+    const gpt = { id: 'gpt-6.2-sol', providerID: 'openai', variant: 'medium' };
+    const { rec, cleanup } = await boot([], {}, undefined, 'OpenCode', {
+      session: { list: async () => [{ id: 'ses_root', model: deepseek, time: { updated: 10 } }] },
+      event: { subscribe: p.subscribe },
+    });
+    assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash');
+
+    // No created event yet, so this step's parentID is unknown and it looks
+    // like a new modeled root. It still must not displace the shown session.
+    p.push(stepStarted('ses_child', gpt, 2));
+    await tick(); await tick(); await tick();
+    assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash', 'an unclassified step cannot own the card');
+    assert.doesNotMatch(JSON.stringify(rec.sends().at(-1)), /gpt/i);
+
+    // Parent metadata arrives later; the session is now a known child and
+    // still cannot own the card, even though its step already carried a model.
+    p.push(created('ses_child', { parentID: 'ses_root', title: 'worker', model: gpt }));
+    await tick(); await tick(); await tick();
+    assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash');
+    assert.doesNotMatch(JSON.stringify(rec.sends().at(-1)), /gpt/i);
+
+    // Follow-on: the real current session still drives the card, both on a
+    // model-less update and on a later explicit picker change.
+    p.push(status('ses_root', 'busy'));
+    await tick(); await tick(); await tick();
+    assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash');
+    p.push(selected('ses_root', gpt));
+    await tick(); await tick(); await tick();
+    assert.equal(rec.sends().at(-1).details, 'Coding with GPT 6.2 Sol');
+    assert.equal(rec.sends().at(-1).state, 'Reasoning Medium');
+    await cleanup();
+  } finally {
+    console.log = original;
+  }
+});
+
+test('an empty card is not permission for a step to pick an unclassified session', async () => {
+  const p = pushable();
+  const original = console.log;
+  console.log = () => {};
+  try {
+    const { rec, cleanup } = await boot([], {}, undefined, 'OpenCode', {
+      session: { list: async () => [] },
+      event: { subscribe: p.subscribe },
+    });
+    assert.equal('details' in rec.sends()[0], false, 'the boot card starts empty');
+    p.push(stepStarted('ses_orphan', { id: 'orphan-model', providerID: 'opencode-go' }, 1));
+    await tick(); await tick(); await tick();
+    assert.equal('details' in rec.sends().at(-1), false, 'a step with no current session stays on the bare card');
+    await cleanup();
+  } finally {
+    console.log = original;
+  }
 });
 
 test('a model change without a variant clears the previous effort', () => {
