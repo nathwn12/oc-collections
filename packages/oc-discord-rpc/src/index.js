@@ -6,6 +6,7 @@
 // dependencies. The shape is what the host executes either way.
 
 import { createClient } from "./ipc.mjs";
+import { resolveOpenedAt, defaultStateFile } from "./epoch.mjs";
 import { buildActivity, planAction, gateAfterAction, normalizeInterval } from "./presence.mjs";
 import { createState, applyEvent, selectSnapshot, revisionOf } from "./state.mjs";
 
@@ -41,6 +42,15 @@ let catalogTimeoutMs = DEFAULT_CATALOG_TIMEOUT_MS;
 let catalogTtlMs = DEFAULT_CATALOG_TTL_MS;
 let catalogCooldownMs = DEFAULT_CATALOG_COOLDOWN_MS;
 let holdGraceMs = DEFAULT_HOLD_GRACE_MS;
+// Epoch inputs are seams too: a reload is two module instances in one test
+// process, so pid/uptime/state file must be replaceable without touching the
+// real host. now still comes from the clock above, so __setClock({now}) and
+// every other clock seam keep their existing override power.
+let epochUptime = () => process.uptime();
+let epochPid = process.pid;
+let epochStateFile = defaultStateFile();
+let epochRead;
+let epochWrite;
 
 /** @param {(opts: object) => object} fn */
 export function __setClientFactory(fn) {
@@ -76,6 +86,17 @@ export function __setCatalogCooldown(ms) {
 /** @param {number|undefined} ms */
 export function __setHoldGrace(ms) {
   holdGraceMs = typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? ms : DEFAULT_HOLD_GRACE_MS;
+}
+
+/** @param {{uptime?: () => number, pid?: number, stateFile?: string,
+ *   read?: (file: string) => any, write?: (file: string, record: object) => void}} [options] */
+export function __setEpochEnv(options) {
+  epochUptime = typeof options?.uptime === 'function' ? options.uptime : () => process.uptime();
+  epochPid = Number.isFinite(options?.pid) ? options.pid : process.pid;
+  epochStateFile = typeof options?.stateFile === 'string' && options.stateFile
+    ? options.stateFile : defaultStateFile();
+  epochRead = typeof options?.read === 'function' ? options.read : undefined;
+  epochWrite = typeof options?.write === 'function' ? options.write : undefined;
 }
 
 /** @param {{now?: () => number, setTimeout?: Function, clearTimeout?: Function}} [options] */
@@ -172,7 +193,17 @@ export default {
         return () => {};
       }
 
-      const openedAt = clock(); // once, at open time, never per turn
+      // Once per setup, never per turn: a fresh record (or, failing that, the
+      // host process start time) survives /reload, so Discord keeps counting.
+      const openedAt = resolveOpenedAt({
+        now: () => clock(),
+        uptime: epochUptime,
+        pid: epochPid,
+        stateFile: epochStateFile,
+        read: epochRead,
+        write: epochWrite,
+        trace,
+      });
       const directory = ctx.location && typeof ctx.location.directory === 'string' && ctx.location.directory
         ? ctx.location.directory : undefined;
       // The host's internal app name is not the display name: it is lowercase

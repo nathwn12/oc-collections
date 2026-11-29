@@ -3,16 +3,27 @@
 // fake clock/timer queue replaces the host clock, so the interval gate is
 // proved by advancing time rather than by sleeping.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { createState, applyEvent, selectSnapshot, revisionOf, splitModel } from '../src/state.mjs';
 import { DEFAULT_LARGE_IMAGE } from '../src/index.js';
+import { OPENED_AT_MAX_AGE_MS, defaultStateFile, resolveOpenedAt } from '../src/epoch.mjs';
 import { buildActivity } from '../src/presence.mjs';
 
 const ENTRY = path.join(import.meta.dirname, '..', 'src', 'index.js');
 let loads = 0;
-const load = () => import(pathToFileURL(ENTRY).href + '?n=' + ++loads);
+// Each load is a fresh module instance, which is also how /reload looks to the
+// plugin. The legacy suite keeps its old meaning: the injected clock alone
+// anchors the card, with zero uptime and no file I/O. The epoch tests below
+// override this seam with real temp files when they need persistence.
+const load = async () => {
+  const mod = await import(pathToFileURL(ENTRY).href + '?n=' + ++loads);
+  mod.__setEpochEnv({ uptime: () => 0, read: () => null, write: () => {} });
+  return mod;
+};
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 function fakeClock(start) {
@@ -930,4 +941,123 @@ test('the interval gate still applies to an upgrade that follows a cancelled hol
   assert.equal(rec.sends().length, 2);
   assert.equal(clock.pending(), 0);
   await cleanup();
+});
+
+// --- Stable presence clock: reload, restart and hostile state files --------
+
+function epochDir(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-discord-epoch-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+// Two calls to bootEpoch are two module instances: exactly what a /reload does.
+async function bootEpoch(env, start, t) {
+  const mod = await load();
+  const clock = fakeClock(start);
+  const rec = recorder();
+  mod.__setClock({ now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+  mod.__setClientFactory(() => rec.client);
+  mod.__setEpochEnv(env);
+  const cleanup = await mod.default.setup({
+    options: { appId: '123456', minIntervalMs: 0 },
+    app: { name: 'OpenCode' },
+    event: { subscribe: scripted([created('s1')]) },
+  });
+  await tick();
+  t.after(() => cleanup());
+  return { mod, rec };
+}
+
+test('the persisted record lives in the host state home under ~/.local/state/opencode', () => {
+  const file = defaultStateFile();
+  assert.ok(file.endsWith(path.join('.local', 'state', 'opencode', 'discord-rpc.json')));
+  assert.equal(path.isAbsolute(file), true);
+  assert.equal(OPENED_AT_MAX_AGE_MS, 12 * 60 * 60 * 1000);
+});
+
+test('a reload in the same process reuses the exact persisted epoch', async (t) => {
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const start = 1795869962203;
+  const first = await bootEpoch({ stateFile, pid: 4242, uptime: () => 3 }, start, t);
+  const record1 = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  assert.equal(record1.openedAt, start - 3000);
+  assert.equal(record1.hostPid, 4242);
+
+  // Same pid, later now, and a very different uptime: only the record can
+  // explain an identical epoch. A fresh Date.now() or uptime would move it.
+  const second = await bootEpoch({ stateFile, pid: 4242, uptime: () => 30 }, start + 60000, t);
+  const record2 = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  assert.equal(record2.openedAt, record1.openedAt, 'the epoch is identical, not merely close');
+  assert.equal(record2.hostPid, 4242);
+  assert.equal(record2.updatedAt, start + 60000, 'reuse refreshes the live host stamp');
+  assert.equal(second.rec.sends()[0].timestamps.start, first.rec.sends()[0].timestamps.start);
+  assert.equal(second.rec.sends()[0].timestamps.start, Math.floor(record1.openedAt / 1000));
+});
+
+test('a different pid with a fresh record still reuses the epoch', async (t) => {
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const openedAt = 1795869962203 - 3000;
+  fs.writeFileSync(stateFile, JSON.stringify({ openedAt, hostPid: 1111, updatedAt: openedAt }));
+  const { rec } = await bootEpoch({ stateFile, pid: 2222, uptime: () => 99 }, openedAt + 1000, t);
+  assert.equal(rec.sends()[0].timestamps.start, Math.floor(openedAt / 1000));
+  const record = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  assert.equal(record.openedAt, openedAt, 'the epoch is unchanged across a restart');
+  assert.equal(record.hostPid, 2222, 'the record tracks the new host');
+  assert.equal(record.updatedAt, openedAt + 1000);
+});
+
+test('a record older than MAX_AGE is re-derived from host uptime, not reused', async (t) => {
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const stale = 1795869962203;
+  fs.writeFileSync(stateFile, JSON.stringify({ openedAt: stale, hostPid: 1111, updatedAt: stale }));
+  const now = stale + OPENED_AT_MAX_AGE_MS + 1;
+  const expected = now - 7000;
+  const { rec } = await bootEpoch({ stateFile, pid: 2222, uptime: () => 7 }, now, t);
+  const record = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  assert.notEqual(record.openedAt, stale);
+  assert.equal(record.openedAt, expected);
+  assert.equal(rec.sends()[0].timestamps.start, Math.floor(expected / 1000));
+});
+
+test('missing and corrupt state files fall back to uptime without throwing', async (t) => {
+  const dir = epochDir(t);
+  const missing = path.join(dir, 'missing.json');
+  const corrupt = path.join(dir, 'corrupt.json');
+  fs.writeFileSync(corrupt, '{not json');
+  const now = 1795869962203;
+  const expected = now - 5000;
+  for (const stateFile of [missing, corrupt]) {
+    const openedAt = resolveOpenedAt({ now: () => now, uptime: () => 5, pid: 9, stateFile });
+    assert.equal(Number.isFinite(openedAt), true);
+    assert.equal(openedAt, expected);
+    const { rec } = await bootEpoch({ stateFile, pid: 9, uptime: () => 5 }, now, t);
+    assert.equal(rec.sends()[0].timestamps.start, Math.floor(expected / 1000));
+  }
+});
+
+test('an unwritable state path never blocks setup', async (t) => {
+  const dir = epochDir(t);
+  const blocker = path.join(dir, 'blocker');
+  fs.writeFileSync(blocker, 'a regular file, not a directory');
+  const stateFile = path.join(blocker, 'discord-rpc.json');
+  const now = 1795869962203;
+  let openedAt;
+  await assert.doesNotReject(async () => {
+    openedAt = resolveOpenedAt({ now: () => now, uptime: () => 2, pid: 7, stateFile });
+  });
+  assert.equal(openedAt, now - 2000);
+  const { rec } = await bootEpoch({ stateFile, pid: 7, uptime: () => 2 }, now, t);
+  assert.equal(rec.sends()[0].timestamps.start, Math.floor((now - 2000) / 1000));
+});
+
+test('a non-finite resolution leaves no timestamps key on the card', async (t) => {
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const openedAt = resolveOpenedAt({
+    now: () => Number.NaN, uptime: () => 5, pid: 7, stateFile,
+  });
+  assert.equal(Number.isFinite(openedAt), false);
+  const { activity } = buildActivity({ appName: 'OpenCode', openedAt }, { appName: 'OpenCode' });
+  assert.equal('timestamps' in activity, false);
+  assert.equal(fs.existsSync(stateFile), false, 'garbage is never persisted');
 });
