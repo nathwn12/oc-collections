@@ -69,7 +69,7 @@
     "@opentui/core": "^0.9.7",
     "@opentui/solid": "^0.9.7",
     "@types/bun": "^1.4.5",
-    "solid-js": "1.9.19",
+    "solid-js": "2.0.4",
     "string-width": "7.2.0",
     "typescript": "^7.0.2"
   },
