@@ -49,7 +49,9 @@ Playing OpenCode                             activity.name, from appName
 
 The last shown model and reasoning level are sticky: a session event with no model cannot strip either line, a new model-less session cannot evict a current session that has one, and a current session revealed as a child falls back to the previous non-child. A genuine model change with no variant clears the old effort. A card that would remove a visible field (`details`, `state` or buttons) is held for five seconds instead of being published at once; if the field does not return, that settled card is published after the grace. Upgrades and clears are never held.
 
-The clock is `timestamps.start`, set when OpenCode opens, and it counts up perpetually, idle or not. There is no end timestamp and no mode or option that moves the anchor: the timer is the length of time OpenCode has been open. That is the owner's choice: Discord advances the timer on its own from `timestamps.start`, so keeping it running costs no updates.
+The clock is `timestamps.start`, set when OpenCode opens, and it counts up perpetually, idle or not. There is no end timestamp and no mode or option that moves the anchor: the timer is the length of time OpenCode has been open. Discord advances the timer on its own from `timestamps.start`, so keeping it running costs no updates — the same epoch second sent again continues the same clock instead of restarting it.
+
+That epoch is stable. It is resolved once at setup from a persisted record when that record is fresh (within 12 hours), otherwise from the host process start time (`now - process.uptime()`), never from a bare load-time `Date.now()`. The record lives at `~/.local/state/opencode/discord-rpc.json` and holds `{ openedAt, hostPid, updatedAt }`; writing it is best-effort, so an unwritable or corrupt file never blocks the plugin. A `/reload` reuses the same epoch and the clock keeps running. A host restart reuses it too while the record is fresh, as long as the 12-hour window has not passed; after a longer gap (a sleep or a machine off for days) the clock re-anchors to the new host start.
 
 ## Privacy
 
@@ -67,6 +69,10 @@ The alternative is `https://raw.githubusercontent.com/lobehub/lobe-icons/refs/he
 - Updates are coalesced at a minimum interval (`minIntervalMs`, default 15 seconds) because Discord rate-limits activity updates. The card is a status line, not a live log.
 - Without an application id nothing is published. The plugin does not create the Discord application for you.
 - The header line reads `activity.name` and is not taken from `details`. Discord's docs only say that the App Name is configured in the app's settings ("You can't set App Name when setting presence—it's always the name configured in your app's settings"), but the live card contradicts that: over the local IPC path `activity.name` is honoured, so a registered portal app named `OpenCode` is **not** required for the header. This was observed with the app id still naming a different program. The icon still comes from the application registered against your `appId`.
+
+## Known limitations
+
+- Real-host restart behaviour is proven in unit tests but not yet on a live Discord host: the tests inject pid, uptime and the state file, so an actual OpenCode restart with Discord watching the card has not been observed.
 
 ## Options
 

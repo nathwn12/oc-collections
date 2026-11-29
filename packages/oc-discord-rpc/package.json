@@ -38,7 +38,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "check": "node --check src/index.js && node --check src/ipc.mjs && node --check src/presence.mjs && node --check src/state.mjs && node --test \"test/**/*.test.js\"",
+    "check": "node --check src/index.js && node --check src/epoch.mjs && node --check src/ipc.mjs && node --check src/presence.mjs && node --check src/state.mjs && node --test \"test/**/*.test.js\"",
     "test": "node --test \"test/**/*.test.js\"",
     "prepublishOnly": "node ../../scripts/check-version-cell.mjs . && bun run check"
   },

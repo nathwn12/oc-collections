@@ -13,10 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The model's human name comes from `ctx.model.list()` (matching `modelID` before `id` inside the session's `providerID`), with a deterministic prettifier fallback instead of the raw id. A catalogue name that arrives late replaces the fallback on the next send.
 - Levels use display names (`Low`, `Medium`, `High`, `XHigh`, `Max`, `Minimal`) with first-letter capitalisation for anything else; no middle dot or parentheses remain on the text lines.
 - `assets.large_text` carries `<providerID> · <version>` from `ctx.app.version`, omitted when neither part is known. `type` is explicitly `0` (`Playing`).
-- The clock is unchanged: `timestamps.start` is when OpenCode opened, with no end timestamp, mode, persistence or command.
+- The clock still runs from when OpenCode opened with no end timestamp, mode or command, but its epoch is now stable: `timestamps.start` survives `/reload` and, within a 12-hour freshness window, a host restart.
 
 ### Fixed
 
+- The presence clock no longer restarts from zero on `/reload`. `openedAt` resolves once at setup from a fresh persisted record (`~/.local/state/opencode/discord-rpc.json`, 12-hour maximum age) or from the host process start time, and refreshes `hostPid`/`updatedAt` on reuse. Missing, corrupt and unwritable state files are ignored without throwing.
 - The model catalogue is now one bounded snapshot per provider (one-hour TTL, 60-second miss cooldown) instead of a permanent per-model cache: a failed or empty fetch no longer poisons the name, and a model added mid-day appears without a restart.
 - A boot sweep that seeds no model now retries on a bounded schedule (2 s, 5 s, 15 s, 60 s, then every five minutes, capped) and falls back to an unfiltered query when the directory-scoped query finds no model. A live model event cancels the retries; cleanup leaves no timer armed.
 - The last shown model, provider and effort are sticky, and a current session revealed as a child recovers the previous non-child session instead of blanking the card. A model change without a variant clears the old effort.
