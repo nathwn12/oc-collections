@@ -794,10 +794,10 @@ test('a scoped sweep with no model retries unfiltered before giving up', async (
   const queries = [];
   const rows = [{ id: 'ses_unscoped', model: 'unscoped-model', location: { directory: 'D:/elsewhere' }, time: { updated: 5 } }];
   const { rec, cleanup } = await boot([], {}, undefined, 'OpenCode', {
-    location: { directory: 'C:/Users/nathan' },
+    location: { directory: 'C:/Users/you' },
     session: { list: async (query) => { queries.push(query); return queries.length === 1 ? [] : rows; } },
   });
-  assert.deepEqual(queries[0], { directory: 'C:/Users/nathan', order: 'desc', limit: 50 });
+  assert.deepEqual(queries[0], { directory: 'C:/Users/you', order: 'desc', limit: 50 });
   assert.deepEqual(queries[1], {});
   assert.equal(rec.sends()[0].details, 'Coding with Unscoped Model');
   await cleanup();
