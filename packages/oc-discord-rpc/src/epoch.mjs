@@ -3,17 +3,21 @@
 // OpenCode re-evaluates a plugin on /reload, so a per-load Date.now() restarts
 // the Discord timer from zero. Discord draws elapsed time from the epoch second
 // we send, so re-sending the same epoch keeps the card's clock running. The
-// epoch is resolved once at setup, from a persisted record when it is fresh and
-// from the host process start time otherwise; resolution never uses a bare
-// per-load now. Every dependency is injectable, so the whole decision is
-// provable offline without touching the real state file.
+// epoch is resolved once at setup, from a persisted record only when it is
+// fresh and was written by this host process (a /reload keeps the pid, a real
+// restart does not); otherwise it comes from the host process start time.
+// Resolution never uses a bare per-load now. Every dependency is injectable,
+// so the whole decision is provable offline without touching the real state
+// file.
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-// A fresh record is trusted for half a day. Older means the machine slept or
-// the app was closed long ago, so the clock is re-derived from uptime.
+// A fresh record is trusted for half a day, but only from this host process.
+// Older means the machine slept or the app was closed long ago, and a record
+// from another pid belongs to a previous service instance: both re-derive the
+// clock from uptime.
 export const OPENED_AT_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 
 // The host state home used elsewhere in this repo is ~/.local/state/opencode
@@ -73,11 +77,18 @@ export function resolveOpenedAt(options = {}) {
   try { record = read(stateFile); } catch { record = null; }
 
   const stored = record && record.openedAt;
+  const storedPid = record && record.hostPid;
   const age = finite(stored) && finite(at) ? at - stored : NaN;
+  // A record only belongs to this service instance when it names the same
+  // host pid: a real restart (new pid) restarts the clock, a soft /reload
+  // keeps the pid and still reuses the epoch. An incomplete or corrupt record
+  // cannot prove the same host, so it re-derives from uptime like a stale one.
+  const sameHost = finite(storedPid) && storedPid === hostPid;
   let openedAt;
   let source;
-  if (age <= OPENED_AT_MAX_AGE_MS) {
-    // NaN fails this comparison, so a broken clock re-derives instead.
+  if (sameHost && age >= 0 && age <= OPENED_AT_MAX_AGE_MS) {
+    // NaN and a future timestamp both fail this comparison, so a broken
+    // clock or a hostile record re-derives instead.
     openedAt = stored;
     source = 'persisted record';
   } else {
@@ -92,6 +103,8 @@ export function resolveOpenedAt(options = {}) {
       write(stateFile, { openedAt, hostPid, updatedAt: at });
     } catch { /* best effort: never throw into the host */ }
   }
-  trace('presence clock from ' + source);
+  try {
+    trace('presence clock from ' + source);
+  } catch { /* best effort: a broken logger never blocks setup */ }
   return openedAt;
 }
