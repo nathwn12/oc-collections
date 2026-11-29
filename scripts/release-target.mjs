@@ -41,7 +41,8 @@ export const ALLOWED = [  "@nathwn12/oc-bifrost",
 // mistake the refusal exists to catch. oc-title used to be private; the owner
 // has admitted it as a public package, so it is now in ALLOWED and ships on npm
 // (first publish 0.1.0, then trusted publishing from the release lane). oc-fix
-// and every other private package remain source-only and are still refused.
+// was a private package here until the owner's 2026-11-29 ruling removed it;
+// every private package still in the tree remains source-only and is refused.
 
 const ROOT = path.resolve(import.meta.dirname, "..")
 

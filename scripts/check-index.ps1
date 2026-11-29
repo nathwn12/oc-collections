@@ -82,11 +82,10 @@ $ua = @{ 'User-Agent' = 'oc-collections-index-check/1.0' }
 # failure too, so the table and this list can never both claim the same package.
 # oc-title was omitted here while it was private; the owner has since admitted
 # it as a public package, so it is released from this repo and has its own table
-# row. oc-fix stays omitted: the guard remains for private packages a stranger
-# cannot install.
-$Omitted = @{
-    'oc-fix'   = 'private: developed in-tree, wired by its checkout, no npm release'
-}
+# row. oc-fix was omitted here until the owner's 2026-11-29 ruling retired it;
+# its directory is gone, so its reasoned omission went with it. The guard stays
+# for a future private package a stranger cannot install.
+$Omitted = @{}
 
 # Kinds whose row ships an npm artifact, so a row of that kind with a version
 # pin is an installation target. `repo` is deliberately absent: the index's own
