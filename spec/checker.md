@@ -19,16 +19,20 @@ Config: [docs-check.json](../docs-check.json) pins version 0.2.0 and checker SHA
 
 ## Expected report-only findings
 
-The real report prints six findings, all `forbidden` facts that predated adoption.
-None fails the phase-1 report job:
+None fails the phase-1 report job. Run on 2026-11-29, `node docs-check.mjs --report`
+printed 10 findings, all `forbidden` semver-literal matches in the README index
+version cells (README.md:17 through :26, one per released row), ending with
+`10 findings (report)` and exit 0. The six findings at fixed AGENTS.md lines
+this page listed when written on 2026-11-26 no longer describe the report; a
+line list is not the contract, because the index table moves.
 
-- [AGENTS.md](../AGENTS.md):82 — published release-version strings in the release history.
-- packages/oc-bifrost/AGENTS.md:31 and :81 — route-floor and peer-history versions sourced from that package's `INSTALL.md`.
-- packages/oc-flight-deck/AGENTS.md:9, :44 and :46 — install-command phrasing and host-version facts.
-
-These policy files are preserved byte-for-byte by this adoption. Relocating those facts was
-not a straightforward docs-only move: the root file is this repository's active policy
-surface, and the package files are package-owned policy with their own installation
-sources. Changing them would exceed this seam; the findings stay report-only and are
-recorded here rather than suppressed. See [docs-structure.md](docs-structure.md) for where
+The contract is the finding classes, not a count: `forbidden` semver literals
+in the index version cells (source-manifest versions the release runner writes
+and then restores, per `docs/RELEASE.md`) and any version or host-path strings
+the configured `forbidden` patterns catch in AGENTS.md files. At the time the
+six-finding list was written those policy files were preserved byte-for-byte by
+this adoption: the root file is this repository's active policy surface and the
+package files are package-owned policy with their own installation sources, so
+relocating those facts exceeded the seam and the findings stayed report-only
+rather than suppressed. See [docs-structure.md](docs-structure.md) for where
 the gate's files live.

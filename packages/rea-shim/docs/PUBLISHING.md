@@ -12,7 +12,7 @@ Do not publish, tag or release from an automated session. Publication is an owne
 
 ## Version checklist
 
-A release requires `packages/rea-shim/package.json` and a `CHANGELOG.md` entry on the same commit. Bump the root index version cell in the same change; a manifest bump without that cell fails the structural index check.
+A release requires `packages/rea-shim/package.json` and a `CHANGELOG.md` entry on the same commit. Do not hand-edit the root index version cell: the runner writes the derived version into the manifest, the index cell and the lockfile in the release job, then restores every tracked file (`docs/RELEASE.md`). A manifest bump without the matching cell fails the structural index check, and the runner supplies both.
 
 The upstream pin is data in `lib/sources.js`: tag, filename, byte count, SHA-256 and the native config key. A new upstream version needs its own independently verified hash before the pin moves. There is no scheduled bump and no background updater.
 
@@ -20,7 +20,7 @@ The upstream pin is data in `lib/sources.js`: tag, filename, byte count, SHA-256
 
 ## Version reconciliation
 
-The historical tag `rea-shim@0.2.4` carried a manifest declaring 0.2.3. The 0.3.0 release moved the manifest from that stale value under the 0.x breaking rule; this release keeps the cell aligned at 0.4.0. The owner resolves the live registry tag pair before tagging.
+The historical tag `rea-shim@0.2.4` carried a manifest declaring 0.2.3. The 0.3.0 release moved the manifest from that stale value under the 0.x breaking rule; the 0.4.0 cell was aligned when this was written. 2026-11-29: npm reports 0.4.1 (`npm view rea-shim version`) and the runner writes the derived cell only inside the release job before restoring the tree, so the committed cell is a source-manifest value, not a live registry claim. The owner resolves the live registry tag pair before tagging.
 
 ## Release evidence
 

@@ -29,7 +29,7 @@ npm run check -w oc-harness-setup
 - `package.json` — package manifest, `files` list, and the `test` / `check` scripts.
 - `README.md` — the user-facing install story.
 - `CHANGELOG.md` — the Keep a Changelog record.
-- `.github/workflows/` — continuous checks and the tag-driven publish workflow.
+- No `.github/workflows/` ships with this pack (2026-11-29 correction): checks and publishing run from the monorepo root's `ci.yml` and `release.yml`, both merge-driven.
 
 ## Conventions
 
