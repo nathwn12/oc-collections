@@ -9,7 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { createState, applyEvent, selectSnapshot, revisionOf, splitModel } from '../src/state.mjs';
-import { DEFAULT_LARGE_IMAGE } from '../src/index.js';
+import { DEFAULT_LARGE_IMAGE, DEFAULT_APP_ID } from '../src/index.js';
 import { OPENED_AT_MAX_AGE_MS, defaultStateFile, resolveOpenedAt } from '../src/epoch.mjs';
 import { buildActivity } from '../src/presence.mjs';
 
@@ -131,33 +131,93 @@ test('splitModel reads an object variant and keeps the raw catalogue fields', ()
   });
 });
 
-test('no app id leaves the plugin inert: no client, one log line, no-op cleanup', async () => {
+test("an explicit appId of '' / null / false stays inert: no client, one log line, no-op cleanup", async () => {
   const saved = process.env.OC_DISCORD_APP_ID;
   delete process.env.OC_DISCORD_APP_ID;
-  const mod = await load();
-  mod.__setClock();
-  let factoryCalls = 0;
-  mod.__setClientFactory(() => { factoryCalls++; return recorder().client; });
-  const logs = [];
-  const original = console.log;
-  console.log = (...args) => logs.push(args.join(' '));
-  let cleanup;
   try {
-    cleanup = await mod.default.setup({
-      options: { trace: true },
-      app: { name: 'OpenCode' },
-      event: { subscribe: scripted([]) },
-    });
+    const mod = await load();
+    mod.__setClock();
+    let factoryCalls = 0;
+    mod.__setClientFactory(() => { factoryCalls++; return recorder().client; });
+    for (const appId of ['', null, false]) {
+      const logs = [];
+      const original = console.log;
+      console.log = (...args) => logs.push(args.join(' '));
+      let cleanup;
+      try {
+        cleanup = await mod.default.setup({
+          options: { trace: true, appId },
+          app: { name: 'OpenCode' },
+          event: { subscribe: scripted([]) },
+        });
+      } finally {
+        console.log = original;
+      }
+      assert.equal(factoryCalls, 0, JSON.stringify(appId) + ' must not build a client');
+      assert.equal(logs.length, 1, JSON.stringify(appId) + ' logs exactly one line');
+      assert.match(logs[0], /OC_DISCORD_APP_ID/);
+      assert.doesNotThrow(() => cleanup());
+      assert.equal(logs.length, 1);
+    }
   } finally {
-    console.log = original;
     if (saved === undefined) delete process.env.OC_DISCORD_APP_ID;
     else process.env.OC_DISCORD_APP_ID = saved;
   }
-  assert.equal(factoryCalls, 0);
-  assert.equal(logs.length, 1);
-  assert.match(logs[0], /OC_DISCORD_APP_ID/);
-  assert.doesNotThrow(() => cleanup());
-  assert.equal(logs.length, 1);
+});
+
+// No appId is injected here: these exercise the production resolution path.
+async function bootAppId(options, envValue) {
+  const saved = process.env.OC_DISCORD_APP_ID;
+  if (envValue === undefined) delete process.env.OC_DISCORD_APP_ID;
+  else process.env.OC_DISCORD_APP_ID = envValue;
+  try {
+    const mod = await load();
+    const rec = recorder();
+    let factoryArg;
+    mod.__setClock();
+    mod.__setClientFactory((arg) => { factoryArg = arg; return rec.client; });
+    const cleanup = await mod.default.setup({
+      options: { minIntervalMs: 0, ...options },
+      app: { name: 'OpenCode' },
+      event: { subscribe: scripted([]) },
+    });
+    await tick();
+    return { rec, cleanup, clientId: factoryArg && factoryArg.clientId };
+  } finally {
+    if (saved === undefined) delete process.env.OC_DISCORD_APP_ID;
+    else process.env.OC_DISCORD_APP_ID = saved;
+  }
+}
+
+test('DEFAULT_APP_ID is the permanent bundled id', () => {
+  assert.equal(
+    DEFAULT_APP_ID,
+    '1576225438995316886',
+    "changing DEFAULT_APP_ID invalidates every installed user's presence; the bundled id is permanent by policy",
+  );
+});
+
+test('no appId and no env uses the bundled id and attempts an activity', async () => {
+  const { rec, cleanup, clientId } = await bootAppId({}, undefined);
+  assert.equal(clientId, DEFAULT_APP_ID, 'the bundled id is the default');
+  assert.ok(rec.sends().length >= 1, 'an activity was attempted');
+  await cleanup();
+});
+
+test('OC_DISCORD_APP_ID wins over the bundled default', async () => {
+  const { rec, cleanup, clientId } = await bootAppId({}, '999888777666555444');
+  assert.equal(clientId, '999888777666555444', 'the env var overrides the bundled default');
+  assert.ok(rec.sends().length >= 1, 'an activity was attempted');
+  await cleanup();
+});
+
+test('options.appId wins over the env var and the bundled default', async () => {
+  const { rec, cleanup, clientId } = await bootAppId(
+    { appId: '111222333444555666' }, '999888777666555444',
+  );
+  assert.equal(clientId, '111222333444555666', 'the option overrides env and default');
+  assert.ok(rec.sends().length >= 1, 'an activity was attempted');
+  await cleanup();
 });
 
 test('openedAt passes through untouched and the snapshot has exactly ten fields', async () => {

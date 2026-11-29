@@ -24,6 +24,10 @@ const SWEEP_RETRY_DELAYS_MS = [2000, 5000, 15000, 60000];
 const SWEEP_RETRY_CAP = 12;
 const DEFAULT_HOLD_GRACE_MS = 5000;
 
+// Bundled Discord application id. Public by design (it appears in OAuth URLs)
+// and permanent by policy: installed users rely on it, so it is never rotated.
+export const DEFAULT_APP_ID = '1576225438995316886';
+
 // The official OpenCode mark, pinned to an immutable commit so the URL cannot
 // move under a user who never configured an image. Discord's media proxy
 // fetches it; an external https URL means no Art Asset upload is needed.
@@ -182,9 +186,15 @@ export default {
         ? (message) => console.log('oc-discord-rpc: ' + message)
         : () => {};
 
-      const appId = textOf(o.appId) ?? textOf(process.env.OC_DISCORD_APP_ID);
+      // First non-empty wins: option, then env, then the bundled id. An
+      // explicit '' / null / false is an opt-out, not a missing value: ??
+      // alone would resurrect the default for an empty string.
+      const optedOut = o.appId === '' || o.appId === null || o.appId === false;
+      const appId = optedOut
+        ? undefined
+        : textOf(o.appId) ?? textOf(process.env.OC_DISCORD_APP_ID) ?? DEFAULT_APP_ID;
       if (!appId || o.enabled === false) {
-        // Inert is the default: one line, no factory call, no socket, no timers.
+        // Explicit opt-out only: one line, no factory call, no socket, no timers.
         trace('inert: set appId in plugin options or OC_DISCORD_APP_ID to enable Discord presence');
         return () => {};
       }

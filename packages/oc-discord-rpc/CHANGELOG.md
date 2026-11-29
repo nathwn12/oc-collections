@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The plugin now ships a bundled Discord application id (`1576225438995316886`) and works on install with no Developer Portal setup. Resolution order is `appId` option, then `OC_DISCORD_APP_ID`, then the bundled default; an explicit `appId: ""`, `null` or `false` stays inert. The bundled app is named `OpenCode`, is community-run and unverified (not an official anomalyco application), and its public id is permanent by policy.
+
 ### Changed
 
 - The card now renders `details: Coding with <model display name>` and `state: Reasoning <Level>` instead of a single combined line. `details` no longer repeats the header name; `state` is omitted entirely at `default` (any case) or with no variant.

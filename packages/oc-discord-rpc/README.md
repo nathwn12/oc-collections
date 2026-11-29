@@ -16,7 +16,9 @@ Add the plugin to `~/.config/opencode/opencode.jsonc` and restart OpenCode:
 { "plugins": ["oc-discord-rpc"] }
 ```
 
-The plugin needs a Discord **application id** and is inert without one. Create an application in the Discord Developer Portal and pass its id as `appId`, or set `OC_DISCORD_APP_ID`. There is no bundled id because there is no official one. With no id the plugin logs a single line and does nothing else.
+That is all: the plugin ships with a bundled application id and publishes a card out of the box. No Discord Developer Portal account or setup step is needed.
+
+To use your own application for different branding, create an application in the Discord Developer Portal, **enable Rich Presence** for it, and pass its id as `appId` (or set `OC_DISCORD_APP_ID`). A custom application without Rich Presence enabled cannot publish a card; the bundled one already has it enabled.
 
 ```jsonc
 {
@@ -28,6 +30,14 @@ The plugin needs a Discord **application id** and is inert without one. Create a
   ]
 }
 ```
+
+To stay inert, set `"enabled": false`, or pass `appId: ""`, `appId: null` or `appId: false`. An explicit empty or false option is an opt-out: it does not fall back to the bundled id, and the plugin logs one line and sends nothing.
+
+## About the bundled app
+
+The bundled application is named `OpenCode`. It is community-run and unverified, and is **not** an official anomalyco application. Its id (`1576225438995316886`) is public by design: it appears in OAuth URLs and is not a secret.
+
+The id is stable by policy — it will not be removed or renamed — so you can rely on the default without configuring anything, and a presence outage will not come from the id disappearing.
 
 ## What it shows
 
@@ -67,7 +77,7 @@ The alternative is `https://raw.githubusercontent.com/lobehub/lobe-icons/refs/he
 
 - The Discord desktop client must be running on the same machine. The plugin speaks Discord's local IPC socket (`discord-ipc-0` through `discord-ipc-9`) and does nothing when no client is up.
 - Updates are coalesced at a minimum interval (`minIntervalMs`, default 15 seconds) because Discord rate-limits activity updates. The card is a status line, not a live log.
-- Without an application id nothing is published. The plugin does not create the Discord application for you.
+- The bundled id works out of the box. A custom `appId` must already exist with Rich Presence enabled; the plugin does not create Discord applications for you. Explicit `appId: ""`, `null` or `false`, and `enabled: false`, keep the plugin inert.
 - The header line reads `activity.name` and is not taken from `details`. Discord's docs only say that the App Name is configured in the app's settings ("You can't set App Name when setting presence—it's always the name configured in your app's settings"), but the live card contradicts that: over the local IPC path `activity.name` is honoured, so a registered portal app named `OpenCode` is **not** required for the header. This was observed with the app id still naming a different program. The icon still comes from the application registered against your `appId`.
 
 ## Known limitations
@@ -76,7 +86,7 @@ The alternative is `https://raw.githubusercontent.com/lobehub/lobe-icons/refs/he
 
 ## Options
 
-- `appId` — the Discord application id; also settable with `OC_DISCORD_APP_ID`. With no id the plugin is inert.
+- `appId` — a custom Discord application id for different branding; also settable with `OC_DISCORD_APP_ID`. Defaults to the bundled `1576225438995316886` when neither is set; pass `""`, `null` or `false` to stay inert.
 - `enabled` — default `true`; `false` disables the plugin without uninstalling it.
 - `minIntervalMs` — minimum gap between presence updates, default `15000`; positive values under `1000` clamp up to `1000`.
 - `largeImage` — a full `https://` URL or an uploaded asset key for `large_image`; empty sends no image.
