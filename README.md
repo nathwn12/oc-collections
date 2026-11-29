@@ -10,7 +10,7 @@ Open [`packages/`](packages), or take a row from the catalog below. Each package
 
 The catalog is grouped **Plugin → MCP → CLI → Repo**. Each package row links to its README and npm page; `oc-phone-link` also links its Android APK.
 
-**Version** is the source manifest version, not a live npm version. The separate registry check runs after publication.
+**Version** is the source manifest version, not a live npm version — npm shows the published version on each row's linked npm page. The separate registry check runs after publication.
 
 | Package | Kind | Version | What it does | Install |
 | --- | --- | --- | --- | --- |
