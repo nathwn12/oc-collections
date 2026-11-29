@@ -1,0 +1,26 @@
+id: 2
+title: Remove the oc-fix package
+status: decided
+date: "2026-11-29"
+context: |-
+  The owner ruled on 2026-11-29 that oc-fix is no longer needed or relevant.
+  In the harness the package had already been retired by ADR 0041; this
+  repository still carried packages/oc-fix as a private workspace, wired into
+  the shared workspace plan, the bun lockfile and the structural index check's
+  reasoned omission list. It was never releasable: no release-allowlist entry,
+  no dispatch choice, no index-registry scope row and no README table row.
+decision: |-
+  Delete packages/oc-fix with git rm, drop its three entries from
+  scripts/workspace-plan.mjs, remove its workspace block and package alias by
+  regenerating bun.lock with bun install, remove its $Omitted entry from
+  scripts/check-index.ps1, and correct the stale private-package sentence in
+  scripts/release-target.mjs. Record the dated removal here and in CHANGELOG.md.
+  Leave the release allowlist, dispatch list, index registry and README table
+  unchanged: none of them ever named this package.
+consequences: |-
+  The workspace inventory falls from eleven to ten package directories; CI's
+  per-package matrix follows the shared plan, so it no longer runs an oc-fix leg.
+  check-index.ps1's $Omitted becomes empty and still fails closed on a phantom
+  omission or a table row for a private package. No version moved and no package
+  is published by this change.
+undo: git revert <sha>
