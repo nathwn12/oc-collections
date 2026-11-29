@@ -130,9 +130,9 @@ test('parse accepts the flow row shape the harness writes', () => {
   assert.equal(out.rows[0].state, 'active');
 });
 
-// The harness board, unedited: a fixture copied from the live file, because a
+// The harness board, sanitized: a fixture derived from the live file, because a
 // hand-written shape proves nothing about the file the tool actually meets.
-test('parse accepts the live harness board unchanged', () => {
+test('parse accepts the sanitized harness board unchanged', () => {
   const text = fs.readFileSync(new URL('./fixtures/harness-board.yaml', import.meta.url), 'utf8');
   const out = parseBoard(text);
   assert.equal(out.ok, true, out.reason);
