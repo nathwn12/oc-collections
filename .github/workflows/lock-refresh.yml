@@ -153,8 +153,17 @@ jobs:
           if [ "$HAS_CARGO" = 'true' ]; then
             while IFS= read -r manifest; do
               dir="$(dirname "$manifest")"
-              echo "lock-refresh: cargo metadata (unlocked, no cargo update) in $dir"
-              ( cd "$dir" && cargo metadata --format-version 1 --quiet > /dev/null )
+              # A virtual manifest whose workspace has no members makes
+              # `cargo metadata` exit 101. Skip exactly that case and say why;
+              # every other cargo failure is surfaced and fails the step.
+              if cargo_err="$( cd "$dir" && cargo metadata --format-version 1 --quiet 2>&1 >/dev/null )"; then
+                echo "lock-refresh: cargo metadata (unlocked, no cargo update) in $dir"
+              elif printf '%s' "$cargo_err" | grep -q 'The manifest is virtual, and the workspace has no members'; then
+                echo "lock-refresh: skipping virtual workspace with no members in $dir (cargo metadata does not apply)"
+              else
+                printf '%s\n' "$cargo_err" >&2
+                exit 1
+              fi
             done < <(find . -type f -name Cargo.toml -not -path '*/node_modules/*' -not -path '*/target/*' -print)
           fi
 
