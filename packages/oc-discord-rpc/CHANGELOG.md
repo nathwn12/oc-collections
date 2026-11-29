@@ -27,12 +27,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The last shown model, provider and effort are sticky, and a current session revealed as a child recovers the previous non-child session instead of blanking the card. A model change without a variant clears the old effort.
 - A card that would remove `details`, `state` or buttons is held for a five-second grace instead of being published immediately; it is published if the field stays gone. Upgrades and clears bypass the hold, and cleanup leaves no grace timer armed.
 
-[Unreleased]: https://github.com/nathwn12/oc-collections/compare/oc-discord-rpc-v0.1.0...HEAD
+[Unreleased]: https://github.com/nathwn12/oc-collections/compare/oc-discord-rpc@0.3.0...HEAD
 
 ## [0.1.0] - 2026-11-28
+
+> 2026-11-29: this heading is bookkeeping, not a release. `0.1.0` was never published: no `oc-discord-rpc@0.1.0` tag exists and `npm view oc-discord-rpc@0.1.0 version` answers `E404`. The first version npm actually served is `0.3.0` (`npm view oc-discord-rpc@0.3.0 version` -> `0.3.0`; tag `refs/tags/oc-discord-rpc@0.3.0`). The links here now resolve to that first obtainable tag; they do not describe a 0.1.0 release.
 
 ### Added
 
 - The first release: a Discord IPC transport over the local discord-ipc-0 through discord-ipc-9 sockets, a presence model with the app name as details, the explicitly selected model with effort as state, and a clock from when OpenCode opened that keeps counting, plus the plugin wiring that registers it with OpenCode.
 
-[0.1.0]: https://github.com/nathwn12/oc-collections/releases/tag/oc-discord-rpc-v0.1.0
+[0.1.0]: https://github.com/nathwn12/oc-collections/tree/oc-discord-rpc@0.3.0
