@@ -5,6 +5,11 @@
   },
   "releases": [
     {
+      "version": "2.4.0",
+      "sha256": "2550d7bea6b10966f52d9fa2b271a98cf2735c7f018e88b9a2c1c5120d3009ed",
+      "md5": "a0701e39e1546c8b772f4f826492511c"
+    },
+    {
       "version": "2.2.0",
       "sha256": "65210da2853ada04b3f03dcd7833a316fa5ac8b7545aa8502e6ca416652daa6e",
       "md5": "d27ed752dd79c903783fe7019ab96964"
@@ -23,11 +28,6 @@
       "version": "2.0.10",
       "sha256": "9c1b36b1c4b93dc2d3e8a424ab33ae4a71d2fe9baa33bee44d32fc06ec18da6d",
       "md5": "ee141e91dcd3617cb7dea53422ccc569"
-    },
-    {
-      "version": "2.0.9",
-      "sha256": "1fbc2a55540496633222417c992ffa89a0b5599a51f9a643be43f14b8f25f73b",
-      "md5": "4590715bafb8c67caf8922463c3c224a"
     }
   ]
 }

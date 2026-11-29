@@ -11,6 +11,12 @@ are attributed to the app repository's own changelog
 
 Ships with the 2.4.0 app. The app and beacon must be upgraded together.
 
+- Upgrading a state written by 2.2.0/2.3.x: a v5 PIN record with no recorded
+  digit length is cleared on load, along with its claim. Every device key and
+  the owner token survive byte-identically and `v` stays 5, so paired
+  devices stay paired. A four-digit PIN must be set again on the PC before a
+  new device can pair. The migration logs one line saying so and runs once;
+  new PIN records store `len` and the panel echoes it.
 - The shared code is exactly four digits: `pinPattern` is `^\d{4}$` in
   `beacon.mjs` and is used by `setPin`, `/setup` and `/auth`. The panel
   input and its client-side check were updated to match. PBKDF2-SHA256 at
@@ -41,8 +47,8 @@ Ships with the 2.4.0 app. The app and beacon must be upgraded together.
   revoke-fails-closed, both `/info` shapes and the once-per-source discovery
   log.
 
-Proof: `node --test beacon.test.mjs` EXIT 0 — 37 tests, 37 pass, 0 fail
-(baseline 25/25). `bun run check` was already EXIT 1 at baseline on the
+Proof: `node --test beacon.test.mjs` EXIT 0 — 42 tests, 42 pass, 0 fail
+(baseline 37/37 before this migration; all 37 still pass). `bun run check` was already EXIT 1 at baseline on the
 unrelated `packages/janua` MCP conformance timeout; the `oc-phone-link`
 workspace portion passes 37/37.
 
