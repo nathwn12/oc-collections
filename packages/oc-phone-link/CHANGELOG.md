@@ -52,6 +52,13 @@ Proof: `node --test beacon.test.mjs` EXIT 0 — 42 tests, 42 pass, 0 fail
 unrelated `packages/janua` MCP conformance timeout; the `oc-phone-link`
 workspace portion passes 37/37.
 
+On-device verification (2026-11-29): the owner installed the 2.4.0 app APK
+attached to the `oc-phone-link@2.4.1` release (asset sha256
+`2550d7bea6b10966f52d9fa2b271a98cf2735c7f018e88b9a2c1c5120d3009ed`) on a
+phone and confirmed it paired and worked against the 2.4.1 server. This is the
+first on-device evidence for this pairing; every earlier report had on-device
+behaviour unverified.
+
 ## 2.3.3
 
 - Tagged as `oc-phone-link@2.3.3` (commit `680ff40`) and published as npm
