@@ -252,9 +252,22 @@ function loadState() {
   }
 
   let changed = false;
+  let pinMigrationLog = null;
   const pinPresent = s.pin !== undefined && s.pin !== null;
   if (s.pin === undefined) { s.pin = null; changed = true; }
   else if (s.pin !== null && !validPin(s.pin)) return { ok: false, error: "state pin is invalid" };
+  // A v5 PIN record with no `len` was written before the four-digit rule: its
+  // hash belongs to a longer code that /auth now rejects, so the PIN is dead.
+  // Clear only the PIN and its claim. Keys and the owner stay: paired phones
+  // keep working. The marker lets this PIN-less state load again instead of
+  // tripping the "keys have no PIN" guard below.
+  if (pinPresent && !Number.isInteger(s.pin.len)) {
+    s.pin = null;
+    s.pinClaim = null;
+    s.pinResetNeeded = true;
+    pinMigrationLog = "state migrated: legacy PIN cleared; set a 4-digit PIN on the PC, paired devices stay paired";
+    changed = true;
+  }
   if (s.keys === undefined) {
     if (pinPresent) return { ok: false, error: "state keys are missing" };
     s.keys = [];
@@ -265,7 +278,7 @@ function loadState() {
     s.keys = s.keys.map(normalizeKey);
     changed = true;
   }
-  if (!pinPresent && s.keys.length > 0) return { ok: false, error: "state keys have no PIN" };
+  if (!pinPresent && s.keys.length > 0 && !s.pinResetNeeded) return { ok: false, error: "state keys have no PIN" };
 
   const pruned = s.keys.filter((k) => now() - (k.lastUsed || 0) > KEY_TTL).length;
   if (pruned) {
@@ -293,7 +306,9 @@ function loadState() {
   if (changed) {
     if (pruned) log("state keys pruned", pruned);
     s.v = STATE_VERSION;
-    if (!saveState(s)) log("state normalize not persisted");
+    if (saveState(s)) {
+      if (pinMigrationLog) log(pinMigrationLog);
+    } else log("state normalize not persisted");
   }
   return { ok: true, state: s };
 }
@@ -363,7 +378,7 @@ async function setPin(pin, opts) {
   // Another request may have claimed the PIN while this derivation was queued.
   if (state.pin !== before) return "pin-exists";
   const t = Date.now();
-  state.pin = { salt: salt, hash: hash, at: t };
+  state.pin = { salt: salt, hash: hash, at: t, len: p.length };
   if (opts && opts.claim) state.pinClaim = { ip: opts.claim.ip, name: opts.claim.name, at: t };
   if (opts && opts.keyRecord) {
     if (!Array.isArray(state.keys)) state.keys = [];
@@ -377,6 +392,7 @@ async function setPin(pin, opts) {
     log("pin set not persisted: rolled back");
     return "save-failed";
   }
+  delete state.pinResetNeeded;
   log("pin set");
   if (opts && opts.claim) log("pin set by phone", opts.claim.ip, opts.claim.name || "unknown");
   return null;
@@ -478,8 +494,11 @@ function ownerToken(req) {
 
 // Gate: loopback is a source address, never an identity. No isLocal() here.
 function gate(req, opts) {
-  if (!state.pin || !state.pin.hash) return "setup";
+  // A device key stays usable while the PIN is absent after the legacy-PIN
+  // migration: paired phones keep working until a new four-digit PIN is set.
+  // With no key and no PIN the state is still a first-time setup.
   if (keyOk(req)) return null;
+  if (!state.pin || !state.pin.hash) return "setup";
   if (opts && opts.owner && ownerToken(req)) return null;
   return "pin";
 }
@@ -754,7 +773,7 @@ function loopPage() {
   const ready = password() !== "";
   const hasPin = !!(state.pin && state.pin.hash);
   const pinBlock = hasPin
-    ? '<p class="dim">PIN set. Enter it once on the phone.</p>'
+    ? '<p class="dim">PIN set (' + (Number.isInteger(state.pin.len) ? state.pin.len : 4) + ' digits). Enter it once on the phone.</p>'
     : '<p class="dim">No PIN yet. Set one here, then enter the same PIN on the phone.</p>\n' +
       '<p><input id="pin" type="password" inputmode="numeric" autocomplete="new-password" placeholder="4 digits" size="18">' +
       '<button data-set-pin="1">Set PIN</button></p>';
@@ -1081,6 +1100,7 @@ async function handleAgent(req, res, opts) {
         state.keys = beforeKeys;
         return json(req, res, 500, { ok: false, error: "save-failed" });
       }
+      delete state.pinResetNeeded;
       authFails.clear();
       setupRefused.clear();
       log("pin and device keys reset; owner kept");
@@ -1246,6 +1266,7 @@ async function handleLoopback(req, res) {
         res.end('{"ok":false,"error":"save-failed"}');
         return;
       }
+      delete state.pinResetNeeded;
       authFails.clear();
       setupRefused.clear();
       log("pin and device keys reset; owner kept");

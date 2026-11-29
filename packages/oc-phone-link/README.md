@@ -18,6 +18,10 @@ Install the published [oc-phone-link plugin](https://www.npmjs.com/package/oc-ph
 
 There is no version pin here on purpose: npm's published version changes on every release of this package, so the install line stays true after the next publish. The PC plugin and Android app use separate version numbers. The plugin starts the beacon during setup and stops it when the session disposes. There is no tray app, no separate service and no QR code: the beacon is a keyed reverse proxy in front of the OpenCode server your PC already runs.
 
+## Upgrading from 2.2.0 or 2.3.x
+
+An eight-digit PIN stored by an older beacon cannot work with the four-digit rule. On first start the beacon clears that PIN and its claim and logs one line in `agent.log`: set a four-digit PIN again on the PC. Device keys, paired phones and the owner token are kept, so paired devices stay paired and keep using their existing keys while the new PIN is set. The migration runs once; a state that already stores the PIN length is left untouched, including across restarts.
+
 ## First use — one entry, then automatic
 
 1. Connect the PC and Android phone to the same Wi-Fi (or use the tunnel transport with an app that supports it).

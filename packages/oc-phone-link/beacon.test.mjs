@@ -55,7 +55,7 @@ const keyHeaders = () => ({ "x-ocpl-key": KEY });
 async function seed() {
   const st = __test.freshState();
   const salt = "ab".repeat(16);
-  st.pin = { salt, hash: (await __test.pinHash(PIN, salt)).toString("hex"), at: nowMs() };
+  st.pin = { salt, hash: (await __test.pinHash(PIN, salt)).toString("hex"), at: nowMs(), len: PIN.length };
   st.keys = [{ h: __test.sha256hex(KEY), issued: nowMs(), lastUsed: nowMs(),
     lastIp: null, device: "phone-a", name: "Pixel 9" }];
   __test.setState(st);
@@ -262,7 +262,7 @@ describe("seam unit tests", { concurrency: false }, () => {
     const salt = "ab".repeat(16);
     const legacy = {
       v: 5,
-      pin: { salt, hash: (await __test.pinHash(PIN, salt)).toString("hex"), at: nowMs() },
+      pin: { salt, hash: (await __test.pinHash(PIN, salt)).toString("hex"), at: nowMs(), len: PIN.length },
       keys: [__test.sha256hex(KEY)],
       owner: "0f".repeat(16),
     };
@@ -298,6 +298,130 @@ describe("seam unit tests", { concurrency: false }, () => {
     const logs = readFileSync(__test.paths.log, "utf8");
     assert.match(logs, /state migrated: PIN and keys cleared; set a 4-digit PIN on the PC, then pair the phone again/);
     assert.equal((logs.match(/state migrated/g) || []).length, 1, "one migration line only");
+  });
+
+  test("a legacy eight-digit PIN is cleared on load; keys and owner survive byte-identically", async () => {
+    const salt = "ef".repeat(16);
+    const legacy = {
+      v: __test.constants.STATE_VERSION,
+      pin: { salt, hash: (await __test.pinHash("12345678", salt)).toString("hex"), at: nowMs() },
+      pinClaim: { ip: "192.168.1.50", name: "Pixel 9", at: nowMs() },
+      keys: [{ h: __test.sha256hex(KEY), issued: nowMs(), lastUsed: nowMs(),
+        lastIp: null, device: "phone-a", name: "Pixel 9" }],
+      owner: "0f".repeat(16),
+    };
+    const keysBefore = JSON.stringify(legacy.keys);
+    writeFileSync(__test.paths.state, JSON.stringify(legacy));
+    writeFileSync(__test.paths.log, "");
+    const first = __test.loadState();
+    assert.equal(first.ok, true, first.error);
+    assert.equal(first.state.pin, null, "the dead PIN is cleared");
+    assert.equal(first.state.pinClaim, null, "its claim is cleared too");
+    assert.equal(JSON.stringify(first.state.keys), keysBefore, "keys survive byte-identically");
+    assert.equal(first.state.owner, legacy.owner, "the owner token survives");
+    assert.equal(first.state.v, __test.constants.STATE_VERSION, "the version is untouched");
+    assert.equal(first.state.pinResetNeeded, true, "this PIN-less state stays loadable");
+    assert.deepEqual(JSON.parse(readFileSync(__test.paths.state, "utf8")), first.state);
+    const logs = readFileSync(__test.paths.log, "utf8");
+    assert.match(logs, /legacy PIN cleared/);
+    assert.match(logs, /set a 4-digit PIN on the PC/);
+    assert.match(logs, /paired devices stay paired/);
+    assert.equal((logs.match(/state migrated/g) || []).length, 1, "one migration line only");
+
+    writeFileSync(__test.paths.log, "");
+    const second = __test.loadState();
+    assert.equal(second.ok, true, second.error);
+    assert.equal(JSON.stringify(second.state.keys), keysBefore, "a second load clears nothing further");
+    assert.equal(second.state.pin, null);
+    assert.equal(readFileSync(__test.paths.log, "utf8"), "", "a second load is silent");
+  });
+
+  test("a PIN with a recorded length survives a load and a restart unchanged", async () => {
+    const salt = "12".repeat(16);
+    const current = {
+      v: __test.constants.STATE_VERSION,
+      pin: { salt, hash: (await __test.pinHash(PIN, salt)).toString("hex"), at: nowMs(), len: PIN.length },
+      pinClaim: null,
+      keys: [],
+      owner: "34".repeat(16),
+    };
+    writeFileSync(__test.paths.state, JSON.stringify(current));
+    writeFileSync(__test.paths.log, "");
+    for (let i = 0; i < 2; i += 1) {
+      const loaded = __test.loadState();
+      assert.equal(loaded.ok, true, loaded.error);
+      assert.deepEqual(loaded.state.pin, current.pin, "the recorded length is kept");
+      assert.equal(loaded.state.pin.len, 4);
+      assert.equal(loaded.state.pinResetNeeded, undefined);
+      __test.setState(loaded.state);
+    }
+    assert.doesNotMatch(readFileSync(__test.paths.log, "utf8"), /legacy PIN cleared/);
+    const panel = await call(__test.handleLoopback, { url: "/", ip: "127.0.0.1",
+      headers: { cookie: "ocpl_owner=" + current.owner } });
+    assert.match(panel.body, /PIN set \(4 digits\)/, "the panel echoes the recorded length");
+  });
+
+  test("setPin records the digit length and clears the migration marker", async () => {
+    __test.setState(__test.freshState());
+    const s = await call(__test.handleAgent,
+      { url: "/setup", method: "POST", ip: "192.168.1.50" }, { pin: "4821" });
+    assert.equal(s.statusCode, 200, s.body);
+    assert.equal(__test.getState().pin.len, 4);
+    assert.equal(__test.getState().pinResetNeeded, undefined);
+  });
+
+  test("a paired key works before and after a new four-digit PIN follows the migration", async () => {
+    const salt = "d0".repeat(16);
+    const legacy = {
+      v: __test.constants.STATE_VERSION,
+      pin: { salt, hash: (await __test.pinHash("87654321", salt)).toString("hex"), at: nowMs() },
+      keys: [{ h: __test.sha256hex(KEY), issued: nowMs(), lastUsed: nowMs(),
+        lastIp: null, device: "phone-a", name: "Pixel 9" }],
+      owner: "56".repeat(16),
+    };
+    writeFileSync(__test.paths.state, JSON.stringify(legacy));
+    const loaded = __test.loadState();
+    assert.equal(loaded.ok, true, loaded.error);
+    __test.setState(loaded.state);
+    __test.clearLimits();
+
+    const before = await call(__test.handleAgent, { headers: keyHeaders() });
+    assert.equal(before.statusCode, 200, "the paired key still works right after migration: " + before.body);
+    const noPin = await call(__test.handleAgent, { url: "/auth", method: "POST" }, { pin: PIN });
+    assert.equal(noPin.statusCode, 409, "a cleared PIN gives no-pin on /auth");
+    assert.equal(JSON.parse(noPin.body).error, "no-pin");
+
+    const setup = await call(__test.handleAgent,
+      { url: "/setup", method: "POST", ip: "127.0.0.1",
+        headers: { ...ownerHeaders(), "content-type": "application/json" } }, { pin: PIN });
+    assert.equal(setup.statusCode, 200, setup.body);
+    const auth = await call(__test.handleAgent, { url: "/auth", method: "POST", ip: "192.168.1.60" }, { pin: PIN });
+    assert.equal(auth.statusCode, 200, auth.body);
+    assert.match(JSON.parse(auth.body).key, /^[0-9a-f]{48}$/);
+    const after = await call(__test.handleAgent, { headers: keyHeaders() });
+    assert.equal(after.statusCode, 200, "the original key still works after a new PIN was set");
+  });
+
+  test("a mismatched state version still clears everything fail-closed", async () => {
+    const salt = "aa".repeat(16);
+    const future = {
+      v: __test.constants.STATE_VERSION + 1,
+      pin: { salt, hash: (await __test.pinHash(PIN, salt)).toString("hex"), at: nowMs(), len: 4 },
+      pinClaim: { ip: "192.168.1.50", name: "Pixel 9", at: nowMs() },
+      keys: [{ h: __test.sha256hex(KEY), issued: nowMs(), lastUsed: nowMs() }],
+      owner: "78".repeat(16),
+    };
+    writeFileSync(__test.paths.state, JSON.stringify(future));
+    writeFileSync(__test.paths.log, "");
+    const loaded = __test.loadState();
+    assert.equal(loaded.ok, true, loaded.error);
+    assert.equal(loaded.state.pin, null);
+    assert.equal(loaded.state.pinClaim, null);
+    assert.deepEqual(loaded.state.keys, []);
+    assert.match(loaded.state.owner, /^[0-9a-f]{32}$/);
+    assert.notEqual(loaded.state.owner, future.owner, "fail-closed mints a fresh owner token");
+    assert.equal(loaded.state.pinResetNeeded, undefined);
+    assert.match(readFileSync(__test.paths.log, "utf8"), /state migrated: PIN and keys cleared/);
   });
 
   test("L8 rotation on use keeps the old key valid, keeps the tag and records the IP", async () => {
