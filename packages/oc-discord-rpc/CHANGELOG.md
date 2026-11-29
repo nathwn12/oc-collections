@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A boot sweep that seeds no model now retries on a bounded schedule (2 s, 5 s, 15 s, 60 s, then every five minutes, capped) and falls back to an unfiltered query when the directory-scoped query finds no model. A live model event cancels the retries; cleanup leaves no timer armed.
 - The last shown model, provider and effort are sticky, and a current session revealed as a child recovers the previous non-child session instead of blanking the card. A model change without a variant clears the old effort.
 - A card that would remove `details`, `state` or buttons is held for a five-second grace instead of being published immediately; it is published if the field stays gone. Upgrades and clears bypass the hold, and cleanup leaves no grace timer armed.
+- The model on a `session.step.started` event now refreshes the card for the session already shown, so a model set before the plugin subscribed no longer leaves the previous model on screen until a picker event fires. Only the current session's step is consumed: a step from an unrelated root, an unknown session or a child whose parent metadata has not arrived cannot promote itself or seed the card, and an explicit `session.model.selected` change still wins.
 
 [Unreleased]: https://github.com/nathwn12/oc-collections/compare/oc-discord-rpc@0.3.0...HEAD
 
