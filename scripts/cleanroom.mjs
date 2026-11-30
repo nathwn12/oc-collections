@@ -17,6 +17,12 @@
  *     must export something, bins must answer `--version`/`--help` (a bin
  *     executes on import, so executing it is the load proof that still forces
  *     node to parse and evaluate the module),
+ *   - a declared host-runtime entry is audited instead: every static import or
+ *     export specifier must be a builtin, a declared dependency or peer, a path
+ *     inside the package, or an `opentui:runtime-module:*` host id. The
+ *     bundled TUI shares the host's Solid instance, so plain node (which has
+ *     no `opentui:` loader) cannot import it; loading it here would also pull
+ *     a second reactive graph into the test.
  *
  * then, with the same cwd, the package's own `test` command when the tarball
  * ships the test tree it names. No tarball in this repo ships one (pack-check
@@ -30,8 +36,9 @@
  * `--check` proves this harness in both directions, offline against fixtures:
  * a good fixture installs and probes clean; a wrong `main`, an entry file
  * that throws on import, and a package with no entry point must all be
- * refused; and the zero-workspace preflight must fail closed. Exit 1 when an
- * expectation is violated.
+ * refused; a host id without a declaration and an undeclared import inside a
+ * declared host-runtime entry must also be refused; and the zero-workspace
+ * preflight must fail closed. Exit 1 when an expectation is violated.
  *
  * Failures set process.exitCode and return; a forced exit can truncate the
  * lines still queued when CI pipes them.
@@ -47,7 +54,8 @@ const PROBE = `
 import fs from "node:fs"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
-import { pathToFileURL } from "node:url"
+import { builtinModules } from "node:module"
+import { fileURLToPath, pathToFileURL } from "node:url"
 
 const [dir, name] = process.argv.slice(2)
 
@@ -104,6 +112,34 @@ const withoutPrefix = (entry) => {
   const raw = String(entry)
   return raw.startsWith("./") ? raw.slice(2) : raw
 }
+
+// A package may name export subpaths that only the host's loader can resolve:
+// e.g. a bundled TUI imports \`opentui:runtime-module:*\` ids and shares the
+// host's solid-js instance. Plain node cannot import those, so those entries
+// are audited by their specifiers instead of being evaluated here.
+const declaredHostSubpaths = manifest.hostRuntime === undefined ? [] : manifest.hostRuntime
+if (!Array.isArray(declaredHostSubpaths)) {
+  console.log("  FAIL hostRuntime must be an array of export subpaths")
+  process.exit(1)
+}
+const hostEntries = new Set()
+let declarationFailures = 0
+for (const subpath of declaredHostSubpaths) {
+  const target = manifest.exports?.[String(subpath)]
+  const targets = typeof target === "string"
+    ? [target]
+    : target && typeof target === "object"
+      ? Object.entries(target).filter(([condition]) => condition !== "types").map(([, value]) => value)
+      : []
+  const subpathFiles = targets.filter((value) => typeof value === "string").map(withoutPrefix)
+  if (subpathFiles.length === 0) {
+    console.log(\`  FAIL host-runtime declaration \${String(subpath)} has no runnable export target\`)
+    declarationFailures += 1
+    continue
+  }
+  for (const file of subpathFiles) hostEntries.add(file)
+}
+if (declarationFailures > 0) process.exit(1)
 const binSet = new Set(bins.map(withoutPrefix))
 const stripped = [...entries].map(withoutPrefix)
 const isRunnable = (entry) => !(
@@ -117,8 +153,65 @@ const isRunnable = (entry) => !(
   entry.endsWith(".json")
 )
 const libs = stripped.filter((entry) => !binSet.has(entry) && isRunnable(entry))
+for (const entry of hostEntries) {
+  if (!libs.includes(entry)) {
+    console.log(\`  FAIL declared host-runtime entry \${entry} is not a runnable entry point\`)
+    declarationFailures += 1
+  }
+}
+if (declarationFailures > 0) process.exit(1)
+
+const builtins = new Set(builtinModules)
+const isBuiltin = (spec) => builtins.has(spec) || (spec.startsWith("node:") && builtins.has(spec.slice(5)))
+const declaredPackages = new Set([
+  ...Object.keys(manifest.dependencies ?? {}),
+  ...Object.keys(manifest.peerDependencies ?? {}),
+  ...Object.keys(manifest.optionalDependencies ?? {}),
+])
+const packageName = (spec) => spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0]
+const isDeclaredPackage = (spec) => declaredPackages.has(packageName(spec))
+const HOST_ID = "opentui:runtime-module:"
+const isInternalPath = (spec) => {
+  let target = null
+  if (spec.startsWith("./") || spec.startsWith("../")) target = path.resolve(dir, spec)
+  else if (path.isAbsolute(spec)) target = spec
+  else if (spec.startsWith("file:")) {
+    try { target = fileURLToPath(spec) } catch { return false }
+  } else return false
+  const relative = path.relative(dir, target)
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))
+}
+// Static specifiers only: \`import ... from "s"\`, \`export ... from "s"\`,
+// bare \`import "s"\`, and the closing brace of a multiline import.
+const STATIC_SPEC = /(?:^|[;\\n])[ \\t]*(?:import|export)\\b[^\\n]*?\\bfrom[ \\t]*["']([^"'\\n]+)["']|(?:^|[;\\n])[ \\t]*import[ \\t]*["']([^"'\\n]+)["']|(?:^|[;\\n])[ \\t]*\\}[ \\t]*\\bfrom[ \\t]*["']([^"'\\n]+)["']/g
+
 let loadFailures = 0
 for (const entry of libs) {
+  if (hostEntries.has(entry)) {
+    let source
+    try {
+      source = fs.readFileSync(path.join(dir, entry), "utf8")
+    } catch (err) {
+      console.log(\`  FAIL host entry \${entry}: \${err && err.message ? err.message : String(err)}\`)
+      loadFailures += 1
+      continue
+    }
+    let hostIds = 0
+    let bad = 0
+    for (const match of source.matchAll(STATIC_SPEC)) {
+      const spec = match[1] ?? match[2] ?? match[3]
+      if (spec.startsWith(HOST_ID)) { hostIds += 1; continue }
+      if (isBuiltin(spec) || isDeclaredPackage(spec) || isInternalPath(spec)) continue
+      console.log(\`  FAIL host entry \${entry}: undeclared specifier \${spec}\`)
+      bad += 1
+    }
+    if (bad > 0) {
+      loadFailures += 1
+      continue
+    }
+    console.log(\`  HOST \${entry}: declared host-runtime entry (\${hostIds} host id\${hostIds === 1 ? "" : "s"}, loads in the host loader)\`)
+    continue
+  }
   let ns
   try {
     ns = await import(pathToFileURL(path.join(dir, entry)).href)
@@ -374,7 +467,7 @@ async function runReal(scoped = null) {
 }
 
 /** One fixture package, optionally broken, packed, installed and probed. */
-function fixtureRun(root, { dirName, manifest, files }, expectClean) {
+function fixtureRun(root, { dirName, manifest, files, label }, expectClean) {
   const source = path.join(root, `${dirName}-src`)
   fs.mkdirSync(source, { recursive: true })
   fs.writeFileSync(path.join(source, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`)
@@ -399,9 +492,9 @@ function fixtureRun(root, { dirName, manifest, files }, expectClean) {
   }
   const status = probe(app, manifest.name)
   const clean = status === 0
-  const label = expectClean ? "good fixture installs and probes clean" : "broken fixture is refused"
+  const outcome = label ?? (expectClean ? "good fixture installs and probes clean" : "broken fixture is refused")
   console.log(`  probe exit ${status}`)
-  console.log(`${clean === expectClean ? "PASS" : "FAIL"} ${label}`)
+  console.log(`${clean === expectClean ? "PASS" : "FAIL"} ${outcome}`)
   return clean === expectClean
 }
 
@@ -435,6 +528,47 @@ function runCheck() {
         dirName: "noentry",
         manifest: { name: "@fixture/noentry", version: "1.0.0", files: ["README.md"] },
         files: { "README.md": "# noentry\n" },
+      }, false),
+    )
+    results.push(
+      fixtureRun(root, {
+        dirName: "host-ok",
+        label: "declared host-runtime entry with a host id probes clean",
+        manifest: {
+          name: "@fixture/host-ok",
+          version: "1.0.0",
+          exports: { "./tui": { import: "./tui.js" } },
+          hostRuntime: ["./tui"],
+          files: ["tui.js"],
+        },
+        files: { "tui.js": "import { host } from \"opentui:runtime-module:%40opentui%2Fcore\"\nimport { readFileSync } from \"node:fs\"\nexport const value = [host, readFileSync]\n" },
+      }, true),
+    )
+    results.push(
+      fixtureRun(root, {
+        dirName: "host-undeclared",
+        label: "host id without a declaration is refused",
+        manifest: {
+          name: "@fixture/host-undeclared",
+          version: "1.0.0",
+          exports: { "./tui": { import: "./tui.js" } },
+          files: ["tui.js"],
+        },
+        files: { "tui.js": "import { host } from \"opentui:runtime-module:%40opentui%2Fcore\"\nexport const value = host\n" },
+      }, false),
+    )
+    results.push(
+      fixtureRun(root, {
+        dirName: "host-bad-import",
+        label: "declared host-runtime entry with an undeclared import is refused",
+        manifest: {
+          name: "@fixture/host-bad-import",
+          version: "1.0.0",
+          exports: { "./tui": { import: "./tui.js" } },
+          hostRuntime: ["./tui"],
+          files: ["tui.js"],
+        },
+        files: { "tui.js": "import { missing } from \"undeclared-fixture-package\"\nexport const value = missing\n" },
       }, false),
     )
     const emptyClosed = preflight([], true) === false
