@@ -88,4 +88,47 @@ describe("the lifetime totals ledger", () => {
     // The in-process high-water still holds even without persistence.
     expect(ledger.read("root")).toBe(9);
   });
+
+  test("an overfilled ledger caps memory, keeps the drawn root, and falls back to disk", () => {
+    const evicted: string[] = [];
+    const ledger = createLifetimeTotals({
+      path,
+      maxRoots: 4,
+      onEvict: (id) => evicted.push(id),
+    });
+    const ids = ["r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7"];
+    for (const id of ids) ledger.record(id, 10);
+
+    // Eight roots under a four-root cap: the in-memory high-water map must be
+    // bounded, so exactly four roots were dropped. This is red on the
+    // unbounded implementation, where no eviction ever happens.
+    expect(evicted.length).toBe(4);
+    // The last recorded root is the drawn one and survives in memory.
+    expect(ledger.read("r7")).toBe(10);
+    // Lossless: every evicted root still reads from the on-disk ledger.
+    for (const id of evicted) expect(ledger.read(id)).toBe(10);
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(
+      Object.fromEntries(ids.map((id) => [id, 10])),
+    );
+  });
+
+  test("the most recently drawn root is protected from the cap", () => {
+    const evicted: string[] = [];
+    const ledger = createLifetimeTotals({
+      path,
+      maxRoots: 3,
+      onEvict: (id) => evicted.push(id),
+    });
+    ledger.record("old", 5);
+    ledger.record("b", 5);
+    ledger.record("c", 5);
+    // "old" is the least-recently-used root. Drawing it refreshes its
+    // recency, so the cap must drop other roots instead of the drawn one.
+    ledger.read("old");
+    ledger.record("d", 5);
+    ledger.record("e", 5);
+    expect(evicted.length).toBe(2);
+    expect(evicted).not.toContain("old");
+    expect(ledger.read("old")).toBe(5);
+  });
 });

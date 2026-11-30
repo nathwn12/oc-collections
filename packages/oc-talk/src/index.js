@@ -579,27 +579,29 @@ async function ensureTools(ctx) {
         if (w.value > 0) {
           const waitController = new AbortController();
           const waitTimer = setTimeout(() => waitController.abort(), w.value * 1000);
-          const signal = context && context.signal
-            ? AbortSignal.any([context.signal, waitController.signal])
-            : waitController.signal;
-          const waited = await waitForIdle(t.id, w.value * 1000, baseline, { signal, cancelSignal: (context && context.signal) || null });
-          if (!waited.ok) {
-            out.waitError = { code: waited.code, reason: waited.detail };
-            out.timedOut = waited.code === 'timeout';
+          try {
+            const signal = context && context.signal
+              ? AbortSignal.any([context.signal, waitController.signal])
+              : waitController.signal;
+            const waited = await waitForIdle(t.id, w.value * 1000, baseline, { signal, cancelSignal: (context && context.signal) || null });
+            if (!waited.ok) {
+              out.waitError = { code: waited.code, reason: waited.detail };
+              out.timedOut = waited.code === 'timeout';
+              out.waitedMs = waited.waitedMs;
+              return done(out);
+            }
+            out.timedOut = waited.timedOut;
             out.waitedMs = waited.waitedMs;
+            if (signal.aborted) {
+              out.replyReadError = { code: context && context.signal && context.signal.aborted ? 'cancelled' : 'timeout', reason: 'message read did not complete within the wait deadline' };
+            } else {
+              const got = await collectMessages(t.id, READ_MAX_LIMIT, 1, signal);
+              if (got.ok) out.messages = replyRows(got.messages, baseline, new Set([clientID, d.id].filter(Boolean)));
+              else out.replyReadError = { code: got.code || 'backend_error', reason: got.detail || 'read failed' };
+            }
+          } finally {
             clearTimeout(waitTimer);
-            return done(out);
           }
-          out.timedOut = waited.timedOut;
-          out.waitedMs = waited.waitedMs;
-          if (signal.aborted) {
-            out.replyReadError = { code: context && context.signal && context.signal.aborted ? 'cancelled' : 'timeout', reason: 'message read did not complete within the wait deadline' };
-          } else {
-            const got = await collectMessages(t.id, READ_MAX_LIMIT, 1, signal);
-            if (got.ok) out.messages = replyRows(got.messages, baseline, new Set([clientID, d.id].filter(Boolean)));
-            else out.replyReadError = { code: got.code || 'backend_error', reason: got.detail || 'read failed' };
-          }
-          clearTimeout(waitTimer);
         }
         return done(out);
       },
@@ -646,76 +648,78 @@ async function ensureTools(ctx) {
         const out = {};
         let readSignal = signal;
         let inboxWaitTimer;
-        if (w.value > 0) {
-          // Same baseline rule as a blocking send: the boundary must be a message
-          // this call did not already see.
-          const before = await newestMessageID(t.id, { signal });
-          if (signal && signal.aborted) return fail('cancelled', 'request cancelled');
-          if (!before.ok) {
-            if (before.code === 'session_not_found') return fail('session_not_found', 'session ' + t.id + ' is gone: ' + before.detail);
-            return fail(before.code, 'read failed: ' + before.detail);
-          }
-          const waitController = new AbortController();
-          inboxWaitTimer = setTimeout(() => waitController.abort(), w.value * 1000);
-          readSignal = context && context.signal
-            ? AbortSignal.any([context.signal, waitController.signal])
-            : waitController.signal;
-          const waited = await waitForIdle(t.id, w.value * 1000, before.id, { signal: readSignal, cancelSignal: signal || null });
-          if (!waited.ok) {
-            clearTimeout(inboxWaitTimer);
-            if (waited.code === 'session_not_found') return fail('session_not_found', 'session ' + t.id + ' is gone: ' + waited.detail);
-            return fail(waited.code, 'wait failed: ' + waited.detail);
-          }
-          out.timedOut = waited.timedOut;
-        }
-        // Dispatch on shape, never on absence: a `msg_` value is a message id and
-        // must be found on the page it is read against — silently treating a
-        // missing id as a cursor pages somewhere the caller never asked for.
-        // Anything else is an opaque cursor and goes to the server verbatim, with
-        // the same `type` filter, never combined with `order`.
-        const isMessageID = args.since !== undefined && /^msg_/.test(args.since);
-        const listArgs = ['session.message.list', '--param', 'sessionID=' + t.id, '--param', 'limit=' + limit];
-        if (args.type !== undefined) listArgs.push('--param', 'type=' + args.type);
-        const r = await runApi(listArgs, { signal: readSignal });
-        if (inboxWaitTimer) clearTimeout(inboxWaitTimer);
-        if (!r.ok) {
-          if (r.code === 'session_not_found') return fail('session_not_found', 'session ' + t.id + ' is gone: ' + r.detail);
-          return fail(r.code, 'read failed: ' + r.detail);
-        }
-        const rows = Array.isArray(r.json.data) ? r.json.data : [];
-        let kept = rows;
-        if (args.since !== undefined) {
-          if (isMessageID) {
-            const at = rows.findIndex((m) => m && m.id === args.since);
-            if (at < 0) {
-              return {
-                content: JSON.stringify({
-                  error: 'since_not_on_page',
-                  reason: 'message ' + args.since + ' is not in this page of ' + rows.length + ' message(s)',
-                  hint: 'page further with cursor from a previous talk_inbox, or pass that cursor as since',
-                }),
-              };
+        try {
+          if (w.value > 0) {
+            // Same baseline rule as a blocking send: the boundary must be a message
+            // this call did not already see.
+            const before = await newestMessageID(t.id, { signal });
+            if (signal && signal.aborted) return fail('cancelled', 'request cancelled');
+            if (!before.ok) {
+              if (before.code === 'session_not_found') return fail('session_not_found', 'session ' + t.id + ' is gone: ' + before.detail);
+              return fail(before.code, 'read failed: ' + before.detail);
             }
-            kept = rows.slice(0, at);
-          } else {
-            const pagedArgs = ['session.message.list', '--param', 'sessionID=' + t.id, '--param', 'limit=' + limit, '--param', 'cursor=' + args.since];
-            if (args.type !== undefined) pagedArgs.push('--param', 'type=' + args.type);
-            const paged = await runApi(pagedArgs, { signal: context && context.signal });
-            if (!paged.ok) {
-              if (paged.code === 'session_not_found') return fail('session_not_found', 'session ' + t.id + ' is gone: ' + paged.detail);
-              return fail(paged.code, 'read failed: ' + paged.detail);
+            const waitController = new AbortController();
+            inboxWaitTimer = setTimeout(() => waitController.abort(), w.value * 1000);
+            readSignal = context && context.signal
+              ? AbortSignal.any([context.signal, waitController.signal])
+              : waitController.signal;
+            const waited = await waitForIdle(t.id, w.value * 1000, before.id, { signal: readSignal, cancelSignal: signal || null });
+            if (!waited.ok) {
+              if (waited.code === 'session_not_found') return fail('session_not_found', 'session ' + t.id + ' is gone: ' + waited.detail);
+              return fail(waited.code, 'wait failed: ' + waited.detail);
             }
-            kept = Array.isArray(paged.json.data) ? paged.json.data : [];
-            out.cursor = paged.json.cursor || {};
-            out.sessionID = t.id;
-            out.messages = kept.map((m) => messageRow(m));
-            return done(out);
+            out.timedOut = waited.timedOut;
           }
+          // Dispatch on shape, never on absence: a `msg_` value is a message id and
+          // must be found on the page it is read against - silently treating a
+          // missing id as a cursor pages somewhere the caller never asked for.
+          // Anything else is an opaque cursor and goes to the server verbatim, with
+          // the same `type` filter, never combined with `order`.
+          const isMessageID = args.since !== undefined && /^msg_/.test(args.since);
+          const listArgs = ['session.message.list', '--param', 'sessionID=' + t.id, '--param', 'limit=' + limit];
+          if (args.type !== undefined) listArgs.push('--param', 'type=' + args.type);
+          const r = await runApi(listArgs, { signal: readSignal });
+          if (!r.ok) {
+            if (r.code === 'session_not_found') return fail('session_not_found', 'session ' + t.id + ' is gone: ' + r.detail);
+            return fail(r.code, 'read failed: ' + r.detail);
+          }
+          const rows = Array.isArray(r.json.data) ? r.json.data : [];
+          let kept = rows;
+          if (args.since !== undefined) {
+            if (isMessageID) {
+              const at = rows.findIndex((m) => m && m.id === args.since);
+              if (at < 0) {
+                return {
+                  content: JSON.stringify({
+                    error: 'since_not_on_page',
+                    reason: 'message ' + args.since + ' is not in this page of ' + rows.length + ' message(s)',
+                    hint: 'page further with cursor from a previous talk_inbox, or pass that cursor as since',
+                  }),
+                };
+              }
+              kept = rows.slice(0, at);
+            } else {
+              const pagedArgs = ['session.message.list', '--param', 'sessionID=' + t.id, '--param', 'limit=' + limit, '--param', 'cursor=' + args.since];
+              if (args.type !== undefined) pagedArgs.push('--param', 'type=' + args.type);
+              const paged = await runApi(pagedArgs, { signal: context && context.signal });
+              if (!paged.ok) {
+                if (paged.code === 'session_not_found') return fail('session_not_found', 'session ' + t.id + ' is gone: ' + paged.detail);
+                return fail(paged.code, 'read failed: ' + paged.detail);
+              }
+              kept = Array.isArray(paged.json.data) ? paged.json.data : [];
+              out.cursor = paged.json.cursor || {};
+              out.sessionID = t.id;
+              out.messages = kept.map((m) => messageRow(m));
+              return done(out);
+            }
+          }
+          out.sessionID = t.id;
+          out.messages = kept.map((m) => messageRow(m));
+          out.cursor = r.json.cursor || {};
+          return done(out);
+        } finally {
+          if (inboxWaitTimer) clearTimeout(inboxWaitTimer);
         }
-        out.sessionID = t.id;
-        out.messages = kept.map((m) => messageRow(m));
-        out.cursor = r.json.cursor || {};
-        return done(out);
       },
     });
 

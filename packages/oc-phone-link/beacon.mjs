@@ -922,7 +922,11 @@ function proxy(req, res) {
   req.pipe(upstream);
 }
 
-function upgradeProxy(req, clientSocket, head) {
+function upgradeProxy(req, clientSocket, head, sockets) {
+  if (sockets) {
+    sockets.add(clientSocket);
+    clientSocket.once("close", () => sockets.delete(clientSocket));
+  }
   let why = "pin";
   try { why = gate(req); } catch (e) { why = "pin"; }
   if (why) {
@@ -943,6 +947,10 @@ function upgradeProxy(req, clientSocket, head) {
     return k + ": " + v + "\r\n";
   }).join("");
   const upstream = connect({ host: "127.0.0.1", port: port() });
+  if (sockets) {
+    sockets.add(upstream);
+    upstream.once("close", () => sockets.delete(upstream));
+  }
   let replied = false;
   upstream.on("connect", () => {
     try {
@@ -1370,10 +1378,11 @@ export function startBeacon(opts) {
   const proxyServer = createHttpsServer({ key: tls.key, cert: tls.cert }, (req, res) => proxy(req, res));
   proxyServer.requestTimeout = 0;
   proxyServer.headersTimeout = 60000;
-  proxyServer.on("upgrade", (req, socket, head) => upgradeProxy(req, socket, head));
+  proxyServer.on("upgrade", (req, socket, head) => upgradeProxy(req, socket, head, upgradeSockets));
   const loopback = createHttpServer((req, res) => { handleLoopback(req, res); });
 
   const servers = [];
+  const upgradeSockets = new Set();
   const retryTimers = new Set();
   let stopping = false;
   const listen = (srv, portNum, host, tag) => {
@@ -1381,7 +1390,7 @@ export function startBeacon(opts) {
     let retry = null;
     let tracked = false;
     srv.on("listening", () => {
-      if (stopping) { try { srv.close(); } catch {} return; }
+      if (stopping) { try { srv.closeAllConnections(); } catch {} try { srv.close(); } catch {} return; }
       wait = 2000;
       if (!tracked) { tracked = true; servers.push(srv); }
       log(tag + " listening", portNum);
@@ -1417,7 +1426,7 @@ export function startBeacon(opts) {
     const exposed = createHttpServer((req, res) => { handleAgent(req, res, { exposed: true }); });
     let exposedTracked = false;
     exposed.on("listening", () => {
-      if (stopping) { try { exposed.close(); } catch {} return; }
+      if (stopping) { try { exposed.closeAllConnections(); } catch {} try { exposed.close(); } catch {} return; }
       if (!exposedTracked) { exposedTracked = true; servers.push(exposed); }
     });
     exposed.on("error", (e) => log("exposed listener unavailable", e.code || e.message));
@@ -1446,7 +1455,13 @@ export function startBeacon(opts) {
     clearInterval(announce);
     clearInterval(aliveTimer);
     try { if (udp) udp.close(); } catch {}
-    for (const srv of servers) { try { srv.close(); } catch {} }
+    for (const sock of upgradeSockets) { try { sock.destroy(); } catch {} }
+    upgradeSockets.clear();
+    try { agent.destroy(); } catch {}
+    for (const srv of servers) {
+      try { srv.closeAllConnections(); } catch {}
+      try { srv.close(); } catch {}
+    }
     if (globalThis[Symbol.for("oc-phone-link.beacon")] === stop) globalThis[Symbol.for("oc-phone-link.beacon")] = null;
     log("beacon stopped");
   };

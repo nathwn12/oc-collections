@@ -94,11 +94,11 @@
     "packages/oc-talk": {
       "name": "oc-talk",
       "version": "0.7.5",
-      "dependencies": {
-        "@opencode/plugin": "^2.3.2",
-      },
       "devDependencies": {
         "@opencode/plugin": "2.3.2",
+      },
+      "peerDependencies": {
+        "@opencode/plugin": "^2.3.2",
       },
     },
     "packages/oc-title": {
