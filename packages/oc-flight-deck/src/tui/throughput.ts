@@ -31,6 +31,8 @@ export interface ThroughputSpan {
   readonly reasoning?: unknown;
   readonly start?: unknown;
   readonly end?: unknown;
+  /** In-flight turn: the reader extends `end` to its own `now`. */
+  readonly live?: boolean;
 }
 
 /**

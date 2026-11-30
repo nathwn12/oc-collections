@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - npm metadata alignment: README wording and keywords refreshed (cosmetic).
 ### Fixed
 
+- An idle rail on the shipped `tps` display (`"rt"`) no longer derives the settled-turn average. That figure is not drawn in `rt` mode, but deriving it walked every stamped turn of every family member each time the one-second cache expired. The realtime estimate, its observed TTFT, and the `avg` / `both` displays are unchanged.
 - The `caution` row no longer reports `no progress` for an idle session: silent-turn now needs an open turn, not just a stale host `running` flag. The `status` row reads idle on stale running, paused when a permission or a question tool waits, and running only with real evidence.
 
 ### Added

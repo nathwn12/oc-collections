@@ -69,7 +69,11 @@ interface ActiveEntry {
 export function createActiveTime(
   reads: ActiveSpanReads,
   options?: ActiveTimeOptions,
-): (sessionID: string, now: number) => number | undefined {
+): (
+  sessionID: string,
+  now: number,
+  provided?: readonly ThroughputSpan[],
+) => number | undefined {
   const cacheMs = options?.cacheMs ?? 1_000;
   const maxSessions = options?.maxSessions ?? 256;
   const entries = new Map<string, ActiveEntry>();
@@ -90,7 +94,11 @@ export function createActiveTime(
     }
   };
 
-  return function activeTimeMs(sessionID: string, now: number): number | undefined {
+  return function activeTimeMs(
+    sessionID: string,
+    now: number,
+    provided?: readonly ThroughputSpan[],
+  ): number | undefined {
     let entry = entries.get(sessionID);
     // A stepped-back clock serves whatever is on record rather than rescanning
     // against a `now` the spans never belonged to, and a non-finite `now`
@@ -100,7 +108,10 @@ export function createActiveTime(
     if (fresh && Number.isFinite(now)) {
       let union = 0;
       try {
-        union = unionSpanMs(reads.spansOf(sessionID, now));
+        const source = provided ?? reads.spansOf(sessionID, now);
+        // Clock-only projection: extend in-flight turns to this read's `now`
+        // without re-reading the message history.
+        union = unionSpanMs(source.map((span) => (span.live ? { ...span, end: now } : span)));
       } catch {
         union = 0;
       }
