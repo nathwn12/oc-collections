@@ -4,10 +4,10 @@
 import { test, describe, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { createServer as createHttpServer } from "node:http";
-import { createServer as createNetServer } from "node:net";
-import { request as httpsRequest } from "node:https";
-import { request as httpRequest } from "node:http";
+import { createServer as createHttpServer, Server as HttpServer } from "node:http";
+import { createServer as createNetServer, Server as NetServer } from "node:net";
+import { request as httpsRequest, Server as HttpsServer } from "node:https";
+import { request as httpRequest, Agent as HttpAgent } from "node:http";
 import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -44,7 +44,33 @@ process.env.OC_PHONE_LINK_PORT_BASE = String(BASE);
 process.env.OC_PHONE_LINK_PASSWORD = "test-password-never-in-json";
 process.env.OC_PHONE_LINK_NO_UDP = "1";
 
+// Lifecycle spies are installed before beacon.mjs loads so the real
+// module-level agent and every server are observed through their prototypes.
+let agentDestroyCalls = 0;
+const realAgentDestroy = HttpAgent.prototype.destroy;
+HttpAgent.prototype.destroy = function (...args) {
+  agentDestroyCalls += 1;
+  return realAgentDestroy.apply(this, args);
+};
+let serverCloseSeq = [];
+const realHttpCloseAll = HttpServer.prototype.closeAllConnections;
+const realHttpsCloseAll = HttpsServer.prototype.closeAllConnections;
+const realServerClose = NetServer.prototype.close;
+HttpServer.prototype.closeAllConnections = function (...args) {
+  serverCloseSeq.push("all");
+  return realHttpCloseAll.apply(this, args);
+};
+HttpsServer.prototype.closeAllConnections = function (...args) {
+  serverCloseSeq.push("all");
+  return realHttpsCloseAll.apply(this, args);
+};
+NetServer.prototype.close = function (...args) {
+  serverCloseSeq.push("close");
+  return realServerClose.apply(this, args);
+};
+
 const { __test, startBeacon } = await import("./beacon.mjs");
+const { default: plugin } = await import("./index.js");
 
 const KEY = "stored-key";
 const PIN = "1234";
@@ -882,5 +908,48 @@ describe("socket integration", { concurrency: false }, () => {
         assert.ok(logs.includes("discovery addresses " + a), a + " is named at startup");
       }
     } finally { stop(); }
+  });
+});
+
+describe("lifecycle teardown", { concurrency: false }, () => {
+  const G = Symbol.for("oc-phone-link.beacon");
+  const clearBeacon = () => {
+    const s = globalThis[G];
+    if (typeof s === "function") { try { s(); } catch {} }
+    globalThis[G] = null;
+  };
+
+  test("stop() destroys the module-level keep-alive HttpAgent", async () => {
+    clearBeacon();
+    const stop = startBeacon();
+    await wait(200);
+    agentDestroyCalls = 0;
+    stop();
+    assert.ok(agentDestroyCalls >= 1, "stop() called agent.destroy() on the keep-alive agent");
+  });
+
+  test("stop() calls closeAllConnections() before close() on every server", async () => {
+    clearBeacon();
+    const stop = startBeacon();
+    await wait(300);
+    serverCloseSeq = [];
+    stop();
+    assert.ok(serverCloseSeq.includes("all"), "stop() called srv.closeAllConnections()");
+    assert.ok(serverCloseSeq.includes("close"), "stop() called srv.close()");
+    assert.ok(serverCloseSeq.indexOf("all") < serverCloseSeq.indexOf("close"),
+      "closeAllConnections() ran before close(): " + serverCloseSeq.join(","));
+  });
+
+  test("a late teardown from an earlier setup cannot stop the reloaded beacon", () => {
+    clearBeacon();
+    const t1 = plugin.setup({});
+    t1();
+    const t2 = plugin.setup({});
+    const current = globalThis[G];
+    assert.equal(typeof current, "function", "the reload started a fresh beacon");
+    t1();
+    assert.equal(globalThis[G], current, "the stale teardown did not tear down the reloaded beacon");
+    t2();
+    assert.equal(globalThis[G], null, "the reloaded beacon is torn down by its own teardown");
   });
 });
