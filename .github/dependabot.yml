@@ -25,6 +25,12 @@ updates:
       - dependency-name: "string-width"
         versions: [">7.2.0"]
 
+      # solid-js 2.0 is a breaking rewrite: the solid-js/store entry point is
+      # gone and createRenderEffect takes 2-3 args, so oc-flight-deck and
+      # oc-plugin-view both fail typecheck. Stay on 1.9.x until migrated.
+      - dependency-name: "solid-js"
+        versions: [">=2.0.0"]
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
