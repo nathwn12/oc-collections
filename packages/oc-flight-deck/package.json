@@ -33,6 +33,7 @@
       "import": "./dist/tui/index.js"
     }
   },
+  "hostRuntime": ["./tui"],
   "files": [
     "dist",
     "src",
