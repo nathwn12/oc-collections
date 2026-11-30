@@ -1,87 +1,74 @@
 <p align="center"><img src="https://raw.githubusercontent.com/nathwn12/oc-collections/main/packages/rea-shim/assets/icon.svg" width="120" height="120" alt="rea-shim icon" /></p>
 <h1 align="center">rea-shim</h1>
 
-<p align="center"><strong>One command installs Craft Anything on Windows x64; --mcp serves a JSON-RPC client.</strong></p>
+<p align="center"><strong>Unofficial one-line MCP launcher for REA ([morluto/rea](https://github.com/morluto/rea)). No upstream code and no install hook: the official pinned agent is resolved by npx at run time.</strong></p>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/rea-shim"><img src="https://img.shields.io/npm/v/rea-shim" alt="npm version" /></a>
-  <img src="https://img.shields.io/badge/platform-windows--64bit-2b3137" alt="Windows x64" />
+  <img src="https://img.shields.io/badge/platform-windows%20%7C%20macOS%20%7C%20linux-2b3137" alt="Windows, macOS, Linux" />
   <a href="https://github.com/nathwn12/oc-collections/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT licence" /></a>
 </p>
 
-## Install
+## Run
 
-This package is Windows-only: Windows 10 or 11 x64. Other platforms are refused with a clear message.
+`npx -y rea-shim@latest`
 
-```sh
-npx -y rea-shim@latest
-```
+With no argument the launcher resolves `rea-agents@7.0.0` with npx and serves it as a stdio JSON-RPC server. `--mcp` is accepted as an alias for the same entry. `--doctor` prints a read-only diagnostic; `--version` and `--help` print the version and usage.
 
-No argument installs the app. One optional flag, `--mcp`, serves a client instead. No path, configuration file or extra setup.
+## MCP client
 
-## First use
+Add the server with the official OpenCode command, then restart your client:
 
-The first run downloads the official portable build, checks it against a pinned SHA-256 before extracting, puts it under your user profile, writes one first-run setting and starts the app. Later runs start the same install without downloading again and leave your settings as they are.
+`opencode mcp add rea -- npx -y rea-shim@latest`
 
-### MCP client
-
-Add the MCP server with the official OpenCode command, then restart your client:
-
-```sh
-opencode mcp add rea-shim -- npx -y rea-shim@latest --mcp
-```
-
-Add `--global` to write the server into your global config instead of the project config. For a remote server, use `--url <url>` instead of a command.
-
-Or add the server block to your config yourself:
+Add `--global` to write the server into your global config instead of the project config. Or add the block yourself:
 
 ```json
 {
   "mcp": {
     "servers": {
-      "rea-shim": {
+      "rea": {
         "type": "local",
-        "command": ["npx", "-y", "rea-shim@latest", "--mcp"]
+        "command": ["npx", "-y", "rea-shim@latest"]
       }
     }
   }
 }
 ```
 
-Config file: `%USERPROFILE%\.config\opencode\opencode.jsonc` on Windows or `~/.config/opencode/opencode.jsonc` on macOS/Linux.
+Config file: `%USERPROFILE%\.config\opencode\opencode.jsonc` on Windows or `~/.config/opencode/opencode.jsonc` on macOS/Linux. OpenCode also substitutes `{env:USERPROFILE}` (Windows) and `{env:HOME}` (macOS/Linux) in config strings.
 
-Inside config values OpenCode also substitutes `{env:USERPROFILE}` (Windows) and `{env:HOME}` (macOS/Linux) — config-string syntax, not shell syntax.
+## What it does
 
-`npx -y rea-shim@latest --mcp` uses the same verified install and settings rule, then runs the bundled command line as a JSON-RPC server over standard input and output. Progress and errors go to stderr only, so stdout carries protocol frames only. The child's exit code is passed through. A first run completes the download before the channel starts.
+- Resolves the official pinned `rea-agents@7.0.0` with npx at run time. The pin was verified against the npm registry and the `mcp.json` shipped by morluto/rea; no archive hash or vendor download lives in this package.
+- Starts `cmd.exe /d /c npx -y rea-agents@7.0.0 mcp` on Windows and `npx -y rea-agents@7.0.0 mcp` elsewhere. The child owns stdout, which carries JSON-RPC frames only; shim diagnostics go to stderr, and the child's exit code or signal is forwarded.
+- Does not install or configure a native analysis engine. Ghidra, Hopper, IDA and Kuna are upstream's own provider setup (`npx rea-agents setup`); static JavaScript and .NET inspection need no engine.
 
-If a download is interrupted or does not match the pin, nothing is installed. Run the same command again to retry.
+## Boundaries
 
-### What it changes
-
-- One application folder under your local app data, with the app and its files.
-- One small settings file, only when no settings exist. It sets `auto_mode = false` and leaves every other default alone.
-- Nothing else. No administrator prompt, no change to `PATH`, no service, no shortcut registration and no background updater.
-
-Existing settings are never read, rewritten or reformatted. The app is pointed at the same stable settings folder on every launch.
-
-### Upstream
-
-REA means Reverse Engineer Anything. This shim keeps the name but no longer installs base REA. It installs Craft Anything, a separate product by its own authors. The two are not affiliated. The shim ships no upstream code; see the official site and release page below.
+No upstream code in the tarball, no install-time script, no dependency, no download or persistence by the shim, no settings file, no `PATH` edit, no service, no shortcut and no background updater. Upgrades are tied to a shim release that moves the pin.
 
 ## Requirements
 
-- Windows 10 or 11, 64-bit. Any other platform is refused with a clear message.
-- Node matching the range in the package manifest.
+- Node matching the range in the package manifest (the same range upstream declares).
+- Windows, macOS or Linux, as supported by REA. No local Ghidra or JDK is needed just to start the MCP server. Deep native analysis needs a provider configured in REA.
+
+## Diagnostics
+
+`npx -y rea-shim@latest --doctor` prints the Node version, the pinned upstream, the exact child command and the transport contract. It is read-only: it creates no directory and downloads nothing.
 
 ## Status
 
-**Unverified** — as-is, use at your own risk.
+Restored to the original morluto/rea stdio entry; the release lane derives the next version from this commit.
+
+## History
+
+Versions 0.3.0 through 0.4.2 installed Craft Anything instead of serving REA. This restore returns the package to its original morluto/rea purpose; the released changelog entries are kept intact, including the Craft Anything ones.
 
 ## Links
 
 - [Issues](https://github.com/nathwn12/oc-collections/issues)
 - [Releases](https://github.com/nathwn12/oc-collections/releases)
 - [Guide](https://github.com/nathwn12/oc-collections/blob/main/packages/rea-shim/docs/GUIDE.md)
-- [Craft Anything](https://craft.wiki/apps/craft-anything)
-- [Upstream releases](https://github.com/storytold/craft-anything/releases)
+- [REA upstream](https://github.com/morluto/rea)
 - [MIT licence](https://github.com/nathwn12/oc-collections/blob/main/LICENSE)

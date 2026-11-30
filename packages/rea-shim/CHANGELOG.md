@@ -2,8 +2,10 @@
 
 ## [Unreleased]
 
-
 - npm metadata alignment: README wording and keywords refreshed (cosmetic).
+- Restored launcher: `rea-shim` returns to its original purpose, a thin builtins-only launcher for morluto/rea. It resolves the official pinned `rea-agents@7.0.0` with npx at run time and serves it over stdio (`cmd.exe /d /c npx -y rea-agents@7.0.0 mcp` on Windows, `npx -y rea-agents@7.0.0 mcp` elsewhere). stdout carries only the child's JSON-RPC frames, diagnostics go to stderr and the child's exit status is forwarded. `--doctor` is read-only. The legacy `--mcp` flag stays an alias.
+- Removed from active behavior: the Craft Anything archive pin and SHA-256, download, cache, marker, first-run config writer, window launch and CLI launch. No Ghidra/JDK discovery, bootstrap or environment injection remains: upstream 7.0.0 answers initialize and tools/list and lists 274 tools with `GHIDRA_INSTALL_DIR` and `JAVA_HOME` scrubbed, so that plumbing is not needed for the stdio entry.
+- Pin provenance: npm registry `rea-agents@7.0.0` and the `mcp.json` shipped by morluto/rea (`npx -y rea-agents@7.0.0 mcp`); upstream still accepts the historical `--mcp` flag. A controlled real handshake returned `serverInfo {"name":"rea","version":"7.0.0"}` and exit 0. No speed claim is made and leanrea stays a separate workflow skill.
 ## [0.4.2] - 2026-11-30
 
 ### Changed

@@ -1,7 +1,7 @@
 {
   "name": "rea-shim",
   "version": "0.4.2",
-  "description": "One command installs Craft Anything on Windows x64; --mcp serves a JSON-RPC client.",
+  "description": "Unofficial one-line MCP launcher for morluto/rea: resolves the official pinned rea-agents with npx at run time and serves it over stdio. Ships no upstream code.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -18,11 +18,10 @@
   "scripts": {
     "prepublishOnly": "node ../../scripts/check-version-cell.mjs .",
     "test": "node --test \"test/**/*.test.js\"",
-    "check": "node --check bin/rea-shim.js && node --check lib/craft.js && node --check lib/settings.js && node --check lib/sources.js && node --check lib/support.js"
+    "check": "node --check bin/rea-shim.js"
   },
   "files": [
     "bin/",
-    "lib/",
     "README.md",
     "LICENSE",
     "CHANGELOG.md",
@@ -37,9 +36,10 @@
     "ai-coding-agent",
     "mcp",
     "mcp-server",
-    "installer",
+    "reverse-engineering",
+    "rea",
     "launcher",
-    "craft-anything"
+    "stdio"
   ],
   "author": "nathwn12"
 }
