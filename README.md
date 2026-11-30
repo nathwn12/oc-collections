@@ -23,7 +23,7 @@ The catalog is grouped **Plugin → MCP → CLI → Repo**. Each package row lin
 | oc-title | plugin | `0.2.3` | Carries session state in the title: active, parked or closed, with scope refresh. [README](packages/oc-title/README.md) · [npm](https://www.npmjs.com/package/oc-title) | Add `oc-title` to `plugins`. |
 | janua | MCP | `0.6.3` | Persistent interactive terminals: spawn a program, write to it, read live output, resize it, kill it. [README](packages/janua/README.md) · [npm](https://www.npmjs.com/package/@nathwn12/janua) | `npx @nathwn12/janua` |
 | oc-harness-setup | CLI | `1.0.2` | Installs a Windows OpenCode starter, behind a doctor gate. [README](packages/oc-harness-setup/README.md) · [npm](https://www.npmjs.com/package/oc-harness-setup) | `npx --yes oc-harness-setup setup` |
-| rea-shim | CLI | `0.4.2` | Installs and launches Craft Anything on Windows x64, or serves it as a headless MCP with --mcp. [README](packages/rea-shim/README.md) · [npm](https://www.npmjs.com/package/rea-shim) | `npx -y rea-shim@latest` |
+| rea-shim | CLI | `0.4.2` | One-line MCP launcher for morluto/rea: resolves the pinned rea-agents with npx and serves it over stdio. [README](packages/rea-shim/README.md) · [npm](https://www.npmjs.com/package/rea-shim) | `npx -y rea-shim@latest` |
 | oc-collections | repo | — | This index and the npm-workspaces monorepo behind it. | — |
 
 An MCP goes into your client's server list, a plugin into `plugins` in your `opencode.jsonc`, and a CLI runs once.

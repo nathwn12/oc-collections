@@ -2,52 +2,53 @@
 
 ## One command
 
-```powershell
-npx -y rea-shim@latest
-```
+`npx -y rea-shim@latest`
 
-With no argument, the command verifies the pinned payload, installs it, prepares one first-run setting and starts the app window. `--version` prints the shim version and `--help` prints the short usage. The only other option is `--mcp`, described below.
+With no argument the launcher resolves the pinned upstream with npx and hands stdio to it. `--mcp` is an alias for the same path. `--version` prints the shim version, `--help` prints the short usage, and `--doctor` prints a read-only diagnostic.
 
-## MCP entry
+## The stdio entry
 
-`npx -y rea-shim@latest --mcp` is the entry an MCP client such as OpenCode can start. It verifies and stages the pinned payload with the same install root, hash gate and config rule as the no-argument path, then starts `craft-anything-cli.exe mcp` with standard input and output inherited. Standard error is passed through too. The child owns stdout: the shim writes progress and errors only to stderr, and forwards the child's exit code. If the first run has to download, that finishes before the channel starts.
+| Host | Child command |
+| --- | --- |
+| Windows | `cmd.exe /d /c npx -y rea-agents@7.0.0 mcp` |
+| macOS / Linux | `npx -y rea-agents@7.0.0 mcp` |
+
+The child is the MCP endpoint. stdout belongs to its JSON-RPC frames, one per line: the shim writes no stdout on the run path. Progress and failures go to stderr. The child's exit code is forwarded; a signal exit becomes status 1. There is no shim-owned protocol parsing, no session state and no target analysis.
 
 ## What is pinned
 
 | Fact | Value |
 | --- | --- |
-| Product | Craft Anything, official Windows x64 portable build |
-| Tag | v0.6.1 |
-| Archive | craft-anything-0.6.1-windows-x64-portable.zip |
-| Bytes | 69,934,191 |
-| SHA-256 | bd370fbaa2b44dbc13581db5ffd2bf66924ed40e433c7902212aa17ca781de54 |
+| Package | `rea-agents` (morluto/rea) |
+| Version | `7.0.0` |
+| Entry | `npx -y rea-agents@7.0.0 mcp` |
+| Provenance | npm registry `rea-agents@7.0.0` and the `mcp.json` shipped at [morluto/rea](https://github.com/morluto/rea) |
 
-The checksum was checked against the signed upstream checksum file during release preparation. At runtime the shim checks those bytes itself with native Node crypto before any extraction. It does not fetch a trust list, run a signature tool or use a package manager at runtime. No other platform or architecture has a pinned verified hash, so the shim exits with an explicit message on any host other than Windows x64.
+The pin is a plain version constant in `bin/rea-shim.js`. Integrity comes from the published npm artifact under that exact version, not from a shim-held archive hash. There is no shim download, cache, marker or version table. `--doctor` prints the exact child command for inspection.
 
-## Where things go
+## Dependencies
 
-The install root is `%LOCALAPPDATA%\rea-shim\craft-anything`. The app is placed in a version-named folder below it, and a marker records the exact version and hash. A rerun that finds that marker and the executable starts the app directly: zero download requests and no write to the app or its settings.
+The shim resolves the pinned upstream with npx when the command runs; it ships no runtime dependency and no install hook. Upstream 7.0.0 starts its MCP server and answers `initialize` and tools/list without Ghidra or JDK variables: a controlled run with `GHIDRA_INSTALL_DIR` and `JAVA_HOME` removed and `PATH` reduced to node plus System32 returned `serverInfo {"name":"rea","version":"7.0.0"}`, 274 tools and exit 0. Native analysis providers are configured through upstream `npx rea-agents setup`, and static JavaScript/.NET inspection needs no engine. The legacy `--mcp` flag is still accepted by upstream 7.0.0, but `mcp` is the documented entry.
 
-The stable settings folder is `config` under that same root. On every launch the shim sets the native environment override `CRAFT_ANYTHING_CONFIG_DIR` to that folder. This key is the first source Craft v0.6.1 reads for its config directory, ahead of the portable marker beside the executable.
+## Doctor
 
-If `config.toml` does not exist, the shim creates it with exactly one line:
+`npx -y rea-shim@latest --doctor` prints:
 
-```toml
-auto_mode = false
-```
+- the Node version,
+- the pinned upstream and its provenance,
+- the resolved child command,
+- the transport contract.
 
-Craft v0.6.1 declares every other setting with a default and sets `auto_mode` to true, so that one key is the smallest change that keeps the app benign on a fresh install. No agent, server, deep-inspection or target-analysis setting is enabled. If a config file already exists, the shim leaves it byte for byte and never merges into it; the user's own choice wins.
+It writes only to stdout, exits 0, creates no directory and downloads nothing. A start failure is different: it writes `rea-shim: cannot start child: ...` to stderr, leaves stdout empty and exits 1.
 
 ## Recovery
 
-A partial or altered download fails at the hash check. The shim deletes only the partial file it created, installs nothing and prints the expected and observed hashes with one instruction: run the same command again. The next run downloads again and completes. No orphan is left behind.
-
-A good archive already placed in the shim-owned cache under its SHA-256 is used without a download, after the same hash check. That is the offline staging route for an isolated native run: it exercises the same no-argument entry, not a substitute wrapper. A foreign or mismatched cache file is reported and preserved, never deleted.
+A missing or broken npx, an unsupported Node release or an upstream start failure is reported on stderr with status 1 or the child's own status; stdout stays a clean JSON-RPC channel. Correct the runtime, then rerun the same command. Upstream setup and provider configuration are documented at morluto/rea; this shim does not repair them.
 
 ## Boundaries
 
-No administrator prompt, no change to `PATH`, no service, no scheduled task, no Start Menu or registry entry, and no background updater. The shim does not configure an agent, a client, a server or an automation workflow. Upgrades are tied to a shim release that pins a new verified payload.
+No administrator prompt, no `PATH` edit, no service, no scheduled task, no settings file, no Start Menu or registry entry, no background updater and no client configuration. The shim does not install a target, an analysis engine or a package. Upgrades move the pin in a reviewed shim release.
 
 ## Verification
 
-The offline suite in `test/` is a contract suite. It uses small local archives and injected download and start functions. It proves the pin, the hash gate before extraction, the safe-path checks, the single first-run key, byte-identical settings on rerun, zero fetches on rerun and the explicit refusal for an unsupported host. A passing suite is not a claim that the third-party window was started on a clean machine. That evidence comes from an isolated native run, captured separately, and is not produced by this package.
+`npm test` is an offline contract suite: a stub npx first on `PATH` drives the real CLI through `initialize` and tools/list and asserts stdout purity, byte-identical passthrough, exit-code forwarding, a read-only doctor and the absence of Craft Anything behavior. `npm run check` syntax-checks the shipped source. The controlled real-upstream handshake and the independent gate are recorded outside the package; a contract-suite pass is not a claim about any analysis target.
