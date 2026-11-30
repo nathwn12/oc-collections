@@ -74,5 +74,8 @@
     "@opencode/plugin": {
       "optional": true
     }
-  }
+  },
+  "hostRuntime": [
+    "."
+  ]
 }
