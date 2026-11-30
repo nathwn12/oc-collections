@@ -111,13 +111,15 @@ describe("flight deck plugin", () => {
     expect(packageJson.exports["./tui"]).toMatchObject({ import: "./dist/tui/index.js" });
     expect(packageJson.files).toContain("dist");
     expect(packageJson.scripts.compile).toContain("scripts/build");
-    // @opencode/plugin is a runtime dependency, never a peer: the host serves
-    // its own copy to the plugins it loads, but npm installs no optional peer,
-    // so the published tarball carried no @opencode/plugin at all and both
-    // entrypoints threw ERR_MODULE_NOT_FOUND. A dependency ships with it.
-    expect(dependencies["@opencode/plugin"]).toBe("^2.3.2");
-    expect(packageJson.peerDependencies["@opencode/plugin"]).toBeUndefined();
-    expect(packageJson.peerDependenciesMeta?.["@opencode/plugin"]).toBeUndefined();
+    // @opencode/plugin is an OPTIONAL peer, never a runtime dependency.
+    // The host registers it as a runtime module and throws when a plugin
+    // resolves its own copy (opencode packages/plugin/src/runtime-modules.ts
+    // lists "effect" and "@opencode/plugin"), so a dependency ships ~135 MB
+    // the host refuses to load. Optional is what stops npm installing the peer
+    // that the host already provides at load time.
+    expect(dependencies["@opencode/plugin"]).toBeUndefined();
+    expect(packageJson.peerDependencies["@opencode/plugin"]).toMatch(/^>=2\./);
+    expect(packageJson.peerDependenciesMeta?.["@opencode/plugin"]?.optional).toBe(true);
     // `jsonc-parser` stays out of the runtime: config parsing ships in `src/`.
     expect(dependencies["jsonc-parser"]).toBeUndefined();
     // The dev pin stays concrete: types and the build read exactly one SDK.
@@ -136,13 +138,14 @@ describe("flight deck plugin", () => {
       "@opentui/solid": ">=0.8.0",
       "solid-js": ">=1.9.0",
     });
-    // These peers MUST NOT be optional. The render entrypoint imports
-    // @opentui/solid and solid-js directly, and npm skips optional peers, so
-    // marking them optional ships a package that cannot resolve its own
-    // imports after install. It worked locally only because the checkout's
-    // node_modules happened to satisfy them. That mistake shipped once.
-    for (const required of ["@opentui/core", "@opentui/solid", "solid-js"]) {
-      expect(packageJson.peerDependenciesMeta?.[required]).toBeUndefined();
+    // These peers MUST be optional. The shipped TUI entry imports the host's
+    // runtime-module ids (opentui:runtime-module:...), never the bare packages,
+    // so npm installing a second copy buys nothing: it duplicated the host's
+    // renderer and shipped ~70 MB the loader refuses to use. The host provides
+    // @opentui/core, @opentui/solid and solid-js through the TUI runtime
+    // support and @opencode/plugin through packages/plugin/src/runtime-modules.ts.
+    for (const peer of ["@opentui/core", "@opentui/solid", "solid-js", "@opencode/plugin"]) {
+      expect(packageJson.peerDependenciesMeta?.[peer]?.optional).toBe(true);
     }
     expect(packageJson.scripts.check).toContain("typecheck");
     expect(packageJson.scripts.check).toContain("test");

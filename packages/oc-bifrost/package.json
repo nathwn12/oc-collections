@@ -69,5 +69,10 @@
     "node": ">=22"
   },
   "bugs": "https://github.com/nathwn12/oc-collections/issues",
-  "homepage": "https://github.com/nathwn12/oc-collections/tree/main/packages/oc-bifrost"
+  "homepage": "https://github.com/nathwn12/oc-collections/tree/main/packages/oc-bifrost",
+  "peerDependenciesMeta": {
+    "@opencode/plugin": {
+      "optional": true
+    }
+  }
 }

@@ -31,6 +31,9 @@
       "peerDependencies": {
         "@opencode/plugin": ">=2.2.6 <3",
       },
+      "optionalPeers": [
+        "@opencode/plugin",
+      ],
     },
     "packages/oc-discord-rpc": {
       "name": "oc-discord-rpc",
@@ -39,9 +42,6 @@
     "packages/oc-flight-deck": {
       "name": "oc-flight-deck",
       "version": "0.25.4",
-      "dependencies": {
-        "@opencode/plugin": "^2.3.2",
-      },
       "devDependencies": {
         "@opencode/plugin": "2.3.2",
         "@opentui/core": "^0.9.7",
@@ -52,10 +52,17 @@
         "typescript": "^7.0.2",
       },
       "peerDependencies": {
+        "@opencode/plugin": ">=2.3.2",
         "@opentui/core": ">=0.8.0",
         "@opentui/solid": ">=0.8.0",
         "solid-js": ">=1.9.0",
       },
+      "optionalPeers": [
+        "@opencode/plugin",
+        "@opentui/core",
+        "@opentui/solid",
+        "solid-js",
+      ],
     },
     "packages/oc-harness-setup": {
       "name": "oc-harness-setup",
@@ -70,13 +77,13 @@
       "peerDependencies": {
         "@opencode/plugin": "*",
       },
+      "optionalPeers": [
+        "@opencode/plugin",
+      ],
     },
     "packages/oc-plugin-view": {
       "name": "oc-plugin-view",
       "version": "0.2.2",
-      "dependencies": {
-        "@opencode/plugin": "^2.3.2",
-      },
       "devDependencies": {
         "@opencode/plugin": "2.3.2",
         "@opentui/core": "0.9.7",
@@ -86,10 +93,17 @@
         "typescript": "^7.0.2",
       },
       "peerDependencies": {
+        "@opencode/plugin": ">=2.3.2",
         "@opentui/core": ">=0.8.0",
         "@opentui/solid": ">=0.8.0",
         "solid-js": ">=1.9.0",
       },
+      "optionalPeers": [
+        "@opencode/plugin",
+        "@opentui/core",
+        "@opentui/solid",
+        "solid-js",
+      ],
     },
     "packages/oc-talk": {
       "name": "oc-talk",
@@ -100,6 +114,9 @@
       "peerDependencies": {
         "@opencode/plugin": "^2.3.2",
       },
+      "optionalPeers": [
+        "@opencode/plugin",
+      ],
     },
     "packages/oc-title": {
       "name": "oc-title",
