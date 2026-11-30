@@ -52,7 +52,7 @@
     "@opencode/plugin": "^2.3.2"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.3.2"
+    "@opencode/plugin": "2.4.2"
   },
   "peerDependenciesMeta": {
     "@opencode/plugin": {
