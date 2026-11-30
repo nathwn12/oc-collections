@@ -85,10 +85,12 @@ describe("active time derivation", () => {
     );
     expect(clock("a", 0)).toBe(4_000);
     clock("b", 0);
+    // Refresh the drawn session before the cap bites. This assertion used to
+    // encode an unbounded map; with no `knows` read the sweep drops nothing,
+    // so the LRU cap is the only thing that could evict "a" as the oldest
+    // entry. Keeping it recent is what the new bounded contract requires.
+    clock("a", 1_000);
     clock("c", 0);
-    // No recency cut ever evicts a live session: with no `knows` read every
-    // session counts as known, so the sweep drops nothing and "a" holds its
-    // high-water even though the host record has since shrunk.
     seen.set("a", 900);
     expect(clock("a", 10_000)).toBe(4_000);
   });
@@ -128,9 +130,15 @@ describe("active time derivation", () => {
     });
     expect(clock("a", 10_000)).toBe(10_000);
     end = 1_000;
-    for (let index = 0; index < 300; index += 1) clock(`b${index}`, 11_000);
-    // Three hundred other sessions tripped the sweep, but the host still knows
-    // "a": the shrunken recompute cannot move the held mark.
+    // This assertion used to encode an unbounded map. Under the hard cap the
+    // drawn session must stay recent or its mark is legitimately evicted; the
+    // refresh keeps it on screen while three hundred other sessions crowd in.
+    for (let index = 0; index < 300; index += 1) {
+      clock("a", 11_000);
+      clock(`b${index}`, 11_000);
+    }
+    // The host still knows "a" and it is still drawn, so the shrunken
+    // recompute cannot move the held mark.
     expect(clock("a", 12_000)).toBe(10_000);
   });
 });
@@ -243,13 +251,16 @@ describe("session elapsed integration", () => {
     };
     const reads = createSessionReads(stubContext({ a: ["a"] }, messages));
     expect(reads.sessionElapsed("a", 0)).toBe(4_000);
+    // This assertion used to encode an unbounded map. Under the hard cap the
+    // drawn session has to stay recent; refresh it on each pass while the
+    // other three hundred sessions crowd in.
     for (let index = 0; index < 300; index += 1) {
+      reads.sessionElapsed("a", 0);
       reads.sessionElapsed(`s${index}`, 0);
     }
     messages.a = [turn("m1", 0, 900)];
-    // The sweep drops only sessions the host forgot: "a" is still known, so
-    // the shrunken record cannot move the held mark (which would read 900 if
-    // an eviction had thrown the mark away with the entry).
+    // "a" is still known and still drawn, so the shrunken record cannot move
+    // the held mark (which would read 900 if an eviction had thrown it away).
     expect(reads.sessionElapsed("a", 60_000)).toBe(4_000);
   });
 

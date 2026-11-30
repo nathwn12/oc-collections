@@ -160,6 +160,17 @@ export function createRealtimeTps(
   let active = false;
   const releases: Array<() => void> = [];
 
+  // The window is enforced at write time as well as on read. Without this,
+  // a sidebar that never draws the tps row (or a closed sidebar) lets the ring
+  // grow one object per delta for the whole session. The SAME clock and the
+  // same inclusive boundary as rate()'s filter keep every rate sequence
+  // unchanged: a sample still inside the read window was never dropped here.
+  const trim = (ring: RealtimeSample[]): RealtimeSample[] => {
+    const at = now();
+    const kept = ring.filter((sample) => at - sample.at <= RT_SAMPLE_WINDOW_MS);
+    return kept.length === ring.length ? ring : kept;
+  };
+
   const remember = (sessionID: string, sample: RealtimeSample): void => {
     const known = samples.get(sessionID);
     if (known !== undefined) {
@@ -167,7 +178,7 @@ export function createRealtimeTps(
       // last one evicted — the same discipline the old tracker map used.
       samples.delete(sessionID);
       known.push(sample);
-      samples.set(sessionID, known);
+      samples.set(sessionID, trim(known));
       return;
     }
     if (samples.size >= RT_MAX_SESSIONS) {
@@ -176,7 +187,7 @@ export function createRealtimeTps(
         break;
       }
     }
-    samples.set(sessionID, [sample]);
+    samples.set(sessionID, trim([sample]));
   };
 
   const readDelta = (event: unknown): DeltaReading | undefined => {

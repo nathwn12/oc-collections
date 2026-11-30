@@ -7,7 +7,7 @@
 // failure is swallowed — a broken or unwritable ledger must never break the
 // rail — and no entry is ever deleted or expired.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -18,12 +18,24 @@ export interface LifetimeTotals {
   readonly record: (id: string, value: number) => void;
 }
 
+/**
+ * The two read-side filesystem operations, injectable so a test can count
+ * them. The defaults are the real file operations; no behaviour depends on
+ * the seam being supplied.
+ */
+export interface LifetimeTotalsIO {
+  readonly stat: (path: string) => { readonly mtimeMs: number; readonly size: number } | undefined;
+  readonly read: (path: string) => string;
+}
+
 export interface LifetimeTotalsOptions {
   /**
    * Ledger path. Defaults to
    * `~/.local/share/opencode/flight-deck/totals.json`; tests pass a temp dir.
    */
   readonly path?: string;
+  /** Read-side filesystem operations; defaults to the real ones. */
+  readonly io?: LifetimeTotalsIO;
 }
 
 /** The shipped ledger path, under the user's data directory. */
@@ -39,21 +51,50 @@ export function defaultLifetimeTotalsPath(): string {
 export function createLifetimeTotals(options: LifetimeTotalsOptions = {}): LifetimeTotals {
   const path = options.path ?? defaultLifetimeTotalsPath();
   const held = new Map<string, number>();
-
-  // Re-read on every call: another OpenCode process may have raised the file
-  // since our last tick, and we must not lower our answer to its figure.
-  const storedValues = (): Record<string, number> => {
-    try {
-      if (!existsSync(path)) return {};
-      const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
-      const values: Record<string, number> = {};
-      for (const [id, value] of Object.entries(parsed)) {
-        if (typeof value === "number" && Number.isFinite(value) && value > 0) values[id] = value;
+  const io = options.io ?? {
+    stat: (file: string) => {
+      try {
+        const info = statSync(file, { throwIfNoEntry: false });
+        return info === undefined ? undefined : { mtimeMs: info.mtimeMs, size: info.size };
+      } catch {
+        return undefined;
       }
+    },
+    read: (file: string) => readFileSync(file, "utf8"),
+  };
+
+  // This runs inside the sidebar's source memo, so it used to do disk I/O on
+  // every message append. One stat per call; the file is parsed only when its
+  // identity changes. A stamp change invalidates the cache, so another process
+  // raising the file is still visible and we never lower our answer to a stale
+  // figure. A corrupt or absent file is an empty ledger, never a throw.
+  let cached: {
+    readonly mtimeMs: number;
+    readonly size: number;
+    readonly values: Record<string, number>;
+  } | undefined;
+  const storedValues = (): Record<string, number> => {
+    let stamp: { readonly mtimeMs: number; readonly size: number } | undefined;
+    try {
+      stamp = io.stat(path);
+    } catch {
+      return {};
+    }
+    if (stamp === undefined) return {};
+    if (cached !== undefined && cached.mtimeMs === stamp.mtimeMs && cached.size === stamp.size) {
+      return cached.values;
+    }
+    try {
+      const parsed: unknown = JSON.parse(io.read(path));
+      const values: Record<string, number> = {};
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        for (const [id, value] of Object.entries(parsed)) {
+          if (typeof value === "number" && Number.isFinite(value) && value > 0) values[id] = value;
+        }
+      }
+      cached = { mtimeMs: stamp.mtimeMs, size: stamp.size, values };
       return values;
     } catch {
-      // A corrupt or unreadable file is treated as empty, never thrown on.
       return {};
     }
   };
@@ -80,11 +121,13 @@ export function createLifetimeTotals(options: LifetimeTotalsOptions = {}): Lifet
       // A non-finite or non-positive figure is not a spend and cannot raise a
       // high-water mark.
       if (!Number.isFinite(value) || value <= 0) return;
-      const previous = Math.max(held.get(id) ?? 0, storedValues()[id] ?? 0);
+      // One read per call, not one for the comparison and another for the
+      // rewrite; both need the same snapshot of what is on disk.
+      const values = storedValues();
+      const previous = Math.max(held.get(id) ?? 0, values[id] ?? 0);
       if (value <= previous) return;
       held.set(id, value);
       // Merge into what is on disk: never delete or prune another entry.
-      const values = storedValues();
       values[id] = value;
       writeAll(values);
     },

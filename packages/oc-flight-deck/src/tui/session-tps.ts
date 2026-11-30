@@ -157,9 +157,14 @@ export function createTpsReader(
   // to the session alone rather than failing the row.
   const familyIds = (sessionID: string): readonly string[] => {
     const ids = [sessionID];
+    // A Set keeps dedup linear in the family size. The array stays first-seen
+    // ordered; every consumer walks it in that order, and its bytes must not
+    // change with this rewrite.
+    const seen = new Set(ids);
     try {
       for (const id of context.data.session.family(sessionID) ?? []) {
-        if (id === sessionID || ids.includes(id)) continue;
+        if (id === sessionID || seen.has(id)) continue;
+        seen.add(id);
         ids.push(id);
       }
     } catch {
@@ -205,10 +210,11 @@ export function createTpsReader(
   const familyGeneration = (
     sessionID: string,
     session: SessionLike | undefined,
+    ids: readonly string[],
   ): { readonly ok: boolean; readonly generation: number } => {
     let generation = recordGeneration(session);
     let ok = true;
-    for (const id of familyIds(sessionID)) {
+    for (const id of ids) {
       if (id === sessionID) continue;
       try {
         generation += recordGeneration(context.data.session.get(id) as SessionLike | undefined);
@@ -250,7 +256,8 @@ export function createTpsReader(
   const computeAvg = (
     sessionID: string,
     session: SessionLike | undefined,
-    provided?: TpsScan,
+    provided: TpsScan | undefined,
+    ids: readonly string[],
   ): number | undefined => {
     const time = asRecord(session?.time);
     const created = asCount(time?.["created"]);
@@ -263,7 +270,7 @@ export function createTpsReader(
       (hostStamps === false
         ? { ok: true, assistant: 0, stamped: 0, settled: [] }
         : scope === "family"
-          ? scanScope(familyIds(sessionID), now)
+          ? scanScope(ids, now)
           : scanMessages(sessionID, now));
 
     if (hostStamps === undefined) {
@@ -293,7 +300,7 @@ export function createTpsReader(
     // borrowed as-is. Without that clock there is no honest denominator
     // - the average stays unknown rather than falling back to a lifetime
     // average that bills idle as work.
-    const family = scope === "family" ? familyGeneration(sessionID, session) : undefined;
+    const family = scope === "family" ? familyGeneration(sessionID, session, ids) : undefined;
     // As on the stamped path: one unreadable member leaves the total
     // incomplete, so the average stays unknown rather than dividing a partial
     // numerator.
@@ -355,7 +362,10 @@ export function createTpsReader(
     if (cached !== undefined && cached.sessionID === sessionID && Date.now() - cached.at < TPS_CACHE_MS) {
       return { rt, avg: cached.avg, ttft };
     }
-    const avg = computeAvg(sessionID, session, settled);
+    // One family walk per call. rate(), ttft() and the average all consume
+    // the same ids; deriving them again for each consumer used to make three
+    // host calls even on a cached read.
+    const avg = computeAvg(sessionID, session, settled, ids);
     tpsCache = { sessionID, at: Date.now(), avg };
     return { rt, avg, ttft };
   };

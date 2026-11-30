@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - npm metadata alignment: README wording and keywords refreshed (cosmetic).
 ### Fixed
 
+- The sidebar's resource reads no longer grow with session churn: the realtime delta ring is trimmed on write, the lifetime ledger caches its parsed file until mtime or size changes and reads it at most once per record, the elapsed map has a least-recently-used hard cap (an evicted session returns to the host's figure when drawn again), the family id list is deduped once per call with a Set, and the timestamp and numeric formatters are cached instead of rebuilt on every paint. No row, label, cadence or drawn character changed.
 - An idle rail on the shipped `tps` display (`"rt"`) no longer derives the settled-turn average. That figure is not drawn in `rt` mode, but deriving it walked every stamped turn of every family member each time the one-second cache expired. The realtime estimate, its observed TTFT, and the `avg` / `both` displays are unchanged.
 - The `caution` row no longer reports `no progress` for an idle session: silent-turn now needs an open turn, not just a stale host `running` flag. The `status` row reads idle on stale running, paused when a permission or a question tool waits, and running only with real evidence.
 

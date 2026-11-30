@@ -22,13 +22,15 @@
 // high-water moves only on a fresh computation, never on a cached read. One
 // entry per session carries BOTH the mark and the short-lived computed union,
 // and the mark is not a cache entry: it must never share a cache's eviction.
-// The map is pruned only by a sweep that runs when it grows past `maxSessions`
-// (default 256): the sweep drops exactly the entries whose session the host
-// no longer knows — asked through `reads.knows`, which defaults to "known"
-// when absent — and never an arbitrary recency cut that could evict a live
-// session's mark. A TUI lifetime of session-hopping therefore cannot grow the
-// map forever, yet a live session's figure cannot step backwards no matter how
-// many other sessions were viewed since.
+// When the map grows past `maxSessions` (default 256) a sweep drops the
+// entries whose session the host no longer knows, asked through
+// `reads.knows`, which defaults to "known" when absent. A forgotten session
+// clears the sweep for free. When every entry is still known, a hard
+// least-recently-used cap takes over: the session being drawn is protected,
+// but a quiet session may be evicted. Eviction COSTS that session's mark:
+// if it is drawn again it returns to the host's current figure, which may be
+// lower than the one it used to show. That is the price of a bounded map; the
+// figure on screen never steps backwards because the drawn entry is kept.
 //
 // Pure except for its own memory: it takes no clock and no context, so it is
 // trivially testable.
@@ -78,10 +80,8 @@ export function createActiveTime(
   const maxSessions = options?.maxSessions ?? 256;
   const entries = new Map<string, ActiveEntry>();
 
-  // Drop only what the host has forgotten. A generous bound keeps a TUI
-  // lifetime of session-hopping from growing the map forever, but the cut is
-  // never by recency: evicting a live session would throw away its
-  // high-water mark and let the row step backwards.
+  // Drop what the host has forgotten first: that mark can no longer be
+  // defended, so it costs nothing to clear it.
   const sweepForgotten = (): void => {
     for (const id of entries.keys()) {
       let known = true;
@@ -94,12 +94,33 @@ export function createActiveTime(
     }
   };
 
+  // A hard cap by least-recently-used, after the forgotten sweep. The entry
+  // being drawn is protected: its mark is on screen, so dropping it would
+  // step the row backwards. Every other entry may go: an evicted mark is
+  // lost and a revisit falls back to the host's current figure, which may be
+  // lower than what it once showed. That cost is bounded and honest next to
+  // an unbounded map of sessions nobody looks at any more.
+  const capToRecent = (drawn: string): void => {
+    if (entries.size <= maxSessions) return;
+    for (const id of entries.keys()) {
+      if (entries.size <= maxSessions) break;
+      if (id === drawn) continue;
+      entries.delete(id);
+    }
+  };
+
   return function activeTimeMs(
     sessionID: string,
     now: number,
     provided?: readonly ThroughputSpan[],
   ): number | undefined {
     let entry = entries.get(sessionID);
+    // Every access refreshes recency, including a cached read: the cap below
+    // must see the drawn session as the newest one, not merely a known one.
+    if (entry !== undefined) {
+      entries.delete(sessionID);
+      entries.set(sessionID, entry);
+    }
     // A stepped-back clock serves whatever is on record rather than rescanning
     // against a `now` the spans never belonged to, and a non-finite `now`
     // serves it too rather than inventing a figure.
@@ -127,6 +148,7 @@ export function createActiveTime(
         entry.high = high;
       }
     }
+    capToRecent(sessionID);
     const high = entry?.high ?? 0;
     return high <= 0 ? undefined : high;
   };
