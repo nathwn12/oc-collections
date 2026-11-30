@@ -5,6 +5,8 @@ import { isChild, isArchived, deriveState } from "./state.js";
 
 export const counters = { events: 0, writes: 0, skips: 0, failures: 0 }; // Shared health counters.
 
+export const APPLIED_CAP = 1024; // Bound for the applied seq map. (exported: test seam)
+
 const READ_TRIES = 4; // session.created can beat its own record into the store.
 const READ_BACKOFF_MS = 150; // 150, 300, 600: about a second, then give up.
 
@@ -21,6 +23,14 @@ function unwrap(value) {
 export function createWriter(ctx, { options = {}, trace = () => {} } = {}) {
   const chains = new Map(); // One shared write chain per session id.
   const applied = new Map(); // Last applied durable seq per session id.
+  // remember: re-insert on every write so a hot session keeps its guard, and
+  // evict the least-recently-used id at the cap. A reload builds a fresh writer,
+  // so only within-lifetime growth needs bounding.
+  function remember(id, seq) {
+    applied.delete(id);
+    if (applied.size >= APPLIED_CAP) applied.delete(applied.keys().next().value);
+    applied.set(id, seq);
+  }
   const skip = (id, why) => { counters.skips++; trace("skip " + id + ": " + why); return why; }; // Count and trace a skip.
 
   // readRecord: retry a miss rather than drop the write. A created event can
@@ -38,7 +48,7 @@ export function createWriter(ctx, { options = {}, trace = () => {} } = {}) {
   async function apply(id, state, seq) { // Perform one guarded write inside the chain.
     const last = applied.get(id);
     if (typeof seq === "number" && typeof last === "number" && seq < last) return skip(id, "stale seq " + seq);
-    if (typeof seq === "number") applied.set(id, seq);
+    if (typeof seq === "number") remember(id, seq);
     try {
       const rec = await readRecord(id);
       if (!rec) return skip(id, "no matching record");
@@ -138,5 +148,5 @@ export function createWriter(ctx, { options = {}, trace = () => {} } = {}) {
     clearTimeout(timer);
   }
 
-  return { enqueue, refresh, flush };
+  return { enqueue, refresh, flush, get appliedSize() { return applied.size; } }; // appliedSize: test seam
 }
