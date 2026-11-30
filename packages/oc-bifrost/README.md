@@ -14,7 +14,13 @@
 
 ## Install
 
-Add one entry to the `plugins` array in your `opencode.jsonc` and restart OpenCode. OpenCode fetches the package itself; you run no install command:
+Install with the official OpenCode command, then restart OpenCode:
+
+```sh
+opencode plugin add @nathwn12/oc-bifrost
+```
+
+Or add the bridge entry to your config yourself — OpenCode fetches the package from npm at load time, so there is no separate npm install step:
 
 ```jsonc
 {
@@ -26,6 +32,12 @@ Add one entry to the `plugins` array in your `opencode.jsonc` and restart OpenCo
   ]
 }
 ```
+
+The command installs and registers the bridge; set the `options` above to mount a V1 plugin.
+
+Config file: `%USERPROFILE%\.config\opencode\opencode.jsonc` on Windows or `~/.config/opencode/opencode.jsonc` on macOS/Linux.
+
+Inside config values OpenCode also substitutes `{env:USERPROFILE}` (Windows) and `{env:HOME}` (macOS/Linux) — config-string syntax, not shell syntax.
 
 ## First use
 

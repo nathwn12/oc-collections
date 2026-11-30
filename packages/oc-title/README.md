@@ -1,14 +1,25 @@
-# oc-title
+<p align="center"><img src="https://raw.githubusercontent.com/nathwn12/oc-collections/main/packages/oc-title/assets/icon.svg" width="120" height="120" alt="oc-title icon" /></p>
+<h1 align="center">oc-title</h1>
 
-Sets an OpenCode session title from the session's lifecycle, so the list reads as a board.
+<p align="center"><strong>Sets an OpenCode session title from the session's lifecycle, so the list reads as a board.</strong></p>
 
 ## Install
 
-Add `oc-title` to the `plugins` array in `opencode.jsonc` and restart OpenCode:
+Install with the official OpenCode command, then restart OpenCode:
+
+```sh
+opencode plugin add oc-title
+```
+
+Or add the plugin to your config yourself:
 
 ```json
 { "plugins": ["oc-title"] }
 ```
+
+Config file: `%USERPROFILE%\.config\opencode\opencode.jsonc` on Windows or `~/.config/opencode/opencode.jsonc` on macOS/Linux.
+
+Inside config values OpenCode also substitutes `{env:USERPROFILE}` (Windows) and `{env:HOME}` (macOS/Linux) — config-string syntax, not shell syntax.
 
 ## First use
 

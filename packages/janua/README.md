@@ -1,3 +1,4 @@
+<p align="center"><img src="https://raw.githubusercontent.com/nathwn12/oc-collections/main/packages/janua/assets/icon.svg" width="120" height="120" alt="janua icon" /></p>
 <h1 align="center">janua</h1>
 
 <p align="center"><strong>Persistent interactive terminals for agents: spawn once, then write and read across calls.</strong></p>
@@ -11,19 +12,34 @@
 
 ## Install
 
+Add the MCP server with the official OpenCode command, then restart your client:
+
 ```sh
-npm i @nathwn12/janua
+opencode mcp add janua -- npx -y @nathwn12/janua
 ```
 
-### Wire it yourself
+Add `--global` to write the server into your global config instead of the project config. For a remote server, use `--url <url>` instead of a command.
 
-Point your MCP client at the package, then restart it:
+Or add the server block to your config yourself:
 
 ```json
-{ "mcpServers": { "janua": { "command": "npx", "args": ["-y", "@nathwn12/janua"] } } }
+{
+  "mcp": {
+    "servers": {
+      "janua": {
+        "type": "local",
+        "command": ["npx", "-y", "@nathwn12/janua"]
+      }
+    }
+  }
+}
 ```
 
-If the client cannot launch `npx` directly on Windows, use `"command": "cmd", "args": ["/c", "npx", "-y", "@nathwn12/janua"]`.
+Config file: `%USERPROFILE%\.config\opencode\opencode.jsonc` on Windows or `~/.config/opencode/opencode.jsonc` on macOS/Linux.
+
+Inside config values OpenCode also substitutes `{env:USERPROFILE}` (Windows) and `{env:HOME}` (macOS/Linux) — config-string syntax, not shell syntax.
+
+For the `janua run` CLI without an MCP client, install the package with `npm i @nathwn12/janua`.
 
 ## First use
 

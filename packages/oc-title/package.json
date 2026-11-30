@@ -1,7 +1,16 @@
 {
   "name": "oc-title",
-  "version": "0.1.0",
+  "version": "0.2.3",
   "description": "Session titles carry their state: active, parked or closed.",
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "opencode-plugin-local",
+    "ai-agent",
+    "ai-coding-agent",
+    "session-title",
+    "session-state"
+  ],
   "license": "MIT",
   "author": "nathwn12",
   "repository": {
@@ -26,7 +35,8 @@
     "title.js",
     "write.js",
     "README.md",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "assets"
   ],
   "scripts": {
     "test": "bun test ."

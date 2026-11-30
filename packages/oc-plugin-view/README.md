@@ -1,3 +1,4 @@
+<p align="center"><img src="https://raw.githubusercontent.com/nathwn12/oc-collections/main/packages/oc-plugin-view/assets/icon.svg" width="120" height="120" alt="oc-plugin-view icon" /></p>
 <h1 align="center">oc-plugin-view</h1>
 
 <p align="center"><strong>See every loaded OpenCode server plugin in the sidebar, without opening a dialog.</strong></p>

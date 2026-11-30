@@ -1,6 +1,6 @@
 {
   "name": "oc-plugin-view",
-  "version": "0.2.0",
+  "version": "0.2.2",
   "description": "See every loaded OpenCode server plugin in the sidebar, without opening a dialog.",
   "type": "module",
   "license": "MIT",

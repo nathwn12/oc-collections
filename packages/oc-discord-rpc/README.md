@@ -1,3 +1,4 @@
+<p align="center"><img src="https://raw.githubusercontent.com/nathwn12/oc-collections/main/packages/oc-discord-rpc/assets/icon.svg" width="120" height="120" alt="oc-discord-rpc icon" /></p>
 <h1 align="center">oc-discord-rpc</h1>
 
 <p align="center"><strong>An OpenCode plugin that publishes a Discord Rich Presence card with the app name, the selected model's human name and a clock that runs from when OpenCode opened.</strong></p>
@@ -10,11 +11,21 @@
 
 ## Install
 
-Add the plugin to `~/.config/opencode/opencode.jsonc` and restart OpenCode:
+Install with the official OpenCode command, then restart OpenCode:
+
+```sh
+opencode plugin add oc-discord-rpc
+```
+
+Or add the plugin to your config yourself:
 
 ```json
 { "plugins": ["oc-discord-rpc"] }
 ```
+
+Config file: `%USERPROFILE%\.config\opencode\opencode.jsonc` on Windows or `~/.config/opencode/opencode.jsonc` on macOS/Linux.
+
+Inside config values OpenCode also substitutes `{env:USERPROFILE}` (Windows) and `{env:HOME}` (macOS/Linux) — config-string syntax, not shell syntax.
 
 That is all: the plugin ships with a bundled application id and publishes a card out of the box. No Discord Developer Portal account or setup step is needed.
 

@@ -5,6 +5,12 @@
 
 - MCP skills (SEP-2640): serve the package's skills folder via `@modelcontextprotocol/server` `loadSkills`/`attach`, add `skills/terminals/SKILL.md`, and ship `skills/` in the npm package.
 - npm metadata alignment: README wording and keywords refreshed (cosmetic).
+## [0.6.3] - 2026-11-30
+
+### Changed
+
+- Documentation only: the README now leads with the official `opencode mcp add` command, keeps the raw `mcp.servers` block as an alternative, and states the Windows and macOS/Linux config paths once each. No runtime behaviour changed.
+
 ## [0.5.2] - 2026-11-15
 
 ### Added

@@ -36,6 +36,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `plugin check --registry`, a pin-only reinstall path (`plugin reinstall` or a smarter `plugin update`) and resolving `plugin list` versions from the npm cache are harness-level changes, left as upstream proposals.
 - `talk_send` already echoes the resolved target as `sessionID`; no code change was needed. The dash printed by `plugin list` for a bumped pin is a harness cache display artifact, not a package bug.
 
+## [0.7.5] - 2026-11-30
+
+### Changed
+
+- Documentation only: the README now leads with the official `opencode plugin add` command, keeps the config-array route as an alternative, and states the Windows and macOS/Linux config paths once each. No runtime behaviour changed.
+- The board section now says to add `.nstack/` to that repo's `.gitignore` before enabling `boardFile`, because `talk_claim` writes `<dir>/.nstack/board.yaml` into the repo.
+
 ## [0.6.2] - 2026-11-20
 
 Delivery moves off the user prompt and onto the host's synthetic route.

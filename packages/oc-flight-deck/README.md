@@ -14,11 +14,21 @@
 
 ## Install
 
-Add the entry to the `plugins` array in your `opencode.jsonc`, then restart OpenCode:
+Install with the official OpenCode command, then restart OpenCode:
+
+```sh
+opencode plugin add oc-flight-deck
+```
+
+Or add the plugin to your config yourself:
 
 ```json
 { "plugins": ["oc-flight-deck"] }
 ```
+
+Config file: `%USERPROFILE%\.config\opencode\opencode.jsonc` on Windows or `~/.config/opencode/opencode.jsonc` on macOS/Linux.
+
+Inside config values OpenCode also substitutes `{env:USERPROFILE}` (Windows) and `{env:HOME}` (macOS/Linux) — config-string syntax, not shell syntax.
 
 ## First use
 

@@ -1,3 +1,4 @@
+<p align="center"><img src="https://raw.githubusercontent.com/nathwn12/oc-collections/main/packages/oc-phone-link/assets/icon.svg" width="120" height="120" alt="oc-phone-link icon" /></p>
 <h1 align="center">oc-phone-link</h1>
 
 <p align="center"><strong>Drive OpenCode from an Android phone on the same Wi-Fi: in-server beacon, pinned TLS, one PIN, no tray, no QR.</strong></p>
@@ -10,11 +11,21 @@
 
 ## Install
 
-Install the published [oc-phone-link plugin](https://www.npmjs.com/package/oc-phone-link) from npm, add `oc-phone-link` to `~/.config/opencode/opencode.jsonc` and restart OpenCode:
+Install the published [oc-phone-link plugin](https://www.npmjs.com/package/oc-phone-link) with the official OpenCode command, then restart OpenCode:
+
+```sh
+opencode plugin add oc-phone-link
+```
+
+Or add the plugin to your config yourself:
 
 ```json
 { "plugins": ["oc-phone-link"] }
 ```
+
+Config file: `%USERPROFILE%\.config\opencode\opencode.jsonc` on Windows or `~/.config/opencode/opencode.jsonc` on macOS/Linux.
+
+Inside config values OpenCode also substitutes `{env:USERPROFILE}` (Windows) and `{env:HOME}` (macOS/Linux) — config-string syntax, not shell syntax.
 
 There is no version pin here on purpose: npm's published version changes on every release of this package, so the install line stays true after the next publish. The PC plugin and Android app use separate version numbers. The plugin starts the beacon during setup and stops it when the session disposes. There is no tray app, no separate service and no QR code: the beacon is a keyed reverse proxy in front of the OpenCode server your PC already runs.
 

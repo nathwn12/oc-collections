@@ -1,6 +1,6 @@
 {
   "name": "@nathwn12/janua",
-  "version": "0.5.2",
+  "version": "0.6.3",
   "description": "Persistent interactive terminals for agents: spawn once, then write and read across calls.",
   "license": "MIT",
   "author": "nathwn12",
@@ -34,16 +34,15 @@
     "assets"
   ],
   "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "ai-agent",
+    "ai-coding-agent",
     "mcp",
     "mcp-server",
-    "model-context-protocol",
     "pty",
     "terminal",
-    "interactive",
-    "agent",
-    "typescript",
-    "opencode",
-    "tooling"
+    "interactive-terminal"
   ],
   "dependencies": {
     "@lydell/node-pty": "^1.1.0",
