@@ -46,3 +46,16 @@ test('a malformed manifest fails loudly instead of shipping an empty version', (
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('the host plugin is a peer range, never a bundled runtime dependency', () => {
+  const pkg = JSON.parse(fs.readFileSync(PKG, 'utf8'));
+  assert.equal(pkg.devDependencies && pkg.devDependencies['@opencode/plugin'], '2.3.2', 'the dev pin stays exact');
+  assert.equal(pkg.dependencies && pkg.dependencies['@opencode/plugin'], undefined, 'no nested copy may be bundled');
+  const peer = pkg.peerDependencies && pkg.peerDependencies['@opencode/plugin'];
+  assert.ok(peer, 'the host requirement must be declared as a peer');
+  const found = String(peer).match(/\d+\.\d+\.\d+/);
+  assert.ok(found, 'the peer range must carry a version: ' + peer);
+  const [maj, min, pat] = found[0].split('.').map(Number);
+  const atLeastPinned = maj > 2 || (maj === 2 && (min > 3 || (min === 3 && pat >= 2)));
+  assert.ok(atLeastPinned, 'the peer range must be at least the pinned 2.3.2: ' + peer);
+});

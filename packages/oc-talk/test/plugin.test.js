@@ -314,6 +314,84 @@ function envel(text, id = 'ses_caller', title = 'active work') {
 
 const CALLER = { sessionID: 'ses_caller', signal: undefined };
 
+// Capture the timer a blocking tool sets for its wait deadline. Identifying it
+// by its callback source avoids counting the other timers the wait path sets.
+async function withWaitTimerSpy(fn) {
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const timers = new Map();
+  const cleared = new Set();
+  globalThis.setTimeout = (cb, ms, ...rest) => {
+    const id = realSetTimeout(cb, ms, ...rest);
+    if (typeof cb === 'function' && cb.toString().includes('waitController.abort')) timers.set(id, ms);
+    return id;
+  };
+  globalThis.clearTimeout = (id) => {
+    cleared.add(id);
+    return realClearTimeout(id);
+  };
+  try {
+    return await fn({ timers, cleared });
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+  }
+}
+
+// A backend that fails at the nth message-list call. The first page is the
+// baseline, the second carries a fresh idle boundary, a third is a reply read.
+function failingListBackend(throwOnList) {
+  let lists = 0;
+  return async (args) => {
+    const verb = args[0];
+    if (verb === 'session.get') return { ok: true, json: { data: { id: 'ses_a', title: 'active work' } } };
+    if (verb === 'post') return { ok: true, json: { data: { id: 'msg_own', sessionID: 'ses_a' } } };
+    if (verb === 'session.message.list') {
+      lists++;
+      if (lists === throwOnList) throw new Error('boom at message list ' + lists);
+      if (args.includes('limit=1')) {
+        const id = lists >= 2 ? 'msg_idle_new' : 'msg_before';
+        return { ok: true, json: { data: [{ id, type: 'idle' }] } };
+      }
+      return { ok: true, json: { data: [{ id: 'msg_idle_new', type: 'idle' }, { id: 'msg_own', type: 'synthetic', text: 'mine' }], cursor: {} } };
+    }
+    return { ok: true, json: { data: {} } };
+  };
+}
+
+async function waitThrowTool(name, throwOnList) {
+  const mod = await load();
+  mod.setApiRunner(failingListBackend(throwOnList));
+  const { ctx, added } = host();
+  await mod.default.setup(ctx);
+  return added.find((t) => t.name === name);
+}
+
+async function assertWaitTimerClearedOnThrow(name, throwOnList, input) {
+  const tool = await waitThrowTool(name, throwOnList);
+  await withWaitTimerSpy(async ({ timers, cleared }) => {
+    await assert.rejects(() => tool.execute(input, CALLER), /boom at message list/);
+    assert.equal(timers.size, 1, 'exactly one wait timer was set');
+    assert.ok([...timers.keys()].every((id) => cleared.has(id)), 'clearTimeout must run when the wait path throws');
+  });
+}
+
+test('talk_send clears its wait timer when the wait read throws', async () => {
+  await assertWaitTimerClearedOnThrow('talk_send', 2, { session: 'ses_a', text: 'hi', wait: 0.2 });
+});
+
+test('talk_send clears its wait timer when the reply read throws', async () => {
+  await assertWaitTimerClearedOnThrow('talk_send', 3, { session: 'ses_a', text: 'hi', wait: 0.2 });
+});
+
+test('talk_inbox clears its wait timer when the wait read throws', async () => {
+  await assertWaitTimerClearedOnThrow('talk_inbox', 2, { session: 'ses_a', wait: 0.2 });
+});
+
+test('talk_inbox clears its wait timer when the final read throws', async () => {
+  await assertWaitTimerClearedOnThrow('talk_inbox', 3, { session: 'ses_a', wait: 0.2 });
+});
+
 // A backend whose session is already at a turn boundary and produces a fresh one
 // right after the send, so a blocking call returns at once instead of sleeping.
 async function waitingTool() {
