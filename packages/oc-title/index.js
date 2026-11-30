@@ -5,11 +5,24 @@ import { STATE_FOR, sessionIDOf, seqOf, deriveState, isChild } from "./state.js"
 import { createWriter, counters } from "./write.js";
 import { scopeFromMessage, newestUserMessage } from "./refresh.js";
 
-function sleep(ms, signal) { // Wait for a backoff delay or an immediate abort.
+const CLEANUP_TIMEOUT_MS = 2000; // One cap for the sweep wait and the writer flush.
+
+function withTimeout(promise, ms) { // Resolve on timeout so cleanup never hangs on a stuck sweep.
+  let timer;
+  const cap = new Promise((resolve) => { timer = setTimeout(resolve, ms); });
+  return Promise.race([promise, cap]).finally(() => clearTimeout(timer));
+}
+
+export function sleep(ms, signal) { // Wait for a backoff delay or an immediate abort. (named export: test seam)
   return new Promise((resolve) => {
     if (signal.aborted) return resolve();
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+    let onAbort;
+    const timer = setTimeout(() => { // Normal fire: detach so a backoff loop cannot accumulate listeners.
+      if (onAbort) signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    onAbort = () => { clearTimeout(timer); resolve(); };
+    signal.addEventListener("abort", onAbort, { once: true });
   });
 }
 
@@ -62,7 +75,7 @@ export default {
 
     const controller = new AbortController();
 
-    void (async () => { // Sweep existing sessions without ever throwing out.
+    const sweep = (async () => { // Sweep existing sessions without ever throwing out. Retained for cleanup.
       try {
         const listed = await ctx.session.list({});
         const records = Array.isArray(listed) ? listed : Array.isArray(listed?.data) ? listed.data : [];
@@ -108,9 +121,10 @@ export default {
 
     trace("subscribed");
 
-    return async () => { // Abort first, then await in-flight writes with a timeout.
+    return async () => { // Abort, let the sweep stop enqueueing, then drain writes; both capped.
       controller.abort();
-      try { await writer.flush(2000); } catch {}
+      try { await withTimeout(sweep, CLEANUP_TIMEOUT_MS); } catch {}
+      try { await writer.flush(CLEANUP_TIMEOUT_MS); } catch {}
     };
   },
 };
