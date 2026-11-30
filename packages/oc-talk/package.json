@@ -1,16 +1,16 @@
 {
   "name": "oc-talk",
-  "version": "0.6.2",
+  "version": "0.7.5",
   "description": "Two-way cross-session messaging for OpenCode: send an addressed note and read the reply.",
   "keywords": [
     "opencode",
     "opencode-plugin",
-    "plugin",
-    "session",
-    "sessions",
-    "agent",
-    "messaging",
-    "synthetic",
+    "opencode-plugin-local",
+    "ai-agent",
+    "ai-coding-agent",
+    "agent-messaging",
+    "multi-agent",
+    "coordination",
     "cross-session"
   ],
   "license": "MIT",

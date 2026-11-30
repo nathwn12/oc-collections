@@ -59,6 +59,12 @@ phone and confirmed it paired and worked against the 2.4.1 server. This is the
 first on-device evidence for this pairing; every earlier report had on-device
 behaviour unverified.
 
+## [2.4.2] - 2026-11-30
+
+### Changed
+
+- Documentation only: the README now leads with the official `opencode plugin add` command, keeps the config-array route as an alternative, and states the Windows and macOS/Linux config paths once each. No runtime behaviour changed.
+
 ## 2.3.3
 
 - Tagged as `oc-phone-link@2.3.3` (commit `680ff40`) and published as npm

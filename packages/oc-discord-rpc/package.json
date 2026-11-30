@@ -1,15 +1,16 @@
 {
   "name": "oc-discord-rpc",
-  "version": "0.1.0",
+  "version": "0.4.4",
   "description": "An OpenCode plugin that publishes a Discord Rich Presence card for the running turn.",
   "keywords": [
     "opencode",
     "opencode-plugin",
-    "plugin",
+    "opencode-plugin-local",
+    "ai-agent",
+    "ai-coding-agent",
     "discord",
-    "discord-rpc",
     "rich-presence",
-    "presence"
+    "discord-rpc"
   ],
   "license": "MIT",
   "author": "nathwn12",
@@ -32,7 +33,8 @@
     "src",
     "README.md",
     "LICENSE",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "assets"
   ],
   "engines": {
     "node": ">=20"

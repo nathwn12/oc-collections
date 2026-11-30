@@ -1,18 +1,19 @@
 {
   "name": "oc-phone-link",
-  "version": "2.2.0",
+  "version": "2.4.2",
   "description": "Drive OpenCode from an Android phone on the same Wi-Fi: in-server beacon, pinned TLS, one PIN, no tray, no QR.",
   "license": "MIT",
   "author": "nathwn12",
   "keywords": [
     "opencode",
     "opencode-plugin",
-    "plugin",
+    "opencode-plugin-local",
+    "ai-agent",
+    "ai-coding-agent",
     "android",
-    "phone",
-    "remote",
+    "remote-control",
     "beacon",
-    "tls"
+    "phone"
   ],
   "engines": {
     "node": ">=22"
@@ -35,7 +36,8 @@
     "whitelist.json",
     "README.md",
     "LICENSE",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "assets"
   ],
   "scripts": {
     "test": "node --test beacon.test.mjs"

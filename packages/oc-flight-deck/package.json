@@ -1,18 +1,17 @@
 {
   "name": "oc-flight-deck",
-  "version": "0.24.0",
+  "version": "0.25.4",
   "description": "Live cost, token, cache and context telemetry for every OpenCode session in your sidebar.",
   "keywords": [
     "opencode",
     "opencode-plugin",
-    "plugin",
+    "opencode-plugin-local",
+    "ai-agent",
+    "ai-coding-agent",
     "tui",
     "telemetry",
-    "cost",
-    "tokens",
-    "typescript",
-    "tooling",
-    "session"
+    "sidebar",
+    "cost"
   ],
   "license": "MIT",
   "author": "nathwn12",

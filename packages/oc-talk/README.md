@@ -1,3 +1,4 @@
+<p align="center"><img src="https://raw.githubusercontent.com/nathwn12/oc-collections/main/packages/oc-talk/assets/icon.svg" width="120" height="120" alt="oc-talk icon" /></p>
 <h1 align="center">oc-talk</h1>
 
 <p align="center"><strong>Two-way cross-session messaging for OpenCode: send an addressed synthetic note to a live session and read the reply.</strong></p>
@@ -11,11 +12,21 @@
 
 ## Install
 
-Add the plugin to `~/.config/opencode/opencode.jsonc` and restart OpenCode:
+Install with the official OpenCode command, then restart OpenCode:
+
+```sh
+opencode plugin add oc-talk
+```
+
+Or add the plugin to your config yourself:
 
 ```json
 { "plugins": ["oc-talk"] }
 ```
+
+Config file: `%USERPROFILE%\.config\opencode\opencode.jsonc` on Windows or `~/.config/opencode/opencode.jsonc` on macOS/Linux.
+
+Inside config values OpenCode also substitutes `{env:USERPROFILE}` (Windows) and `{env:HOME}` (macOS/Linux) — config-string syntax, not shell syntax.
 
 The plugin reads the harness service state and needs no other config. A default install registers exactly two tools: `talk_send` and `talk_inbox`.
 

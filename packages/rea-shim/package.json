@@ -1,6 +1,6 @@
 {
   "name": "rea-shim",
-  "version": "0.4.0",
+  "version": "0.4.2",
   "description": "One command installs Craft Anything on Windows x64; --mcp serves a JSON-RPC client.",
   "license": "MIT",
   "repository": {
@@ -31,16 +31,15 @@
     "assets"
   ],
   "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "ai-agent",
+    "ai-coding-agent",
     "mcp",
     "mcp-server",
     "installer",
     "launcher",
-    "windows",
-    "desktop",
-    "craft-anything",
-    "typescript",
-    "tooling",
-    "app"
+    "craft-anything"
   ],
   "author": "nathwn12"
 }

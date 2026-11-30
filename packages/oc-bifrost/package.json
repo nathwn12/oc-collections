@@ -1,16 +1,17 @@
 {
   "name": "@nathwn12/oc-bifrost",
-  "version": "1.7.1",
+  "version": "1.7.4",
   "description": "Run V1-era OpenCode plugins on V2: supported hooks bridge, the rest refuse out loud.",
   "keywords": [
     "opencode",
     "opencode-plugin",
-    "plugin",
+    "opencode-plugin-local",
+    "ai-agent",
+    "ai-coding-agent",
+    "plugin-loader",
+    "plugin-manager",
     "compatibility",
-    "adapter",
-    "bridge",
-    "typescript",
-    "tooling"
+    "bridge"
   ],
   "license": "MIT",
   "author": "nathwn12",

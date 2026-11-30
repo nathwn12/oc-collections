@@ -20,3 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Auto-refresh stale scope on compaction or a turn threshold: the trigger and scope policy need a decision before any code changes.
 - Derive refresh scope from a session note or summary for synthetic sessions: the row shape is not defined; an explicit `scope` is the escape hatch today.
+
+## [0.2.3] - 2026-11-30
+
+### Changed
+
+- Documentation only: the README now leads with the official `opencode plugin add` command, keeps the config-array route as an alternative, and states the Windows and macOS/Linux config paths once each. No runtime behaviour changed.

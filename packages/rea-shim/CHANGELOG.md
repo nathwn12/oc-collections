@@ -4,6 +4,13 @@
 
 
 - npm metadata alignment: README wording and keywords refreshed (cosmetic).
+## [0.4.2] - 2026-11-30
+
+### Changed
+
+- Documentation only: the README now leads with the official `opencode mcp add` command, keeps the raw `mcp.servers` block as an alternative, and states the Windows and macOS/Linux config paths once each. No runtime behaviour changed.
+- The Windows-only install fence is gone: the README says in one line that the package is Windows 10 or 11 x64, and the install command is shell-neutral.
+
 ## [0.4.0] - 2026-11-24
 
 ### Added

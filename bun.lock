@@ -7,7 +7,7 @@
     },
     "packages/janua": {
       "name": "@nathwn12/janua",
-      "version": "0.5.2",
+      "version": "0.6.3",
       "bin": {
         "janua": "bin/janua.js",
       },
@@ -22,7 +22,7 @@
     },
     "packages/oc-bifrost": {
       "name": "@nathwn12/oc-bifrost",
-      "version": "1.7.1",
+      "version": "1.7.4",
       "devDependencies": {
         "@opencode/plugin": "2.3.2",
         "@types/node": "^26.6.6",
@@ -34,11 +34,11 @@
     },
     "packages/oc-discord-rpc": {
       "name": "oc-discord-rpc",
-      "version": "0.1.0",
+      "version": "0.4.4",
     },
     "packages/oc-flight-deck": {
       "name": "oc-flight-deck",
-      "version": "0.24.0",
+      "version": "0.25.4",
       "dependencies": {
         "@opencode/plugin": "^2.3.2",
       },
@@ -66,14 +66,14 @@
     },
     "packages/oc-phone-link": {
       "name": "oc-phone-link",
-      "version": "2.2.0",
+      "version": "2.4.2",
       "peerDependencies": {
         "@opencode/plugin": "*",
       },
     },
     "packages/oc-plugin-view": {
       "name": "oc-plugin-view",
-      "version": "0.2.0",
+      "version": "0.2.2",
       "dependencies": {
         "@opencode/plugin": "^2.3.2",
       },
@@ -93,7 +93,7 @@
     },
     "packages/oc-talk": {
       "name": "oc-talk",
-      "version": "0.6.2",
+      "version": "0.7.5",
       "dependencies": {
         "@opencode/plugin": "^2.3.2",
       },
@@ -103,11 +103,11 @@
     },
     "packages/oc-title": {
       "name": "oc-title",
-      "version": "0.1.0",
+      "version": "0.2.3",
     },
     "packages/rea-shim": {
       "name": "rea-shim",
-      "version": "0.4.0",
+      "version": "0.4.2",
       "bin": {
         "rea-shim": "bin/rea-shim.js",
       },

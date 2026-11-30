@@ -31,6 +31,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 [Unreleased]: https://github.com/nathwn12/oc-collections/compare/oc-discord-rpc@0.3.0...HEAD
 
+## [0.4.4] - 2026-11-30
+
+### Changed
+
+- Documentation only: the README now leads with the official `opencode plugin add` command, keeps the config-array route as an alternative, and states the Windows and macOS/Linux config paths once each. No runtime behaviour changed.
+
 ## [0.1.0] - 2026-11-28
 
 > 2026-11-29: this heading is bookkeeping, not a release. `0.1.0` was never published: no `oc-discord-rpc@0.1.0` tag exists and `npm view oc-discord-rpc@0.1.0 version` answers `E404`. The first version npm actually served is `0.3.0` (`npm view oc-discord-rpc@0.3.0 version` -> `0.3.0`; tag `refs/tags/oc-discord-rpc@0.3.0`). The links here now resolve to that first obtainable tag; they do not describe a 0.1.0 release.

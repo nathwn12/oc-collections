@@ -25,6 +25,12 @@
   (`2.2.6 or newer`, was `2.x`) and `INSTALL.md`'s preflight asks for `2.2.6`
   or newer rather than any `2.x`.
 
+## [1.7.4] - 2026-11-30
+
+### Changed
+
+- Documentation only: the README now leads with the official `opencode plugin add` command, keeps the config-array route as an alternative, and states the Windows and macOS/Linux config paths once each. No runtime behaviour changed.
+
 ## [1.6.13] - 2026-10-29
 
 ### Changed
