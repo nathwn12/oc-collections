@@ -4,6 +4,7 @@
 // server this file starts and closes.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { getEventListeners } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -31,9 +32,14 @@ function test(name, fn) {
     const childArgs = process.versions.bun
       ? ['test', import.meta.filename]
       : ['--test', import.meta.filename];
+    const childEnv = { ...process.env, OC_TALK_TRANSPORT_TEST_ISOLATED: '1' };
+    // A node --test child inherits NODE_TEST_CONTEXT. A grandchild started with
+    // --test in that context reports through a channel nobody reads and exits 0
+    // even when a test fails, so strip it: the child's status is the verdict.
+    delete childEnv.NODE_TEST_CONTEXT;
     const child = spawnSync(process.execPath, childArgs, {
       encoding: 'utf8',
-      env: { ...process.env, OC_TALK_TRANSPORT_TEST_ISOLATED: '1' },
+      env: childEnv,
     });
     assert.equal(child.error, undefined, 'could not start isolated test process');
     assert.equal(
@@ -212,6 +218,55 @@ test('a send with no lane named carries steer', async () => {
     const r = await transport.prompt('ses_x', { text: 'hi', id: 'msg_' + 'b'.repeat(32) });
     assert.equal(r.ok, true, 'the send must reach the server: ' + JSON.stringify(r));
     assert.equal(JSON.parse(body).delivery, 'steer', 'the fallback lane is steer, never queue');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+// A once-only abort listener is removed only when it fires. A request that
+// completes normally must not leave it behind on a caller signal that usually
+// outlives the call: getEventListeners is the observable proof.
+test('a completed request removes its abort listener from the caller signal', async () => {
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ data: { ok: true } }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  try {
+    stateFile(JSON.stringify({ url: 'http://0.0.0.0:' + port, password: SECRET }));
+    const transport = await load();
+    const controller = new AbortController();
+    const r = await transport.request('GET', '/api/session', { signal: controller.signal });
+    assert.equal(r.ok, true, 'the request must complete: ' + JSON.stringify(r));
+    assert.deepEqual(
+      getEventListeners(controller.signal, 'abort'),
+      [],
+      'a settled request must not keep its abort listener on the caller signal',
+    );
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+// A runaway server can answer with far more than a caller can hold. The cap
+// must refuse with the existing typed error instead of buffering all of it;
+// the refusal is observable on the normal request() entry point.
+test('a response past the byte cap is refused as backend_error, not buffered', async () => {
+  const server = http.createServer((req, res) => {
+    const body = JSON.stringify({ data: { text: 'x'.repeat(5 * 1024 * 1024) } });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(body);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  try {
+    stateFile(JSON.stringify({ url: 'http://0.0.0.0:' + port, password: SECRET }));
+    const transport = await load();
+    const r = await transport.request('GET', '/api/session');
+    assert.equal(r.ok, false, 'an oversized body must be refused');
+    assert.equal(r.code, 'backend_error', 'the refusal uses the existing typed code');
+    assert.match(r.detail, /bytes/, 'the refusal names the byte cap: ' + r.detail);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

@@ -17,6 +17,9 @@ import path from 'node:path';
 const STATE_FILE = process.env.OC_TALK_STATE_FILE || path.join(os.homedir(), '.local', 'state', 'opencode', 'service.json');
 const AUTH_USER = 'opencode';
 const REQUEST_TIMEOUT_MS = 20000;
+// A response larger than this is refused, not buffered. A hostile or runaway
+// server must not be able to grow this process without bound.
+const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 // One keep-alive agent for the whole module: the service is a sibling process on
 // loopback, so reconnecting per call is pure waste. No dependency, no pool tuning.
 const agent = new http.Agent({ keepAlive: true, maxSockets: 8 });
@@ -109,14 +112,32 @@ function attempt(method, pathname, opts) {
     const finish = (value) => {
       if (settled) return;
       settled = true;
+      // A once-only listener is removed only when it fires. A request that
+      // settles normally would leave it on a caller signal that often outlives
+      // this call, so take it off explicitly on every path.
+      if (settings.signal && typeof settings.signal.removeEventListener === 'function') {
+        settings.signal.removeEventListener('abort', onAbort);
+      }
       resolve(value);
     };
     const req = http.request(
       { method, host: url.hostname, port: url.port, path: url.pathname + url.search, headers, agent },
       (res) => {
         const chunks = [];
-        res.on('data', (c) => chunks.push(c));
+        let received = 0;
+        let oversized = false;
+        res.on('data', (c) => {
+          if (oversized) return;
+          received += c.length;
+          if (received > MAX_RESPONSE_BYTES) {
+            oversized = true;
+            finish({ ok: false, code: 'backend_error', detail: 'response exceeded ' + MAX_RESPONSE_BYTES + ' bytes' });
+            return;
+          }
+          chunks.push(c);
+        });
         res.on('end', () => {
+          if (oversized) return;
           const text = Buffer.concat(chunks).toString('utf8');
           let json = null;
           if (text.trim()) {

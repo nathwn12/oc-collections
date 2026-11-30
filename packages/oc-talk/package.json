@@ -48,7 +48,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "dependencies": {
+  "peerDependencies": {
     "@opencode/plugin": "^2.3.2"
   },
   "devDependencies": {
