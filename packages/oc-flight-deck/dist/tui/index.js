@@ -423,7 +423,19 @@ function copyFeedback(result, id) {
 
 // src/tui/format.ts
 var COUNT_UNITS = [["M", 1e6], ["B", 1e9], ["T", 1000000000000]];
+var countMemo;
+var costMemo;
 function formatCount(value) {
+  if (countMemo !== undefined && Object.is(countMemo.value, value))
+    return countMemo.text;
+  const text = formatCountUncached(value);
+  countMemo = {
+    value,
+    text
+  };
+  return text;
+}
+function formatCountUncached(value) {
   if (value < 1000)
     return String(Math.round(value));
   const thousands = Math.round(value / 1000);
@@ -438,6 +450,16 @@ function formatCount(value) {
   throw new Error("unreachable: T is the terminal unit");
 }
 function formatCost(value) {
+  if (costMemo !== undefined && Object.is(costMemo.value, value))
+    return costMemo.text;
+  const text = formatCostUncached(value);
+  costMemo = {
+    value,
+    text
+  };
+  return text;
+}
+function formatCostUncached(value) {
   return `$${value.toFixed(value < 1 ? 3 : 2)}`;
 }
 function formatDuration(ms, style = "compact") {
@@ -451,6 +473,7 @@ function formatDuration(ms, style = "compact") {
     return `${hours}h${join}${String(minutes).padStart(2, "0")}m${join}${ss}s`;
   return minutes > 0 ? `${minutes}m${join}${ss}s` : `${seconds}s`;
 }
+var formatterCache = new Map;
 function formatTimestamp(ms, format = {}) {
   const dateStyle = format.dateStyle ?? "short";
   const timeStyle = format.timeStyle ?? "medium";
@@ -467,8 +490,21 @@ function formatTimestamp(ms, format = {}) {
   if (timeZone !== undefined && timeZone.length > 0)
     options.timeZone = timeZone;
   const locale = format.locale?.trim();
+  const namedLocale = locale === undefined || locale.length === 0 ? undefined : locale;
+  const key = JSON.stringify([namedLocale ?? null, options.dateStyle ?? null, options.timeStyle ?? null, options.hour12 ?? null, options.timeZone ?? null]);
+  let formatter = formatterCache.get(key);
+  if (formatter === undefined) {
+    try {
+      formatter = new Intl.DateTimeFormat(namedLocale, options);
+    } catch {
+      formatter = null;
+    }
+    formatterCache.set(key, formatter);
+  }
+  if (formatter === null)
+    return;
   try {
-    return new Intl.DateTimeFormat(locale === undefined || locale.length === 0 ? undefined : locale, options).format(ms);
+    return formatter.format(ms);
   } catch {
     return;
   }
@@ -1346,12 +1382,17 @@ function createRealtimeTps(context, opts) {
   let disposed = false;
   let active = false;
   const releases = [];
+  const trim = (ring) => {
+    const at = now();
+    const kept = ring.filter((sample) => at - sample.at <= RT_SAMPLE_WINDOW_MS);
+    return kept.length === ring.length ? ring : kept;
+  };
   const remember = (sessionID, sample) => {
     const known = samples.get(sessionID);
     if (known !== undefined) {
       samples.delete(sessionID);
       known.push(sample);
-      samples.set(sessionID, known);
+      samples.set(sessionID, trim(known));
       return;
     }
     if (samples.size >= RT_MAX_SESSIONS) {
@@ -1360,7 +1401,7 @@ function createRealtimeTps(context, opts) {
         break;
       }
     }
-    samples.set(sessionID, [sample]);
+    samples.set(sessionID, trim([sample]));
   };
   const readDelta = (event) => {
     const record = asRecord2(event);
@@ -1599,7 +1640,7 @@ function createRealtimeTps(context, opts) {
   };
 }
 // src/tui/lifetime-totals.ts
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { dirname, join } from "path";
 function defaultLifetimeTotalsPath() {
@@ -1608,18 +1649,49 @@ function defaultLifetimeTotalsPath() {
 function createLifetimeTotals(options = {}) {
   const path = options.path ?? defaultLifetimeTotalsPath();
   const held = new Map;
-  const storedValues = () => {
-    try {
-      if (!existsSync(path))
-        return {};
-      const parsed = JSON.parse(readFileSync(path, "utf8"));
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
-        return {};
-      const values = {};
-      for (const [id, value] of Object.entries(parsed)) {
-        if (typeof value === "number" && Number.isFinite(value) && value > 0)
-          values[id] = value;
+  const io = options.io ?? {
+    stat: (file) => {
+      try {
+        const info = statSync(file, {
+          throwIfNoEntry: false
+        });
+        return info === undefined ? undefined : {
+          mtimeMs: info.mtimeMs,
+          size: info.size
+        };
+      } catch {
+        return;
       }
+    },
+    read: (file) => readFileSync(file, "utf8")
+  };
+  let cached;
+  const storedValues = () => {
+    let stamp;
+    try {
+      stamp = io.stat(path);
+    } catch {
+      return {};
+    }
+    if (stamp === undefined)
+      return {};
+    if (cached !== undefined && cached.mtimeMs === stamp.mtimeMs && cached.size === stamp.size) {
+      return cached.values;
+    }
+    try {
+      const parsed = JSON.parse(io.read(path));
+      const values = {};
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        for (const [id, value] of Object.entries(parsed)) {
+          if (typeof value === "number" && Number.isFinite(value) && value > 0)
+            values[id] = value;
+        }
+      }
+      cached = {
+        mtimeMs: stamp.mtimeMs,
+        size: stamp.size,
+        values
+      };
       return values;
     } catch {
       return {};
@@ -1646,11 +1718,11 @@ function createLifetimeTotals(options = {}) {
     record(id, value) {
       if (!Number.isFinite(value) || value <= 0)
         return;
-      const previous = Math.max(held.get(id) ?? 0, storedValues()[id] ?? 0);
+      const values = storedValues();
+      const previous = Math.max(held.get(id) ?? 0, values[id] ?? 0);
       if (value <= previous)
         return;
       held.set(id, value);
-      const values = storedValues();
       values[id] = value;
       writeAll(values);
     }
@@ -2566,7 +2638,7 @@ function shouldNotify(config, kind) {
 }
 
 // src/tui/file-config.ts
-import { existsSync as existsSync2, readFileSync as readFileSync2, statSync } from "fs";
+import { existsSync, readFileSync as readFileSync2, statSync as statSync2 } from "fs";
 import { homedir as homedir2 } from "os";
 import { isAbsolute, join as join2 } from "path";
 var CONFIG_FILE_CANDIDATES = ["flight-deck.jsonc", "flight-deck.json"];
@@ -2578,7 +2650,7 @@ var MAX_CONFIG_BYTES = 64 * 1024;
 function findConfigFile(directory = globalConfigDirectory()) {
   for (const candidate of CONFIG_FILE_CANDIDATES) {
     const path = join2(directory, candidate);
-    if (existsSync2(path))
+    if (existsSync(path))
       return path;
   }
   return;
@@ -2596,7 +2668,7 @@ function loadConfigFile(directory = globalConfigDirectory()) {
       options: undefined
     };
   try {
-    const stats = statSync(source);
+    const stats = statSync2(source);
     if (!stats.isFile()) {
       return {
         options: undefined,
@@ -2643,19 +2715,19 @@ function loadConfigFile(directory = globalConfigDirectory()) {
 }
 
 // src/tui/go-look.ts
-import { existsSync as existsSync3, statSync as statSync2 } from "fs";
+import { existsSync as existsSync2, statSync as statSync3 } from "fs";
 import { join as join3 } from "path";
 function findCandidate(directory) {
   for (const candidate of CONFIG_FILE_CANDIDATES) {
     const path = join3(directory, candidate);
-    if (existsSync3(path))
+    if (existsSync2(path))
       return path;
   }
   return;
 }
 function snapshotOf(path) {
   try {
-    const stats = statSync2(path);
+    const stats = statSync3(path);
     if (!stats.isFile())
       return;
     return {
@@ -3353,7 +3425,7 @@ function startGuardBridge(host, deps, intervalMs = GUARD_POLL_MS) {
 }
 
 // src/tui/go.ts
-import { appendFileSync, existsSync as existsSync4, mkdirSync as mkdirSync2, readFileSync as readFileSync3, writeFileSync as writeFileSync2 } from "fs";
+import { appendFileSync, existsSync as existsSync3, mkdirSync as mkdirSync2, readFileSync as readFileSync3, writeFileSync as writeFileSync2 } from "fs";
 import { tmpdir } from "os";
 import { join as join4 } from "path";
 var GO_KEY = "flight-deck.go";
@@ -3792,7 +3864,7 @@ function logPoll(entry) {
 `;
     let prior = "";
     try {
-      if (existsSync4(path))
+      if (existsSync3(path))
         prior = readFileSync3(path, "utf8");
     } catch {
       prior = "";
@@ -3993,7 +4065,7 @@ function startGoBridge(host, deps, intervalMs = GO_POLL_MS) {
 
 // src/tui/codex-quota.ts
 import { spawn } from "child_process";
-import { existsSync as existsSync5, readFileSync as readFileSync4 } from "fs";
+import { existsSync as existsSync4, readFileSync as readFileSync4 } from "fs";
 import { isAbsolute as isAbsolute2, join as join6 } from "path";
 import { createInterface } from "readline";
 
@@ -4160,14 +4232,14 @@ function executable(pathValue = process.env.PATH ?? "") {
     if (!isAbsolute2(directory))
       continue;
     const path = join6(directory, process.platform === "win32" ? "codex.exe" : "codex");
-    if (!existsSync5(path))
+    if (!existsSync4(path))
       continue;
     if (process.platform === "win32") {
       const shim = path.replace(/\.exe$/i, ".shim");
-      if (existsSync5(shim)) {
+      if (existsSync4(shim)) {
         try {
           const target = /^path\s*=\s*"([^"\r\n]+)"\s*$/m.exec(readFileSync4(shim, "utf8"))?.[1];
-          if (target && isAbsolute2(target) && /[\\/]codex\.exe$/i.test(target) && existsSync5(target))
+          if (target && isAbsolute2(target) && /[\\/]codex\.exe$/i.test(target) && existsSync4(target))
             return target;
         } catch {}
         return;
@@ -4467,8 +4539,23 @@ function createActiveTime(reads, options) {
         entries.delete(id);
     }
   };
+  const capToRecent = (drawn) => {
+    if (entries.size <= maxSessions)
+      return;
+    for (const id of entries.keys()) {
+      if (entries.size <= maxSessions)
+        break;
+      if (id === drawn)
+        continue;
+      entries.delete(id);
+    }
+  };
   return function activeTimeMs(sessionID, now, provided) {
     let entry = entries.get(sessionID);
+    if (entry !== undefined) {
+      entries.delete(sessionID);
+      entries.set(sessionID, entry);
+    }
     const fresh = entry === undefined || Number.isFinite(now) && now - entry.at >= cacheMs;
     if (fresh && Number.isFinite(now)) {
       let union = 0;
@@ -4499,6 +4586,7 @@ function createActiveTime(reads, options) {
         entry.high = high;
       }
     }
+    capToRecent(sessionID);
     const high = entry?.high ?? 0;
     return high <= 0 ? undefined : high;
   };
@@ -5081,10 +5169,12 @@ function createTpsReader(context, live, scope = DEFAULT_TPS_SCOPE, realtime, wan
   };
   const familyIds = (sessionID) => {
     const ids = [sessionID];
+    const seen = new Set(ids);
     try {
       for (const id of context.data.session.family(sessionID) ?? []) {
-        if (id === sessionID || ids.includes(id))
+        if (id === sessionID || seen.has(id))
           continue;
+        seen.add(id);
         ids.push(id);
       }
     } catch {}
@@ -5117,10 +5207,10 @@ function createTpsReader(context, live, scope = DEFAULT_TPS_SCOPE, realtime, wan
     const tokens = asRecord2(session?.tokens);
     return (asCount2(tokens?.["output"]) ?? 0) + (asCount2(tokens?.["reasoning"]) ?? 0);
   };
-  const familyGeneration = (sessionID, session) => {
+  const familyGeneration = (sessionID, session, ids) => {
     let generation = recordGeneration(session);
     let ok = true;
-    for (const id of familyIds(sessionID)) {
+    for (const id of ids) {
       if (id === sessionID)
         continue;
       try {
@@ -5145,7 +5235,7 @@ function createTpsReader(context, live, scope = DEFAULT_TPS_SCOPE, realtime, wan
       };
     return scope === "family" ? scanScope(familyIds(sessionID), now) : scanMessages(sessionID, now);
   };
-  const computeAvg = (sessionID, session, provided) => {
+  const computeAvg = (sessionID, session, provided, ids) => {
     const time = asRecord2(session?.time);
     const created = asCount2(time?.["created"]);
     const now = Date.now();
@@ -5154,7 +5244,7 @@ function createTpsReader(context, live, scope = DEFAULT_TPS_SCOPE, realtime, wan
       assistant: 0,
       stamped: 0,
       settled: []
-    } : scope === "family" ? scanScope(familyIds(sessionID), now) : scanMessages(sessionID, now));
+    } : scope === "family" ? scanScope(ids, now) : scanMessages(sessionID, now));
     if (hostStamps === undefined) {
       if (scan.stamped > 0)
         hostStamps = true;
@@ -5168,7 +5258,7 @@ function createTpsReader(context, live, scope = DEFAULT_TPS_SCOPE, realtime, wan
         return;
       return settledAverageRate(scan.settled);
     }
-    const family = scope === "family" ? familyGeneration(sessionID, session) : undefined;
+    const family = scope === "family" ? familyGeneration(sessionID, session, ids) : undefined;
     if (family !== undefined && family.ok === false)
       return;
     const generation = family?.generation ?? recordGeneration(session);
@@ -5211,7 +5301,7 @@ function createTpsReader(context, live, scope = DEFAULT_TPS_SCOPE, realtime, wan
         ttft
       };
     }
-    const avg = computeAvg(sessionID, session, settled);
+    const avg = computeAvg(sessionID, session, settled, ids);
     tpsCache = {
       sessionID,
       at: Date.now(),

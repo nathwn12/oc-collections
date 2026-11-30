@@ -14,7 +14,20 @@ const COUNT_UNITS = [
 ] as const;
 
 /** `518k`, `29.2M`, `1.8B`, `940` — short enough for a narrow rail, precise enough to read. Units `k`, `M`, `B` and `T` with one decimal and trailing `.0` dropped; `T` is the last unit, so values at and above ~999.95T render as `1000T`. */
+let countMemo: { readonly value: number; readonly text: string } | undefined;
+let costMemo: { readonly value: number; readonly text: string } | undefined;
+
 export function formatCount(value: number): string {
+  // One-entry memo: the rail paints a few figures per tick, often unchanged,
+  // and a bounded memo avoids rebuilding the same string without growing with
+  // every session ever seen. Object.is keeps NaN a stable memo key.
+  if (countMemo !== undefined && Object.is(countMemo.value, value)) return countMemo.text;
+  const text = formatCountUncached(value);
+  countMemo = { value, text };
+  return text;
+}
+
+function formatCountUncached(value: number): string {
   if (value < 1_000) return String(Math.round(value));
   // Round *before* choosing the unit, at every step. Rounding only inside the
   // `k` branch made anything from 999,500 to 999,999 print as `1000k` — a
@@ -37,6 +50,13 @@ export function formatCount(value: number): string {
 
 /** Sub-dollar sessions keep a third decimal so a cheap run never reads `$0.00`. */
 export function formatCost(value: number): string {
+  if (costMemo !== undefined && Object.is(costMemo.value, value)) return costMemo.text;
+  const text = formatCostUncached(value);
+  costMemo = { value, text };
+  return text;
+}
+
+function formatCostUncached(value: number): string {
   return `$${value.toFixed(value < 1 ? 3 : 2)}`;
 }
 
@@ -123,6 +143,13 @@ export interface TimestampFormat {
  * catch also covers a structurally invalid locale passed straight to this
  * function.
  */
+// Intl.DateTimeFormat construction is far dearer than the format call, and
+// this row is painted on the fast tick. Keyed on the exact normalized options
+// that reach Intl, so a locale, zone or clock change still gets its own
+// formatter. A failed construction is cached as a miss: one bad clock setting
+// must not retry (and rethrow) on every paint.
+const formatterCache = new Map<string, Intl.DateTimeFormat | null>();
+
 export function formatTimestamp(ms: number, format: TimestampFormat = {}): string | undefined {
   const dateStyle = format.dateStyle ?? "short";
   const timeStyle = format.timeStyle ?? "medium";
@@ -137,11 +164,29 @@ export function formatTimestamp(ms: number, format: TimestampFormat = {}): strin
   if (timeZone !== undefined && timeZone.length > 0) options.timeZone = timeZone;
 
   const locale = format.locale?.trim();
+  const namedLocale = locale === undefined || locale.length === 0 ? undefined : locale;
+  const key = JSON.stringify([
+    namedLocale ?? null,
+    options.dateStyle ?? null,
+    options.timeStyle ?? null,
+    options.hour12 ?? null,
+    options.timeZone ?? null,
+  ]);
+  let formatter = formatterCache.get(key);
+  if (formatter === undefined) {
+    try {
+      formatter = new Intl.DateTimeFormat(namedLocale, options);
+    } catch {
+      formatter = null;
+    }
+    formatterCache.set(key, formatter);
+  }
+  if (formatter === null) return undefined;
   try {
-    return new Intl.DateTimeFormat(locale === undefined || locale.length === 0 ? undefined : locale, options).format(ms);
+    return formatter.format(ms);
   } catch {
-    // `RangeError` for an unknown zone or malformed locale. Presentation is a
-    // display concern: the row hides rather than failing the rail.
+    // Presentation is a display concern: the row hides rather than failing
+    // the rail.
     return undefined;
   }
 }
