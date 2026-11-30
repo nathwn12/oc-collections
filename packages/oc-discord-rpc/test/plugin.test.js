@@ -697,6 +697,77 @@ test('a failed catalogue fetch does not poison the name: a later fetch resolves 
   await cleanup();
 });
 
+test('twenty providers cap both catalogue maps and a re-request still resolves', async (t) => {
+  const originalLog = console.log;
+  console.log = () => {};
+  t.after(() => { console.log = originalLog; });
+  const p = pushable();
+  let calls = 0;
+  const { mod, rec, cleanup } = await bootSeams({}, p.subscribe, {}, {
+    model: {
+      list: async (provider) => {
+        calls++;
+        const index = Number(provider.slice(1));
+        return [{
+          id: 'm' + index, modelID: 'm' + index, providerID: provider,
+          name: 'Provider ' + index + ' Model',
+        }];
+      },
+    },
+  });
+  const choice = (index) => selected('s1', { id: 'm' + index, providerID: 'p' + index, variant: 'high' });
+  for (let i = 0; i < 20; i++) {
+    p.push(choice(i));
+    await tick(); await tick(); await tick();
+  }
+  assert.equal(calls, 20, 'each of the twenty providers was listed once');
+  assert.deepEqual(
+    mod.__catalogCacheSizes(),
+    { catalogs: 16, catalogAttempts: 16 },
+    'both catalogue maps stop at the cap, not grow with provider count',
+  );
+
+  // The four oldest entries are gone; only the cache was lost, so one extra
+  // RPC each still resolves the human name. A survivor needs no RPC at all.
+  for (const i of [0, 1, 2, 3]) {
+    const before = calls;
+    p.push(choice(i));
+    await tick(); await tick(); await tick();
+    assert.equal(calls, before + 1, 'evicted provider p' + i + ' needed exactly one refetch');
+    assert.equal(rec.sends().at(-1).details, 'Coding with Provider ' + i + ' Model');
+  }
+  const before = calls;
+  p.push(choice(10));
+  await tick(); await tick(); await tick();
+  assert.equal(calls, before, 'a cached provider costs no extra RPC');
+  assert.equal(rec.sends().at(-1).details, 'Coding with Provider 10 Model');
+  await cleanup();
+});
+
+test('a rejected model RPC logs the host error, not an empty catalogue response', async (t) => {
+  const logs = [];
+  const original = console.log;
+  console.log = (...args) => logs.push(args.join(' '));
+  t.after(() => { console.log = original; });
+  const p = pushable();
+  const { mod, cleanup } = await bootSeams({ catalogCooldown: 0 }, p.subscribe, {}, {
+    model: { list: async () => { throw new Error('host RPC exploded'); } },
+  });
+  t.after(() => mod.__setCatalogCooldown(undefined));
+  p.push(created('s1', { model: { id: 'm', providerID: 'opencode-go', variant: 'high' } }));
+  await tick(); await tick(); await tick();
+  assert.ok(
+    logs.some((line) => line.includes('catalogue refresh failed: host RPC exploded')),
+    'the catch logs the original host error',
+  );
+  assert.equal(
+    logs.some((line) => line.includes('empty catalogue response')),
+    false,
+    'a rejection is not misreported as an empty catalogue',
+  );
+  await cleanup();
+});
+
 test('TTL expiry triggers exactly one refresh', async (t) => {
   const p = pushable();
   let calls = 0;
