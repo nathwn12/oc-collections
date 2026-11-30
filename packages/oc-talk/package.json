@@ -53,5 +53,13 @@
   },
   "devDependencies": {
     "@opencode/plugin": "2.3.2"
-  }
+  },
+  "peerDependenciesMeta": {
+    "@opencode/plugin": {
+      "optional": true
+    }
+  },
+  "hostRuntime": [
+    "."
+  ]
 }

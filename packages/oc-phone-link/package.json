@@ -44,5 +44,13 @@
   },
   "peerDependencies": {
     "@opencode/plugin": "*"
-  }
+  },
+  "peerDependenciesMeta": {
+    "@opencode/plugin": {
+      "optional": true
+    }
+  },
+  "hostRuntime": [
+    "."
+  ]
 }
