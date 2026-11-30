@@ -23,6 +23,10 @@ const DEFAULT_CATALOG_COOLDOWN_MS = 60 * 1000;
 const SWEEP_RETRY_DELAYS_MS = [2000, 5000, 15000, 60000];
 const SWEEP_RETRY_CAP = 12;
 const DEFAULT_HOLD_GRACE_MS = 5000;
+// The catalogue is a cache, not a provider ledger: a host exposes only a
+// handful of providers, so both maps stop here and evict the oldest stamp,
+// the same discipline the session cache uses in state.mjs.
+const MAX_CATALOGS = 16;
 
 // Bundled Discord application id. Public by design (it appears in OAuth URLs)
 // and permanent by policy: installed users rely on it, so it is never rotated.
@@ -92,6 +96,11 @@ export function __setHoldGrace(ms) {
   holdGraceMs = typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? ms : DEFAULT_HOLD_GRACE_MS;
 }
 
+// Read-only seam for the offline suite: the catalogue maps live inside a
+// setup call and have no exported handle, so their sizes need a way out.
+let catalogSizes = () => ({ catalogs: 0, catalogAttempts: 0 });
+export function __catalogCacheSizes() { return catalogSizes(); }
+
 /** @param {{uptime?: () => number, pid?: number, stateFile?: string,
  *   read?: (file: string) => any, write?: (file: string, record: object) => void}} [options] */
 export function __setEpochEnv(options) {
@@ -152,22 +161,41 @@ function sleep(ms, signal) {
   });
 }
 
-// A stuck promise is abandoned, not awaited forever. Resolves true when the
-// work settled and false when the deadline won, so a caller can trace a timeout.
+// A stuck promise is abandoned, not awaited forever. Resolves {ok:true} when
+// the work settled and {ok:false} when the deadline won. A rejection keeps its
+// original error: swallowing it made a failed host RPC read as an empty
+// response in the caller's catch.
 function bounded(run, ms) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     let settled = false;
     let timer;
-    const finish = (completed) => {
+    const finish = (outcome, error) => {
       if (settled) return;
       settled = true;
       if (timer !== undefined) { try { cancel(timer); } catch {} }
-      resolve(completed);
+      if (error !== undefined) reject(error);
+      else resolve(outcome);
     };
-    timer = schedule(() => finish(false), ms);
-    try { Promise.resolve().then(run).then(() => finish(true), () => finish(true)); }
-    catch { finish(true); }
+    const failed = (err) => finish(undefined, err ?? new Error('run rejected'));
+    timer = schedule(() => finish({ ok: false }), ms);
+    try { Promise.resolve().then(run).then(() => finish({ ok: true }), failed); }
+    catch (err) { failed(err); }
   });
+}
+
+// Oldest-stamp eviction, mirroring the bounded session cache in state.mjs.
+function evictOldest(map, stampOf) {
+  if (map.size <= MAX_CATALOGS) return;
+  let victimID;
+  let oldest = Infinity;
+  for (const [key, value] of map) {
+    const stamp = stampOf(value);
+    if (typeof stamp === 'number' && Number.isFinite(stamp) && stamp < oldest) {
+      oldest = stamp;
+      victimID = key;
+    }
+  }
+  if (victimID !== undefined) map.delete(victimID);
 }
 
 function fail(trace, where, err) {
@@ -265,6 +293,11 @@ export default {
       const catalogs = new Map();
       const catalogAttempts = new Map();
       const fetching = new Set();
+      catalogSizes = () => ({ catalogs: catalogs.size, catalogAttempts: catalogAttempts.size });
+      function capCatalogCaches() {
+        evictOldest(catalogs, (value) => value.fetchedAt);
+        evictOldest(catalogAttempts, (value) => value);
+      }
       // A fresh snapshot joins the state revision so the next send replaces a
       // fallback name with the catalogue's human name.
       let nameRevision = 0;
@@ -373,10 +406,10 @@ export default {
           let rows;
           try {
             let listed;
-            const completed = await bounded(async () => {
+            const outcome = await bounded(async () => {
               listed = await (provider ? ctx.model.list(provider) : ctx.model.list());
             }, catalogTimeoutMs);
-            if (!completed) throw new Error('timed out after ' + catalogTimeoutMs + 'ms');
+            if (!outcome.ok) throw new Error('timed out after ' + catalogTimeoutMs + 'ms');
             rows = Array.isArray(listed) ? listed
               : Array.isArray(listed && listed.data) ? listed.data
               : Array.isArray(listed && listed.items) ? listed.items : [];
@@ -385,6 +418,7 @@ export default {
             // Never store a failure as an answer. An older snapshot, if any,
             // stays in place; the attempt stamp only prevents a retry storm.
             catalogAttempts.set(provider, clock());
+            capCatalogCaches();
             trace('catalogue refresh failed: ' + (err && err.message ? err.message : String(err)));
             return;
           } finally {
@@ -392,6 +426,7 @@ export default {
           }
           catalogs.set(provider, { rows, fetchedAt: clock() });
           catalogAttempts.set(provider, clock());
+          capCatalogCaches();
           trace('catalogue fetched ' + rows.length + ' rows for ' + (provider || 'all providers'));
           if (!controller.signal.aborted) {
             nameRevision++;
@@ -531,7 +566,7 @@ export default {
           // An RPC that never settles must not hold plugin activation open: the
           // host awaits setup, so the sweep is bounded and only an optimisation.
           let listed;
-          const completed = await bounded(async () => {
+          const outcome = await bounded(async () => {
             // Only the directory comes from the context. With none there is no
             // scope to ask for, so keep the original unqualified call.
             const query = {};
@@ -542,7 +577,7 @@ export default {
             }
             listed = await ctx.session.list(query);
           }, sweepTimeoutMs);
-          if (!completed) {
+          if (!outcome.ok) {
             trace('session sweep timed out after ' + sweepTimeoutMs + 'ms; continuing without a seed');
             return null;
           }
