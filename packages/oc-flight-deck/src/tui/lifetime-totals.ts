@@ -6,6 +6,12 @@
 // directory remembers the highest figure seen for each family root. Every fs
 // failure is swallowed — a broken or unwritable ledger must never break the
 // rail — and no entry is ever deleted or expired.
+//
+// The in-process high-water map is bounded (256 roots by default). When it
+// fills, a least-recently-used sweep drops quiet roots; the root being drawn
+// is protected so the row on screen never steps backwards. Eviction is
+// lossless: every mark is written to disk as it is raised, so a dropped root
+// still reads its high-water from the ledger file on the next access.
 
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -36,6 +42,14 @@ export interface LifetimeTotalsOptions {
   readonly path?: string;
   /** Read-side filesystem operations; defaults to the real ones. */
   readonly io?: LifetimeTotalsIO;
+  /**
+   * Hard cap on in-memory high-water roots (default 256). The drawn root is
+   * always protected; evicted roots fall back to the disk ledger, so the
+   * answer is unchanged. Clamped to at least one.
+   */
+  readonly maxRoots?: number;
+  /** Observability hook, called once per evicted root; must not throw. */
+  readonly onEvict?: (id: string) => void;
 }
 
 /** The shipped ledger path, under the user's data directory. */
@@ -44,9 +58,10 @@ export function defaultLifetimeTotalsPath(): string {
 }
 
 /**
- * Open the ledger. `path` is the only option; an absent or unreadable file is
- * an empty ledger, never an error. The in-process map is a second high-water:
- * a host that drops messages mid-session cannot shrink `read()` either.
+ * Open the ledger. An absent or unreadable file is an empty ledger, never an
+ * error. The in-process map is a second high-water: a host that drops messages
+ * mid-session cannot shrink `read()` either. That map is bounded by
+ * `maxRoots`; eviction costs nothing because every mark is on disk.
  */
 export function createLifetimeTotals(options: LifetimeTotalsOptions = {}): LifetimeTotals {
   const path = options.path ?? defaultLifetimeTotalsPath();
@@ -62,6 +77,8 @@ export function createLifetimeTotals(options: LifetimeTotalsOptions = {}): Lifet
     },
     read: (file: string) => readFileSync(file, "utf8"),
   };
+  const maxRoots = Math.max(1, options.maxRoots ?? 256);
+  const onEvict = options.onEvict;
 
   // This runs inside the sidebar's source memo, so it used to do disk I/O on
   // every message append. One stat per call; the file is parsed only when its
@@ -110,10 +127,41 @@ export function createLifetimeTotals(options: LifetimeTotalsOptions = {}): Lifet
     }
   };
 
+  // Refresh a root's recency without changing its value. Map iteration order
+  // is the LRU order: delete + set moves the entry to the newest end.
+  const touch = (id: string): void => {
+    const value = held.get(id);
+    if (value === undefined) return;
+    held.delete(id);
+    held.set(id, value);
+  };
+
+  // A hard cap by least-recently-used. The root being drawn is protected: its
+  // mark is on screen, so dropping it would step the row backwards. Every
+  // other root may go at no cost — its mark is already on disk, so a revisit
+  // reads the same high-water from the ledger.
+  const capToRecent = (drawn: string): void => {
+    if (held.size <= maxRoots) return;
+    for (const id of held.keys()) {
+      if (held.size <= maxRoots) break;
+      if (id === drawn) continue;
+      held.delete(id);
+      try {
+        onEvict?.(id);
+      } catch {
+        // An observability hook must never break the rail.
+      }
+    }
+  };
+
   return {
     read(id) {
       const stored = storedValues()[id];
       const memory = held.get(id);
+      // Every access refreshes recency, including a read, so a root currently
+      // on screen is the newest entry when the cap runs.
+      touch(id);
+      capToRecent(id);
       if (stored === undefined && memory === undefined) return undefined;
       return Math.max(stored ?? 0, memory ?? 0);
     },
@@ -125,11 +173,16 @@ export function createLifetimeTotals(options: LifetimeTotalsOptions = {}): Lifet
       // rewrite; both need the same snapshot of what is on disk.
       const values = storedValues();
       const previous = Math.max(held.get(id) ?? 0, values[id] ?? 0);
-      if (value <= previous) return;
-      held.set(id, value);
-      // Merge into what is on disk: never delete or prune another entry.
-      values[id] = value;
-      writeAll(values);
+      touch(id);
+      if (value > previous) {
+        held.set(id, value);
+        // Merge into what is on disk: never delete or prune another entry.
+        // Persisting first is what makes the cap lossless: a dropped root
+        // still has its mark on disk.
+        values[id] = value;
+        writeAll(values);
+      }
+      capToRecent(id);
     },
   };
 }
