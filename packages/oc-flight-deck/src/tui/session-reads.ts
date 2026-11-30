@@ -573,7 +573,10 @@ export function createSessionReads(context: Plugin.Context) {
   // empty rather than throwing, so an absent family or an unstamped host hides
   // the row instead of breaking the rail. Monotonicity, caching and the
   // per-session bound live in ./session-elapsed.js; this is only the host read.
-  const spansOf = (sessionID: string, now: number): readonly ThroughputSpan[] => {
+  // Data-only span extraction: the clock projection is applied later by the
+  // active-time reader, so this walk depends only on host data and can be
+  // memoized by the caller without expiring on a tick.
+  const spansOf = (sessionID: string, _now?: number): readonly ThroughputSpan[] => {
     try {
       // Whether the scope is genuinely working, read once for the whole scan:
       // every uncompleted turn in it shares the same end rule, and the scope
@@ -606,13 +609,15 @@ export function createSessionReads(context: Plugin.Context) {
           // genuinely working, and collapses to its last recorded stamp
           // (`streamed`, else its own start) when nothing is working — so a
           // host that never writes `completed` cannot bill idle either.
-          const end = completed ?? (live ? now : (streamed ?? created));
+          const end = completed ?? (streamed ?? created);
           if (!Number.isFinite(end)) continue;
           const output = asRecord(message["tokens"])?.["output"];
           spans.push({
             key: turnKey(message["id"], created, completed, output, streamed),
             start: created,
             end: Math.max(created, end),
+            // An in-flight turn's end is extended to `now` at read time.
+            live: completed === undefined && live,
           });
         }
       }
@@ -635,10 +640,14 @@ export function createSessionReads(context: Plugin.Context) {
   };
 
   const activeTime = createActiveTime({ spansOf, knows });
-  const sessionElapsed = (sessionID: string, now: number = Date.now()): number | undefined =>
-    activeTime(sessionID, now);
+  const sessionElapsed = (
+    sessionID: string,
+    now: number = Date.now(),
+    provided?: readonly ThroughputSpan[],
+  ): number | undefined => activeTime(sessionID, now, provided);
 
   return {
+    spansOf,
     messagesOf,
     treeTotals,
     sessionCost,

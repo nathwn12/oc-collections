@@ -90,6 +90,7 @@ export function createTpsReader(
   live?: TpsLiveReads,
   scope: TpsScope = DEFAULT_TPS_SCOPE,
   realtime?: RealtimeTps,
+  wantsAvg = true,
 ) {
   const TPS_CACHE_MS = 1_000;
   let hostStamps: boolean | undefined;
@@ -237,7 +238,20 @@ export function createTpsReader(
     readonly ttft?: number | undefined;
   }
 
-  const computeAvg = (sessionID: string, session: SessionLike | undefined): number | undefined => {
+  // Data-only history scan. The caller may memoize this on host data so a
+  // clock tick re-derives the rate from cached spans instead of rewalking
+  // every message of the family.
+  const settledSpansOf = (sessionID: string): TpsScan => {
+    const now = Date.now();
+    if (hostStamps === false) return { ok: true, assistant: 0, stamped: 0, settled: [] };
+    return scope === "family" ? scanScope(familyIds(sessionID), now) : scanMessages(sessionID, now);
+  };
+
+  const computeAvg = (
+    sessionID: string,
+    session: SessionLike | undefined,
+    provided?: TpsScan,
+  ): number | undefined => {
     const time = asRecord(session?.time);
     const created = asCount(time?.["created"]);
 
@@ -245,12 +259,12 @@ export function createTpsReader(
 
     // Timestamped assistant generation in scope — the whole family under
     // `"family"`, this session's own spans only under `"session"`.
-    const scan: TpsScan =
-      hostStamps === false
+    const scan: TpsScan = provided ??
+      (hostStamps === false
         ? { ok: true, assistant: 0, stamped: 0, settled: [] }
         : scope === "family"
           ? scanScope(familyIds(sessionID), now)
-          : scanMessages(sessionID, now);
+          : scanMessages(sessionID, now));
 
     if (hostStamps === undefined) {
       // A stamped assistant turn proves the host stamps. Assistant turns with
@@ -310,7 +324,11 @@ export function createTpsReader(
   // the rule: unknown stays unknown, so the row hides rather than drawing a
   // zero it cannot stand behind. (The row itself hides a zero; that decision
   // lives in ./rows.js.)
-  const sessionTps = (sessionID: string, session: SessionLike | undefined): TpsFigures => {
+  const sessionTps = (
+    sessionID: string,
+    session: SessionLike | undefined,
+    settled?: TpsScan,
+  ): TpsFigures => {
     // The realtime figures are estimated from events that arrive between
     // renders: they read fresh on every render and take no part in the cache
     // below, which holds the settled-average scan alone.
@@ -327,14 +345,20 @@ export function createTpsReader(
     } catch {
       ttft = undefined;
     }
+    // The settled average exists only to be drawn by the "avg" and "both"
+    // displays. Under the shipped "rt" display nothing reads it, so deriving
+    // it would walk every stamped turn of every family member on each cache
+    // expiry for a number no row can show. Skip the scan entirely in that
+    // mode; the realtime estimate and its observed TTFT stay untouched.
+    if (!wantsAvg) return { rt, avg: undefined, ttft };
     const cached = tpsCache;
     if (cached !== undefined && cached.sessionID === sessionID && Date.now() - cached.at < TPS_CACHE_MS) {
       return { rt, avg: cached.avg, ttft };
     }
-    const avg = computeAvg(sessionID, session);
+    const avg = computeAvg(sessionID, session, settled);
     tpsCache = { sessionID, at: Date.now(), avg };
     return { rt, avg, ttft };
   };
 
-  return { sessionTps };
+  return { sessionTps, settledSpansOf };
 }

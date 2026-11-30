@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { Plugin } from "@opencode/plugin/tui";
+import { createMemo } from "solid-js";
 import {
   cautionDetail,
   cautionMark,
@@ -205,13 +206,18 @@ export default Plugin.define({
         thresholds: cautionThreshold,
       });
 
-    const { sessionTps } = createTpsReader(
+    const { sessionTps, settledSpansOf } = createTpsReader(
       context,
       {
         elapsedMsOf: (id, now) => sessionElapsed(id, now),
       },
       config.sidebar.tps.scope,
       realtime,
+      // The settled average is derived only when a configured display can
+      // draw it. The shipped "rt" row shows the realtime estimate (and its
+      // TTFT) alone, so it must not pay a full settled-history scan on every
+      // idle cache expiry. See ./session-tps.js.
+      config.sidebar.tps.display !== "rt",
     );
 
     // Recent turn sizes, oldest first. Drawn from messages the host already
@@ -373,9 +379,9 @@ export default Plugin.define({
         busy: isBusy,
         paused,
         perms: wants("perms") ? permsOf(sessionID) : undefined,
-        tps: wants("tps") ? sessionTps(sessionID, session) : undefined,
+        // TPS and elapsed are clock/event projections, not history aggregates:
+        // they are computed in the slot getter so ticks still advance them.
         spark: wants("spark") ? sparkValues(sessionID) : undefined,
-        elapsedMs: wants("elapsed") ? sessionElapsed(sessionID) : undefined,
         // The newest action the host recorded, read only when the row asked for
         // it: a default install does no extra message walk.
         lastActionMs: wants("updated") ? lastActivity(sessionID) : undefined,
@@ -389,9 +395,8 @@ export default Plugin.define({
         // rather than cached: the sidebar is not remounted on a session switch,
         // so a signal or module variable here would copy a stale session.
         sessionId: wants("ses") ? sessionID : undefined,
-        // Read the tick inside the render so the host registers a dependency on
-        // it; that read is what makes the rail re-run on the ticker's schedule.
-        frame: ticker?.frame ?? 0,
+        // The clock frame is deliberately NOT part of the snapshot: it is read
+        // by the slot's getter below, so a tick never re-runs the message reads.
       };
     };
 
@@ -445,28 +450,47 @@ export default Plugin.define({
       releases.push(
         context.ui.slot({
           append: "sidebar.content",
-          render: ({ sessionID }) => {
-            // The annunciator is drawn from a timer, so the toast watcher needs
-            // to know which session is on screen. Reading the frame is what
-            // subscribes this render to the host's tick — without it nothing
-            // re-runs between host events, and a stall is precisely the failure
-            // that produces no host events at all.
+          render: (props) => {
+            const sessionID = props.sessionID;
             watchedSession = sessionID;
-            // Keep the guard bridge on the rendered session: the follow fetches
-            // immediately on change, and the status read below subscribes this
-            // render to the bridge's host store, so polls re-run the rail.
             bridge?.follow(sessionID);
-            observe(ticker?.frame, bridge?.status, goBridge?.usage);
 
-            const source = snapshot(sessionID);
-            const lines = railLines(config, source);
-            if (lines.length === 0) return null;
+            // Host session data is a Solid store (message.list returns the live
+            // proxy; sync/loadMore write with reconcile). Reading it inside a
+            // memo owned by this slot makes an in-place correction, a silent
+            // reconcile, a child change or a cost write invalidate it without
+            // any event or polling of our own. A clock tick is NOT a dependency:
+            // the getter below reads the frame separately, so animation stays
+            // live while idle frames reuse the derived history.
+            const source = createMemo(() => snapshot(sessionID));
+            // History-backed inputs live in the host-reactive memo; a tick
+            // reuses them and applies only the clock projection below.
+            const spans = wants("elapsed") ? createMemo(() => reads.spansOf(sessionID)) : undefined;
+            const settled = config.sidebar.tps.display !== "rt"
+              ? createMemo(() => settledSpansOf(sessionID))
+              : undefined;
+            const lines = () =>
+              railLines(config, {
+                ...source(),
+                frame: ticker?.frame ?? 0,
+                caution: wants("caution") ? announce(sessionID) : undefined,
+                // Live projections stay outside the memo. The active-clock
+                // base is already memoized in sessionElapsed's own cache; a
+                // tick only re-derives its in-flight end from `now`. The
+                // realtime rate is event-windowed and must be read fresh each
+                // paint, including its zero when the window goes stale.
+                elapsedMs: wants("elapsed") ? sessionElapsed(sessionID, Date.now(), spans?.()) : undefined,
+                tps: wants("tps")
+                  ? sessionTps(sessionID, context.data.session.get(sessionID) as SessionLike | undefined, settled?.())
+                  : undefined,
+              });
+            observe(bridge?.status, goBridge?.usage);
 
             return (
               // No padding here: the host already lays out and pads the sidebar,
               // so adding our own would push the rows out of alignment with it.
               <box flexDirection="column">
-                {lines.map((line) => themedLine(line, line.field === "ses" ? sessionID : undefined))}
+                {(() => lines().map((line) => themedLine(line, line.field === "ses" ? sessionID : undefined))) as never}
               </box>
             );
           },

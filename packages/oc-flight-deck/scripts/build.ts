@@ -1,31 +1,28 @@
 // Build the shipped plugin entries to plain compiled JS in `dist/`.
 //
-// Why this exists: the host TUI loader rewrites explicit runtime specifiers
-// for plugin files under `node_modules` only when the file receives a rewrite
-// loader, and its Solid transform skips every `node_modules` path — so a raw
-// `.tsx` entry falls back to Bun's native JSX transform, whose injected
-// `jsx-dev-runtime` import bypasses the rewrite and fails to resolve
-// (opencode v2.1.1). The shipped entry must therefore be plain compiled JS
-// with explicit `jsx`/`jsxs` imports from `@opentui/solid/jsx-runtime`.
-//
-// `define` pins the production JSX runtime without minification: without it
-// Bun emits the dev runtime (`jsx-dev-runtime`); `--production` would also
-// work but forces minification. `minify: false` keeps the output readable.
-// Everything host-served stays external — `@opentui/*`, `solid-js`, and the
-// plugin SDK resolve from the host at load time, so nothing of theirs is
-// bundled or copied into `dist/`.
-//
-// `dist/` is committed (force-added past `dist/` in `.gitignore`) because the
-// git-ref install route clones the repo and loads the entry from the clone:
-// an ignored `dist/` would ship a package with no entry.
+// The host's Solid transform skips node_modules, so plugin TSX must be compiled
+// here with the same transform and runtime-module ids the host uses (v2.4.3
+// packages/tui/src/plugin/runtime-plugin-support.bun.ts). That makes the
+// plugin's signals, memos and JSX getters share the host's reactive graph:
+// host store writes repaint the slot, while clock frames do not rescan history.
+// See the local oc-tps reference at 2b7352a scripts/build.ts.
 
 import { rm } from "node:fs/promises";
+import { createSolidTransformPlugin } from "@opentui/solid/bun-plugin";
+import { runtimeModuleIdForSpecifier } from "@opentui/core/runtime-plugin";
 
 const root = import.meta.dir.endsWith("scripts")
   ? `${import.meta.dir}/..`
   : import.meta.dir;
-
 await rm(`${root}/dist`, { recursive: true, force: true });
+
+const shared = new Set([
+  "@opencode/plugin/tui",
+  "@opentui/core",
+  "@opentui/solid",
+  "solid-js",
+  "solid-js/store",
+]);
 
 const result = await Bun.build({
   entrypoints: [`${root}/src/index.ts`, `${root}/src/tui/index.tsx`],
@@ -35,8 +32,16 @@ const result = await Bun.build({
   target: "bun",
   minify: false,
   sourcemap: "none",
-  external: ["@opentui/*", "solid-js", "solid-js/store", "@opencode/*"],
-  // Production JSX runtime (`jsx`/`jsxs` from `jsx-runtime`), no minification.
+  external: ["opentui:*", "@opentui/*", "solid-js", "solid-js/store", "@opencode/*"],
+  plugins: [
+    createSolidTransformPlugin({
+      moduleName: runtimeModuleIdForSpecifier("@opentui/solid"),
+      resolvePath(specifier) {
+        if (shared.has(specifier)) return runtimeModuleIdForSpecifier(specifier);
+        return null;
+      },
+    }),
+  ],
   define: { "process.env.NODE_ENV": JSON.stringify("production") },
 });
 
@@ -44,5 +49,4 @@ if (!result.success) {
   for (const log of result.logs) console.error(log);
   process.exit(1);
 }
-
 console.log(result.outputs.map((output) => output.path).join("\n"));

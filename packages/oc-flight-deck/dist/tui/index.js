@@ -1,6 +1,11 @@
 // @bun
 // src/tui/index.tsx
-import { Plugin } from "@opencode/plugin/tui";
+import { effect as _$effect } from "opentui:runtime-module:%40opentui%2Fsolid";
+import { insert as _$insert } from "opentui:runtime-module:%40opentui%2Fsolid";
+import { setProp as _$setProp } from "opentui:runtime-module:%40opentui%2Fsolid";
+import { createElement as _$createElement } from "opentui:runtime-module:%40opentui%2Fsolid";
+import { Plugin } from "opentui:runtime-module:%40opencode%2Fplugin%2Ftui";
+import { createMemo } from "opentui:runtime-module:solid-js";
 
 // src/tui/caution.ts
 function asRecord(value) {
@@ -62,7 +67,10 @@ function sortValue(value) {
     sorted[key] = sortValue(record[key]);
   return sorted;
 }
-var SEVERITY_ORDER = { caution: 0, watch: 1 };
+var SEVERITY_ORDER = {
+  caution: 0,
+  watch: 1
+};
 function severityFor(elapsed, cautionMs) {
   return elapsed >= cautionMs ? "caution" : "watch";
 }
@@ -78,7 +86,12 @@ function newestActivity(calls) {
   return newest;
 }
 function detectCautions(input) {
-  const { parts, now, sessionRunning, thresholds } = input;
+  const {
+    parts,
+    now,
+    sessionRunning,
+    thresholds
+  } = input;
   const calls = toolCalls(parts);
   const shells = input.shells ?? [];
   const found = [];
@@ -246,7 +259,7 @@ function formatElapsed(ms) {
 }
 
 // src/tui/host-clipboard.ts
-import { createHostClipboard as createCoreHostClipboard } from "@opentui/core";
+import { createHostClipboard as createCoreHostClipboard } from "opentui:runtime-module:%40opentui%2Fcore";
 var cached;
 var attempted = false;
 function createHostClipboard() {
@@ -290,7 +303,10 @@ async function readBackMatches(host, text) {
       await delay(READ_BACK_INTERVAL_MS);
     let current;
     try {
-      current = await read.call(host, { preferredTypes: ["text/plain"], selection: "clipboard" });
+      current = await read.call(host, {
+        preferredTypes: ["text/plain"],
+        selection: "clipboard"
+      });
     } catch {
       return false;
     }
@@ -330,20 +346,39 @@ async function copyToClipboard(renderer, text, createHost = createHostClipboard)
     }
   }
   if (hostStatus === "written")
-    return { verified: true, outcome: "written" };
+    return {
+      verified: true,
+      outcome: "written"
+    };
   if (dispatchOsc52(renderer, text)) {
     if (await readBackMatches(host, text))
-      return { verified: true, outcome: "osc52-confirmed" };
-    return { verified: false, outcome: "osc52-dispatched" };
+      return {
+        verified: true,
+        outcome: "osc52-confirmed"
+      };
+    return {
+      verified: false,
+      outcome: "osc52-dispatched"
+    };
   }
   if (!hostReached)
-    return { verified: false, outcome: "no-backend" };
+    return {
+      verified: false,
+      outcome: "no-backend"
+    };
   const outcome = hostStatus === "unsupported" || hostStatus === "cancelled" || hostStatus === "timed-out" || hostStatus === "failed" ? hostStatus : "failed";
-  return { verified: false, outcome };
+  return {
+    verified: false,
+    outcome
+  };
 }
 function copyFeedback(result, id) {
   if (result.verified) {
-    return { ok: true, variant: "success", message: `Copied the full session id ${id} to the clipboard.` };
+    return {
+      ok: true,
+      variant: "success",
+      message: `Copied the full session id ${id} to the clipboard.`
+    };
   }
   switch (result.outcome) {
     case "osc52-dispatched":
@@ -353,25 +388,41 @@ function copyFeedback(result, id) {
         message: "Sent the session id to the terminal; the terminal does not confirm copies, so paste to verify."
       };
     case "unsupported":
-      return { ok: false, variant: "error", message: "This terminal cannot copy to the clipboard." };
+      return {
+        ok: false,
+        variant: "error",
+        message: "This terminal cannot copy to the clipboard."
+      };
     case "cancelled":
-      return { ok: false, variant: "error", message: "The clipboard copy was cancelled." };
+      return {
+        ok: false,
+        variant: "error",
+        message: "The clipboard copy was cancelled."
+      };
     case "timed-out":
-      return { ok: false, variant: "error", message: "The clipboard copy timed out." };
+      return {
+        ok: false,
+        variant: "error",
+        message: "The clipboard copy timed out."
+      };
     case "failed":
-      return { ok: false, variant: "error", message: "Could not copy the session id to the clipboard." };
+      return {
+        ok: false,
+        variant: "error",
+        message: "Could not copy the session id to the clipboard."
+      };
     case "no-backend":
     default:
-      return { ok: false, variant: "error", message: "No clipboard is available to copy the session id." };
+      return {
+        ok: false,
+        variant: "error",
+        message: "No clipboard is available to copy the session id."
+      };
   }
 }
 
 // src/tui/format.ts
-var COUNT_UNITS = [
-  ["M", 1e6],
-  ["B", 1e9],
-  ["T", 1000000000000]
-];
+var COUNT_UNITS = [["M", 1e6], ["B", 1e9], ["T", 1000000000000]];
 function formatCount(value) {
   if (value < 1000)
     return String(Math.round(value));
@@ -543,7 +594,9 @@ function buildWindow(id, used, limit, resetAtMs, explicitRatio, status) {
   const ratio = explicitRatio ?? ratioOf(used, limit);
   if (used === undefined && limit === undefined && ratio === undefined)
     return;
-  const result = { id };
+  const result = {
+    id
+  };
   if (used !== undefined)
     result.used = used;
   if (limit !== undefined)
@@ -623,7 +676,9 @@ function normalizeGoUsage(raw) {
     if (windows.length === 0)
       return;
     windows.sort((a, b) => WINDOW_ORDER.indexOf(a.id) - WINDOW_ORDER.indexOf(b.id));
-    return { windows };
+    return {
+      windows
+    };
   } catch {
     return;
   }
@@ -716,30 +771,7 @@ function guardToken(value) {
 }
 
 // src/tui/stat-fields.ts
-var STAT_FIELDS = [
-  "caution",
-  "status",
-  "agent",
-  "model",
-  "branch",
-  "spend",
-  "lifetime",
-  "project",
-  "tokens",
-  "cache",
-  "context",
-  "perms",
-  "elapsed",
-  "updated",
-  "tps",
-  "spark",
-  "reasoning",
-  "turns",
-  "guard",
-  "go",
-  "dex",
-  "ses"
-];
+var STAT_FIELDS = ["caution", "status", "agent", "model", "branch", "spend", "lifetime", "project", "tokens", "cache", "context", "perms", "elapsed", "updated", "tps", "spark", "reasoning", "turns", "guard", "go", "dex", "ses"];
 var ANIMATED_FIELDS = ["caution", "status", "elapsed", "tps"];
 function isStatField(value) {
   return value === "session" || value === "cost" || value === "total" || STAT_FIELDS.some((field) => field === value);
@@ -827,13 +859,7 @@ function labelPrefix(label, labelWidth) {
   return `${label.padEnd(labelWidth)}${label.length >= labelWidth ? " " : ""}`;
 }
 var GO_ORDER = ["5h", "1w", "1m"];
-var DIAL_STEPS = [
-  [13, "\u25CB"],
-  [38, "\u25D4"],
-  [63, "\u25D1"],
-  [88, "\u25D5"],
-  [101, "\u25CF"]
-];
+var DIAL_STEPS = [[13, "\u25CB"], [38, "\u25D4"], [63, "\u25D1"], [88, "\u25D5"], [101, "\u25CF"]];
 function dialGlyph(percent) {
   for (const [limit, glyph] of DIAL_STEPS) {
     if (percent < limit)
@@ -856,7 +882,10 @@ function asGoWindows(value) {
     const ratio = asCount2(window["ratio"]);
     if (ratio === undefined)
       continue;
-    const result = { id, ratio: Math.min(1, ratio) };
+    const result = {
+      id,
+      ratio: Math.min(1, ratio)
+    };
     const resetAtMs = asCount2(window["resetAtMs"]);
     if (resetAtMs !== undefined)
       result.resetAtMs = resetAtMs;
@@ -876,7 +905,9 @@ function goValueSegments(source, layout, name = "go") {
   if (windows.length === 0)
     return;
   if (name === "dex")
-    windows = ["5h", "1w"].map((id) => windows.find((w) => w.id === id) ?? { id });
+    windows = ["5h", "1w"].map((id) => windows.find((w) => w.id === id) ?? {
+      id
+    });
   let flagged = -1;
   let flaggedRatio = Number.NEGATIVE_INFINITY;
   for (const [index, window] of windows.entries()) {
@@ -891,21 +922,31 @@ function goValueSegments(source, layout, name = "go") {
   const chunks = [];
   for (const [index, window] of windows.entries()) {
     if (window.ratio === undefined) {
-      chunks.push([{ text: "\u2014" }]);
+      chunks.push([{
+        text: "\u2014"
+      }]);
       continue;
     }
     const percent = Math.round((window.ratio ?? 0) * 100);
     const tone = goTone(window) === "error" ? "error" : undefined;
-    const chunk = [{ text: `${dialGlyph(percent)} ${percent}`, tone }];
+    const chunk = [{
+      text: `${dialGlyph(percent)} ${percent}`,
+      tone
+    }];
     const suffix = index === flagged ? goResetSuffix(window, nowMs) : undefined;
     if (suffix !== undefined)
-      chunk.push({ text: suffix, tone });
+      chunk.push({
+        text: suffix,
+        tone
+      });
     chunks.push(chunk);
   }
   const segments = [];
   chunks.forEach((chunk, index) => {
     if (index > 0)
-      segments.push({ text: " " });
+      segments.push({
+        text: " "
+      });
     segments.push(...chunk);
   });
   return segments;
@@ -921,19 +962,27 @@ function asCautionMark(value) {
     return;
   if (tone !== "warning" && tone !== "error")
     return;
-  return { glyph, tone, text };
+  return {
+    glyph,
+    tone,
+    text
+  };
 }
 function cautionValueSegments(source) {
   const mark = asCautionMark(source.caution);
   if (mark !== undefined) {
     const text = plain(mark.text);
-    return [
-      { text: text.slice(0, mark.glyph.length), tone: mark.tone },
-      { text: text.slice(mark.glyph.length) }
-    ];
+    return [{
+      text: text.slice(0, mark.glyph.length),
+      tone: mark.tone
+    }, {
+      text: text.slice(mark.glyph.length)
+    }];
   }
   const text = asText2(source.caution);
-  return text === undefined ? undefined : [{ text: plain(text) }];
+  return text === undefined ? undefined : [{
+    text: plain(text)
+  }];
 }
 function statLine(field, source, layout = {}) {
   const labelWidth = layout.labelWidth ?? DEFAULT_LABEL_WIDTH;
@@ -1123,17 +1172,18 @@ function statSegments(field, source, layout = {}) {
     const value = cautionValueSegments(source);
     if (value === undefined)
       return;
-    return [
-      { text: labelPrefix(fieldLabel("caution", layout.labels), layout.labelWidth ?? DEFAULT_LABEL_WIDTH) },
-      ...value
-    ];
+    return [{
+      text: labelPrefix(fieldLabel("caution", layout.labels), layout.labelWidth ?? DEFAULT_LABEL_WIDTH)
+    }, ...value];
   }
   if (name !== "go" && name !== "dex")
     return;
   const value = goValueSegments(source, layout, name);
   if (value === undefined)
     return;
-  return [{ text: labelPrefix(fieldLabel(name, layout.labels), layout.labelWidth ?? DEFAULT_LABEL_WIDTH) }, ...value];
+  return [{
+    text: labelPrefix(fieldLabel(name, layout.labels), layout.labelWidth ?? DEFAULT_LABEL_WIDTH)
+  }, ...value];
 }
 function statRows(fields, source, layout = {}) {
   const hint = {
@@ -1165,7 +1215,10 @@ function turnSpan(created, completed, streamed, nowMs) {
   const ended = asCount2(streamed) ?? asCount2(completed) ?? asCount2(nowMs);
   if (ended === undefined)
     return;
-  return { start, end: Math.max(start, ended) };
+  return {
+    start,
+    end: Math.max(start, ended)
+  };
 }
 function turnKey(id, created, completed, output, streamed) {
   const own = asText2(id);
@@ -1215,10 +1268,16 @@ function unionSpanTotals(spans) {
     const output = asCount2(span.tokens);
     const reasoning = asCount2(span.reasoning);
     seen.add(key);
-    accepted.push({ start, end: Math.max(start, end) });
+    accepted.push({
+      start,
+      end: Math.max(start, end)
+    });
     tokens += (output ?? 0) + (reasoning ?? 0);
   }
-  return { tokens, unionMs: mergedSpanMs(accepted) };
+  return {
+    tokens,
+    unionMs: mergedSpanMs(accepted)
+  };
 }
 function unionSpanMs(spans) {
   const seen = new Set;
@@ -1232,7 +1291,10 @@ function unionSpanMs(spans) {
     if (start === undefined || end === undefined)
       continue;
     seen.add(key);
-    accepted.push({ start, end: Math.max(start, end) });
+    accepted.push({
+      start,
+      end: Math.max(start, end)
+    });
   }
   return mergedSpanMs(accepted);
 }
@@ -1258,7 +1320,10 @@ function tpsNeedsRepaint(displayed, smoothed) {
   return Math.abs(smoothed - displayed) / Math.abs(displayed) >= TPS_REPAINT_RATIO;
 }
 function settledAverageRate(spans) {
-  const { tokens, unionMs } = unionSpanTotals(spans);
+  const {
+    tokens,
+    unionMs
+  } = unionSpanTotals(spans);
   if (unionMs <= 0)
     return;
   return tokens / (unionMs / 1000);
@@ -1306,7 +1371,11 @@ function createRealtimeTps(context, opts) {
     if (sessionID === undefined || delta === undefined)
       return;
     const at = asCount2(record?.["created"]) ?? now();
-    return { sessionID, delta, at };
+    return {
+      sessionID,
+      delta,
+      at
+    };
   };
   const ingest = (event) => {
     if (disposed)
@@ -1314,7 +1383,10 @@ function createRealtimeTps(context, opts) {
     const reading = readDelta(event);
     if (reading === undefined)
       return;
-    remember(reading.sessionID, { at: reading.at, tokens: estimateDeltaTokens(reading.delta) });
+    remember(reading.sessionID, {
+      at: reading.at,
+      tokens: estimateDeltaTokens(reading.delta)
+    });
     noteDelta(event, reading.at);
   };
   const noteDelta = (event, at) => {
@@ -1343,7 +1415,11 @@ function createRealtimeTps(context, opts) {
         break;
       }
     }
-    pendingStarts.set(messageID, { sessionID, started, earliest: undefined });
+    pendingStarts.set(messageID, {
+      sessionID,
+      started,
+      earliest: undefined
+    });
   };
   const stepSettled = (event) => {
     if (disposed)
@@ -1413,7 +1489,10 @@ function createRealtimeTps(context, opts) {
       shown.set(displayedSessionID, known);
       return known;
     }
-    const fresh = { smoothed: undefined, displayed: undefined };
+    const fresh = {
+      smoothed: undefined,
+      displayed: undefined
+    };
     if (shown.size >= RT_MAX_SESSIONS) {
       for (const oldest of shown.keys()) {
         shown.delete(oldest);
@@ -1510,9 +1589,14 @@ function createRealtimeTps(context, opts) {
     pendingStarts.clear();
     ttftRings.clear();
   };
-  return { get active() {
-    return active && !disposed;
-  }, rate, ttft, dispose };
+  return {
+    get active() {
+      return active && !disposed;
+    },
+    rate,
+    ttft,
+    dispose
+  };
 }
 // src/tui/lifetime-totals.ts
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
@@ -1543,7 +1627,9 @@ function createLifetimeTotals(options = {}) {
   };
   const writeAll = (values) => {
     try {
-      mkdirSync(dirname(path), { recursive: true });
+      mkdirSync(dirname(path), {
+        recursive: true
+      });
       const temporary = `${path}.${process.pid}.tmp`;
       writeFileSync(temporary, JSON.stringify(values));
       renameSync(temporary, path);
@@ -1584,19 +1670,19 @@ var TextAttributes = {
   STRIKETHROUGH: 128
 };
 var STYLE_COLORS = ["default", "subdued", "warning", "error", "success", "info"];
-var STYLE_ATTRIBUTES = [
-  "bold",
-  "dim",
-  "italic",
-  "underline",
-  "blink",
-  "inverse",
-  "hidden",
-  "strikethrough"
-];
+var STYLE_ATTRIBUTES = ["bold", "dim", "italic", "underline", "blink", "inverse", "hidden", "strikethrough"];
 var DEFAULT_STYLE = {
-  lines: { color: "default", attributes: [] },
-  rows: { wildcard: { color: "subdued", attributes: [] }, overrides: {} }
+  lines: {
+    color: "default",
+    attributes: []
+  },
+  rows: {
+    wildcard: {
+      color: "subdued",
+      attributes: []
+    },
+    overrides: {}
+  }
 };
 function rowStyle(style, field) {
   return style.rows.overrides[field] ?? style.rows.wildcard;
@@ -1642,7 +1728,11 @@ var DEFAULT_GO_PANEL_LOOK = {
   reset: true,
   align: "right",
   sweep: false,
-  labels: { rolling: "rolling", weekly: "weekly", monthly: "monthly" },
+  labels: {
+    rolling: "rolling",
+    weekly: "weekly",
+    monthly: "monthly"
+  },
   blink: true,
   blinkMs: 700
 };
@@ -1665,7 +1755,10 @@ var DEFAULT_LAYOUT = {
   barWidth: 10,
   sparkWidth: 12
 };
-var DEFAULT_TIMESTAMP = { dateStyle: "short", timeStyle: "medium" };
+var DEFAULT_TIMESTAMP = {
+  dateStyle: "short",
+  timeStyle: "medium"
+};
 var DEFAULT_FORMAT = {
   duration: "spaced",
   timestamp: DEFAULT_TIMESTAMP
@@ -1694,19 +1787,7 @@ var DEFAULT_CAUTION = {
 };
 var DEFAULT_SIDEBAR_LINES = [];
 var DEFAULT_SIDEBAR_FOOTER_LINES = [];
-var DEFAULT_SIDEBAR_ROWS = [
-  "status",
-  "agent",
-  "model",
-  "spend",
-  "project",
-  "tokens",
-  "cache",
-  "context",
-  "perms",
-  "elapsed",
-  "tps"
-];
+var DEFAULT_SIDEBAR_ROWS = ["status", "agent", "model", "spend", "project", "tokens", "cache", "context", "perms", "elapsed", "tps"];
 var MAX_LINES = 24;
 var DEFAULT_REFRESH_MS = 100;
 var MAX_REFRESH_MS = 60000;
@@ -1716,7 +1797,10 @@ var DEFAULT_CONFIG = {
   sidebar: {
     enabled: true,
     lines: DEFAULT_SIDEBAR_LINES,
-    footer: { lines: DEFAULT_SIDEBAR_FOOTER_LINES, go: false },
+    footer: {
+      lines: DEFAULT_SIDEBAR_FOOTER_LINES,
+      go: false
+    },
     rows: DEFAULT_SIDEBAR_ROWS,
     tps: {
       scope: DEFAULT_TPS_SCOPE,
@@ -1728,7 +1812,10 @@ var DEFAULT_CONFIG = {
     placeholder: DEFAULT_PLACEHOLDER,
     maxLines: MAX_LINES
   },
-  footer: { enabled: false, text: DEFAULT_FOOTER_TEXT },
+  footer: {
+    enabled: false,
+    text: DEFAULT_FOOTER_TEXT
+  },
   caution: DEFAULT_CAUTION,
   notifications: DEFAULT_NOTIFICATIONS,
   layout: DEFAULT_LAYOUT,
@@ -2016,26 +2103,38 @@ function mergeSection(file, host, key) {
     return hostValue;
   if (fileValue !== undefined && !isRecord(fileValue) && hostValue === undefined)
     return fileValue;
-  const merged = { ...sectionOf(file, key), ...sectionOf(host, key) };
+  const merged = {
+    ...sectionOf(file, key),
+    ...sectionOf(host, key)
+  };
   if (key === "sidebar") {
     const fileSidebar = sectionOf(file, key);
     const hostSidebar = sectionOf(host, key);
     const fileFooter = fileSidebar["footer"];
     const hostFooter = hostSidebar["footer"];
     if (isRecord(fileFooter) && isRecord(hostFooter)) {
-      merged["footer"] = { ...fileFooter, ...hostFooter };
+      merged["footer"] = {
+        ...fileFooter,
+        ...hostFooter
+      };
     }
     const fileTps = fileSidebar["tps"];
     const hostTps = hostSidebar["tps"];
     if (isRecord(fileTps) && isRecord(hostTps)) {
-      merged["tps"] = { ...fileTps, ...hostTps };
+      merged["tps"] = {
+        ...fileTps,
+        ...hostTps
+      };
     }
   }
   if (key === "format") {
     const fileTimestamp = sectionOf(file, key)["timestamp"];
     const hostTimestamp = sectionOf(host, key)["timestamp"];
     if (isRecord(fileTimestamp) && isRecord(hostTimestamp)) {
-      merged["timestamp"] = { ...fileTimestamp, ...hostTimestamp };
+      merged["timestamp"] = {
+        ...fileTimestamp,
+        ...hostTimestamp
+      };
     }
   }
   return merged;
@@ -2175,7 +2274,9 @@ function readTimestampZone(value, issues) {
     return;
   }
   try {
-    new Intl.DateTimeFormat(undefined, { timeZone: text });
+    new Intl.DateTimeFormat(undefined, {
+      timeZone: text
+    });
   } catch {
     issues.push(`${path} is not a valid IANA zone or UTC offset; using the host zone`);
     return;
@@ -2195,7 +2296,10 @@ function readTimestamp(value, issues) {
     dateStyle = DEFAULT_TIMESTAMP.dateStyle;
     timeStyle = DEFAULT_TIMESTAMP.timeStyle;
   }
-  const timestamp = { dateStyle, timeStyle };
+  const timestamp = {
+    dateStyle,
+    timeStyle
+  };
   const locale = readTimestampLocale(section["locale"], issues);
   if (locale !== undefined)
     timestamp.locale = locale;
@@ -2307,7 +2411,13 @@ function readStyle(section, issues) {
     }
     overrides[canonicalField(name)] = readLineStyle(entry, wildcard, path, issues);
   }
-  return { lines, rows: { wildcard, overrides } };
+  return {
+    lines,
+    rows: {
+      wildcard,
+      overrides
+    }
+  };
 }
 function readToolNames(value, issues) {
   if (value === undefined)
@@ -2361,11 +2471,17 @@ function readCaution(section, issues) {
 function resolveConfig(options) {
   const issues = [];
   if (options === undefined || options === null) {
-    return { config: DEFAULT_CONFIG, issues };
+    return {
+      config: DEFAULT_CONFIG,
+      issues
+    };
   }
   if (!isRecord(options)) {
     issues.push("plugin options must be an object; using defaults");
-    return { config: DEFAULT_CONFIG, issues };
+    return {
+      config: DEFAULT_CONFIG,
+      issues
+    };
   }
   const rawSidebar = options.sidebar;
   const rawFooter = options.footer;
@@ -2476,28 +2592,53 @@ function parseJsonc(text) {
 function loadConfigFile(directory = globalConfigDirectory()) {
   const source = findConfigFile(directory);
   if (source === undefined)
-    return { options: undefined };
+    return {
+      options: undefined
+    };
   try {
     const stats = statSync(source);
     if (!stats.isFile()) {
-      return { options: undefined, source, issue: `${source} is not a regular file; using defaults` };
+      return {
+        options: undefined,
+        source,
+        issue: `${source} is not a regular file; using defaults`
+      };
     }
     if (stats.size > MAX_CONFIG_BYTES) {
       const limit = Math.floor(MAX_CONFIG_BYTES / 1024);
-      return { options: undefined, source, issue: `${source} is larger than ${limit} KiB; using defaults` };
+      return {
+        options: undefined,
+        source,
+        issue: `${source} is larger than ${limit} KiB; using defaults`
+      };
     }
     const text = readFileSync2(source, "utf8");
     if (text.trim().length === 0) {
-      return { options: undefined, source, issue: `${source} is empty; using defaults` };
+      return {
+        options: undefined,
+        source,
+        issue: `${source} is empty; using defaults`
+      };
     }
     const parsed = parseJsonc(text);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      return { options: undefined, source, issue: `${source} must contain a JSON object; using defaults` };
+      return {
+        options: undefined,
+        source,
+        issue: `${source} must contain a JSON object; using defaults`
+      };
     }
-    return { options: parsed, source };
+    return {
+      options: parsed,
+      source
+    };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return { options: undefined, source, issue: `${source} could not be parsed (${message}); using defaults` };
+    return {
+      options: undefined,
+      source,
+      issue: `${source} could not be parsed (${message}); using defaults`
+    };
   }
 }
 
@@ -2517,7 +2658,10 @@ function snapshotOf(path) {
     const stats = statSync2(path);
     if (!stats.isFile())
       return;
-    return { mtimeMs: stats.mtimeMs, size: stats.size };
+    return {
+      mtimeMs: stats.mtimeMs,
+      size: stats.size
+    };
   } catch {
     return;
   }
@@ -2555,14 +2699,19 @@ function createGoLookReader(input) {
       seen = snapshotOf(path) ?? snap;
       if (loaded.options === undefined)
         return look;
-      const { config } = resolveConfig(mergeOptions(loaded.options, hostOptions));
+      const {
+        config
+      } = resolveConfig(mergeOptions(loaded.options, hostOptions));
       look = layoutOf(config.sidebar.footer.go);
       return look;
     } catch {
       return look;
     }
   };
-  return { current, reads: () => reads };
+  return {
+    current,
+    reads: () => reads
+  };
 }
 
 // src/tui/presentation.ts
@@ -2581,16 +2730,25 @@ function railLines(config, source = {}) {
     pausedGlyph: config.glyphs.paused,
     hasLifetimeRow: config.sidebar.rows.some((field) => canonicalField(field) === "lifetime")
   };
-  const lines = config.sidebar.lines.map((text) => ({ text }));
+  const lines = config.sidebar.lines.map((text) => ({
+    text
+  }));
   for (const field of config.sidebar.rows) {
     const segments = statSegments(field, source, layout);
     if (segments !== undefined) {
-      lines.push({ field, text: segments.map((segment) => segment.text).join(""), segments });
+      lines.push({
+        field,
+        text: segments.map((segment) => segment.text).join(""),
+        segments
+      });
       continue;
     }
     const text = statLine(field, source, layout) ?? statRows([field], source, layout)[0];
     if (text !== undefined)
-      lines.push({ field, text });
+      lines.push({
+        field,
+        text
+      });
   }
   return lines.slice(0, config.sidebar.maxLines);
 }
@@ -2599,7 +2757,10 @@ function railLineStyle(style, line) {
 }
 function railLineSpans(line, style) {
   if (line.segments === undefined)
-    return [{ text: line.text, color: style.color }];
+    return [{
+      text: line.text,
+      color: style.color
+    }];
   return line.segments.map((segment) => ({
     text: segment.text,
     color: segment.tone ?? style.color
@@ -2718,7 +2879,18 @@ function readLook(layout) {
   const markWidth = blink ? MARK_WIDTH : 0;
   const fixed = markWidth + labelWidth + 1 + (showPercent ? 1 + PANEL_PERCENT_WIDTH : 0) + (showReset ? 1 + PANEL_RESET_WIDTH : 0);
   const maxBar = Math.max(1, PANEL_SIDEBAR_BUDGET - fixed);
-  return { header, barWidth: Math.min(namedBar, maxBar), labelWidth, showPercent, showReset, align, sweep, labels, blink, blinkMs };
+  return {
+    header,
+    barWidth: Math.min(namedBar, maxBar),
+    labelWidth,
+    showPercent,
+    showReset,
+    align,
+    sweep,
+    labels,
+    blink,
+    blinkMs
+  };
 }
 function windowById(usage) {
   const byId = new Map;
@@ -2734,7 +2906,9 @@ function windowById(usage) {
       continue;
     if (byId.has(id))
       continue;
-    const window = { id };
+    const window = {
+      id
+    };
     const ratio = asCount2(record["ratio"]);
     if (ratio !== undefined)
       window.ratio = Math.min(1, ratio);
@@ -2778,27 +2952,51 @@ function appendRun(runs, text, tone) {
     return;
   const last = runs[runs.length - 1];
   if (last !== undefined && (last.tone ?? undefined) === tone) {
-    runs[runs.length - 1] = tone === undefined ? { text: last.text + text } : { text: last.text + text, tone };
+    runs[runs.length - 1] = tone === undefined ? {
+      text: last.text + text
+    } : {
+      text: last.text + text,
+      tone
+    };
     return;
   }
-  runs.push(tone === undefined ? { text } : { text, tone });
+  runs.push(tone === undefined ? {
+    text
+  } : {
+    text,
+    tone
+  });
 }
 function readReason(reason) {
   return typeof reason === "string" && /^[a-z][a-z0-9-]{0,15}$/.test(reason) ? reason : undefined;
 }
 function headerLine() {
   const text = ` ${HEADER_GLYPH} OPENCODE GO`;
-  return { field: "go", text, segments: [{ text, tone: "subdued" }] };
+  return {
+    field: "go",
+    text,
+    segments: [{
+      text,
+      tone: "subdued"
+    }]
+  };
 }
 function markField(look, nowMs, isFirst) {
   if (!look.blink)
     return;
   if (!isFirst)
-    return { text: "  " };
+    return {
+      text: "  "
+    };
   const index = markIndex(nowMs, look.blinkMs);
   const text = `${MARK_FRAMES[index] ?? MARK_REST} `;
   const tone = markToneAt(index);
-  return tone === undefined ? { text } : { text, tone };
+  return tone === undefined ? {
+    text
+  } : {
+    text,
+    tone
+  };
 }
 function restingLine(label, look, reason, nowMs, isFirst) {
   const cells = Math.max(1, Math.floor(look.barWidth));
@@ -2806,15 +3004,27 @@ function restingLine(label, look, reason, nowMs, isFirst) {
   const mark = markField(look, nowMs, isFirst);
   if (mark !== undefined)
     segments.push(mark);
-  segments.push({ text: `${labelField(label, look.labelWidth)} ` });
+  segments.push({
+    text: `${labelField(label, look.labelWidth)} `
+  });
   let trackCells = cells;
   if (reason !== undefined) {
-    segments.push({ text: `${reason} `, tone: "subdued" });
+    segments.push({
+      text: `${reason} `,
+      tone: "subdued"
+    });
     trackCells = Math.max(0, cells - reason.length - 1);
   }
   const tail = CELL.repeat(trackCells) + (look.showPercent ? ` ${alignCell(NO_READING, PANEL_PERCENT_WIDTH, look.align)}` : "");
-  segments.push({ text: tail, tone: "subdued" });
-  return { field: "go", text: segments.map((segment) => segment.text).join(""), segments };
+  segments.push({
+    text: tail,
+    tone: "subdued"
+  });
+  return {
+    field: "go",
+    text: segments.map((segment) => segment.text).join(""),
+    segments
+  };
 }
 function valueLine(label, look, window, nowMs, frame, isFirst) {
   const tone = panelTone(window);
@@ -2838,14 +3048,23 @@ function valueLine(label, look, window, nowMs, frame, isFirst) {
   const mark = markField(look, nowMs, isFirst);
   if (mark !== undefined)
     segments.push(mark);
-  segments.push({ text: `${labelField(label, look.labelWidth)} ` }, ...runs);
+  segments.push({
+    text: `${labelField(label, look.labelWidth)} `
+  }, ...runs);
   if (look.showReset) {
     const countdown = resetCountdown(window, nowMs);
     if (countdown !== undefined) {
-      segments.push({ text: ` ${alignCell(countdown, PANEL_RESET_WIDTH, look.align)}`, tone: "subdued" });
+      segments.push({
+        text: ` ${alignCell(countdown, PANEL_RESET_WIDTH, look.align)}`,
+        tone: "subdued"
+      });
     }
   }
-  return { field: "go", text: segments.map((segment) => segment.text).join(""), segments };
+  return {
+    field: "go",
+    text: segments.map((segment) => segment.text).join(""),
+    segments
+  };
 }
 function goPanelLines(usage, nowMs, layout, frame, reason) {
   try {
@@ -2872,8 +3091,18 @@ var GUARD_CONTRACT = {
   id: "harness-guard",
   methods: {
     status: {
-      input: { type: "object", properties: { sessionID: { type: "string" } }, required: ["sessionID"] },
-      output: { type: "object" }
+      input: {
+        type: "object",
+        properties: {
+          sessionID: {
+            type: "string"
+          }
+        },
+        required: ["sessionID"]
+      },
+      output: {
+        type: "object"
+      }
     }
   },
   events: {}
@@ -2925,7 +3154,9 @@ function normalizeFlightPlan(value) {
     return;
   if (section.available !== true && section.available !== false)
     return;
-  return { available: section.available === true };
+  return {
+    available: section.available === true
+  };
 }
 function normalizeGuardStatus(value) {
   try {
@@ -2952,7 +3183,11 @@ function normalizeGuardStatus(value) {
 function openStore(storage) {
   let opened;
   try {
-    opened = storage.memory(GUARD_KEY, { initial: { value: null } });
+    opened = storage.memory(GUARD_KEY, {
+      initial: {
+        value: null
+      }
+    });
   } catch {
     return;
   }
@@ -2963,7 +3198,10 @@ function openStore(storage) {
     return;
   if (typeof update !== "function")
     return;
-  return { store, update };
+  return {
+    store,
+    update
+  };
 }
 function readStatus(store) {
   try {
@@ -3050,7 +3288,9 @@ function startGuardBridge(host, deps, intervalMs = GUARD_POLL_MS) {
           stopTimer();
         return;
       }
-      raw = await statusFn({ sessionID });
+      raw = await statusFn({
+        sessionID
+      });
     } catch {
       if (!stillCurrent())
         return;
@@ -3145,7 +3385,12 @@ async function defaultFetchJson(url, init) {
 function openStore2(storage) {
   let opened;
   try {
-    opened = storage.memory(GO_KEY, { initial: { value: null, reason: null } });
+    opened = storage.memory(GO_KEY, {
+      initial: {
+        value: null,
+        reason: null
+      }
+    });
   } catch {
     return;
   }
@@ -3156,7 +3401,10 @@ function openStore2(storage) {
     return;
   if (typeof update !== "function")
     return;
-  return { store, update };
+  return {
+    store,
+    update
+  };
 }
 var GO_WINDOW_ORDER = ["5h", "1w", "1m"];
 function asStoredNumber(value) {
@@ -3222,7 +3470,9 @@ function asStoredWindow(entry, seen) {
     if (used === undefined && limit === undefined && ratio === undefined)
       return;
     seen.add(id);
-    const result = { id };
+    const result = {
+      id
+    };
     if (used !== undefined)
       result.used = used;
     if (limit !== undefined)
@@ -3263,19 +3513,14 @@ function readUsage(store) {
     if (windows.length === 0)
       return;
     windows.sort((a, b) => GO_WINDOW_ORDER.indexOf(a.id) - GO_WINDOW_ORDER.indexOf(b.id));
-    return { windows };
+    return {
+      windows
+    };
   } catch {
     return;
   }
 }
-var GO_NO_DATA_REASONS = [
-  "no-client",
-  "no-key",
-  "http",
-  "parse",
-  "timeout",
-  "pending"
-];
+var GO_NO_DATA_REASONS = ["no-client", "no-key", "http", "parse", "timeout", "pending"];
 function readReason2(store) {
   try {
     const reason = store?.reason;
@@ -3348,19 +3593,34 @@ function settleCall(call, ms) {
   try {
     produced = call();
   } catch {
-    return Promise.resolve({ ok: false, timedOut: false });
+    return Promise.resolve({
+      ok: false,
+      timedOut: false
+    });
   }
   const thenable = produced !== null && (typeof produced === "object" || typeof produced === "function") ? produced.then : undefined;
   if (typeof thenable !== "function")
-    return Promise.resolve({ ok: true, value: produced });
+    return Promise.resolve({
+      ok: true,
+      value: produced
+    });
   return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve({ ok: false, timedOut: true }), ms);
+    const timer = setTimeout(() => resolve({
+      ok: false,
+      timedOut: true
+    }), ms);
     produced.then((value) => {
       clearTimeout(timer);
-      resolve({ ok: true, value });
+      resolve({
+        ok: true,
+        value
+      });
     }, () => {
       clearTimeout(timer);
-      resolve({ ok: false, timedOut: false });
+      resolve({
+        ok: false,
+        timedOut: false
+      });
     });
   });
 }
@@ -3402,15 +3662,30 @@ function goKeyFromEntries(entries) {
 async function credentialAttempt(store, ms) {
   const list = safeGet(store, "list");
   if (typeof list !== "function")
-    return { reason: "no-client", answered: false };
+    return {
+      reason: "no-client",
+      answered: false
+    };
   const settled = await settleCall(() => list.call(store), ms);
   if (!settled.ok)
-    return { reason: settled.timedOut ? "timeout" : "no-client", answered: false };
+    return {
+      reason: settled.timedOut ? "timeout" : "no-client",
+      answered: false
+    };
   const entries = asList(settled.value);
   if (entries === undefined)
-    return { reason: "no-client", answered: false };
+    return {
+      reason: "no-client",
+      answered: false
+    };
   const key = goKeyFromEntries(entries);
-  return key === undefined ? { reason: "no-key", answered: true } : { key, answered: true };
+  return key === undefined ? {
+    reason: "no-key",
+    answered: true
+  } : {
+    key,
+    answered: true
+  };
 }
 function providerKeyOf(info) {
   if (info === null || typeof info !== "object")
@@ -3432,26 +3707,47 @@ function unwrapOne(value) {
 }
 async function providerAttempt(provider, ms) {
   if (provider === null || typeof provider !== "object")
-    return { reason: "no-client", answered: false };
+    return {
+      reason: "no-client",
+      answered: false
+    };
   const collection = provider;
   const get = collection["get"];
   const list = collection["list"];
   if (typeof get === "function") {
     const settled = await settleCall(() => get.call(collection, GO_INTEGRATION_ID), ms);
     if (!settled.ok)
-      return { reason: settled.timedOut ? "timeout" : "no-client", answered: false };
+      return {
+        reason: settled.timedOut ? "timeout" : "no-client",
+        answered: false
+      };
     if (settled.value === undefined || settled.value === null)
-      return { reason: "no-key", answered: true };
+      return {
+        reason: "no-key",
+        answered: true
+      };
     const key = providerKeyOf(unwrapOne(settled.value));
-    return key === undefined ? { reason: "no-key", answered: true } : { key, answered: true };
+    return key === undefined ? {
+      reason: "no-key",
+      answered: true
+    } : {
+      key,
+      answered: true
+    };
   }
   if (typeof list === "function") {
     const settled = await settleCall(() => list.call(collection), ms);
     if (!settled.ok)
-      return { reason: settled.timedOut ? "timeout" : "no-client", answered: false };
+      return {
+        reason: settled.timedOut ? "timeout" : "no-client",
+        answered: false
+      };
     const entries = asList(settled.value);
     if (entries === undefined)
-      return { reason: "no-client", answered: false };
+      return {
+        reason: "no-client",
+        answered: false
+      };
     let key;
     for (const entry of entries) {
       const candidate = providerKeyOf(entry);
@@ -3460,9 +3756,18 @@ async function providerAttempt(provider, ms) {
         break;
       }
     }
-    return key === undefined ? { reason: "no-key", answered: true } : { key, answered: true };
+    return key === undefined ? {
+      reason: "no-key",
+      answered: true
+    } : {
+      key,
+      answered: true
+    };
   }
-  return { reason: "no-client", answered: false };
+  return {
+    reason: "no-client",
+    answered: false
+  };
 }
 function resolveFetchJson(deps) {
   if (deps !== undefined) {
@@ -3494,7 +3799,9 @@ function logPoll(entry) {
     }
     const lines = prior.length === 0 ? 0 : prior.split(`
 `).filter((row) => row.length > 0).length;
-    mkdirSync2(directory, { recursive: true });
+    mkdirSync2(directory, {
+      recursive: true
+    });
     if (lines >= GO_LOG_MAX_LINES)
       writeFileSync2(path, line);
     else
@@ -3521,39 +3828,72 @@ function startGoBridge(host, deps, intervalMs = GO_POLL_MS) {
     if (keyFn !== undefined) {
       try {
         const key = keyFn();
-        return typeof key === "string" && key.length > 0 ? { key, src: "credential" } : { src: "none", reason: "no-key" };
+        return typeof key === "string" && key.length > 0 ? {
+          key,
+          src: "credential"
+        } : {
+          src: "none",
+          reason: "no-key"
+        };
       } catch {
-        return { src: "none", reason: "no-key" };
+        return {
+          src: "none",
+          reason: "no-key"
+        };
       }
     }
     if (asyncKeyFn !== undefined) {
       try {
         const key = await asyncKeyFn();
-        return typeof key === "string" && key.length > 0 ? { key, src: "credential" } : { src: "none", reason: "no-key" };
+        return typeof key === "string" && key.length > 0 ? {
+          key,
+          src: "credential"
+        } : {
+          src: "none",
+          reason: "no-key"
+        };
       } catch {
-        return { src: "none", reason: "no-key" };
+        return {
+          src: "none",
+          reason: "no-key"
+        };
       }
     }
     let answered = false;
     let timedOut = false;
     const direct = await credentialAttempt(directStore, credentialTimeoutMs);
     if (direct.key !== undefined)
-      return { key: direct.key, src: "credential" };
+      return {
+        key: direct.key,
+        src: "credential"
+      };
     answered = answered || direct.answered;
     timedOut = timedOut || direct.reason === "timeout";
     const wrapped = await credentialAttempt(wrappedStore, credentialTimeoutMs);
     if (wrapped.key !== undefined)
-      return { key: wrapped.key, src: "credential" };
+      return {
+        key: wrapped.key,
+        src: "credential"
+      };
     answered = answered || wrapped.answered;
     timedOut = timedOut || wrapped.reason === "timeout";
     const provider = await providerAttempt(providerSource, credentialTimeoutMs);
     if (provider.key !== undefined)
-      return { key: provider.key, src: "provider" };
+      return {
+        key: provider.key,
+        src: "provider"
+      };
     answered = answered || provider.answered;
     timedOut = timedOut || provider.reason === "timeout";
     if (answered)
-      return { src: "none", reason: "no-key" };
-    return { src: "none", reason: timedOut ? "timeout" : "no-client" };
+      return {
+        src: "none",
+        reason: "no-key"
+      };
+    return {
+      src: "none",
+      reason: timedOut ? "timeout" : "no-client"
+    };
   };
   let timer;
   let generation = 0;
@@ -3587,19 +3927,33 @@ function startGoBridge(host, deps, intervalMs = GO_POLL_MS) {
     if (typeof key !== "string" || key.length === 0) {
       if (stillCurrent() && !writeValue2(opened, null, keyReason))
         stopTimer();
-      logPoll({ src: keySrc, key: false, http: "n/a", parse: "n/a", reason: keyReason });
+      logPoll({
+        src: keySrc,
+        key: false,
+        http: "n/a",
+        parse: "n/a",
+        reason: keyReason
+      });
       return;
     }
     let raw;
     try {
       raw = await fetchJson(GO_USAGE_URL, {
-        headers: { Authorization: `Bearer ${key}` },
+        headers: {
+          Authorization: `Bearer ${key}`
+        },
         signal: AbortSignal.timeout(GO_TIMEOUT_MS)
       });
     } catch (error) {
       if (stillCurrent() && !writeValue2(opened, null, "http"))
         stopTimer();
-      logPoll({ src: keySrc, key: true, http: httpOf(error), parse: "n/a", reason: "http" });
+      logPoll({
+        src: keySrc,
+        key: true,
+        http: httpOf(error),
+        parse: "n/a",
+        reason: "http"
+      });
       return;
     }
     let normalized;
@@ -3783,14 +4137,23 @@ function quota(limits, account) {
     const matches = source.filter((w) => w.windowDurationMins === minutes);
     if (matches.length !== 1)
       continue;
-    const { usedPercent: used, resetsAt: reset } = matches[0];
+    const {
+      usedPercent: used,
+      resetsAt: reset
+    } = matches[0];
     if (typeof used !== "number" || !Number.isFinite(used) || used < 0 || used > 100)
       continue;
     if (typeof reset !== "number" || !Number.isFinite(reset) || reset * 1000 <= Date.now())
       continue;
-    windows.push({ id, ratio: used / 100, resetAtMs: reset * 1000 });
+    windows.push({
+      id,
+      ratio: used / 100,
+      resetAtMs: reset * 1000
+    });
   }
-  return windows.length ? { windows } : undefined;
+  return windows.length ? {
+    windows
+  } : undefined;
 }
 function executable(pathValue = process.env.PATH ?? "") {
   for (const directory of pathValue.split(process.platform === "win32" ? ";" : ":")) {
@@ -3819,7 +4182,13 @@ function readCodex(signal, options = {}) {
   const command = options.command ?? executable();
   if (!command)
     return Promise.resolve(undefined);
-  const launch = options.command ? { command, args: options.args ?? ["app-server", "proxy"] } : process.platform === "win32" ? ownedProcess(command, ["app-server", "--stdio"]) : { command, args: ["app-server", "proxy"] };
+  const launch = options.command ? {
+    command,
+    args: options.args ?? ["app-server", "proxy"]
+  } : process.platform === "win32" ? ownedProcess(command, ["app-server", "--stdio"]) : {
+    command,
+    args: ["app-server", "proxy"]
+  };
   return new Promise((resolve) => {
     const child = spawn(launch.command, launch.args, {
       windowsHide: true,
@@ -3843,7 +4212,9 @@ function readCodex(signal, options = {}) {
     };
     const abort = () => finish();
     const timer = setTimeout(() => finish(), options.timeoutMs ?? 15000);
-    signal?.addEventListener("abort", abort, { once: true });
+    signal?.addEventListener("abort", abort, {
+      once: true
+    });
     child.on("error", () => finish());
     child.stdin.on("error", () => finish());
     child.on("close", (code) => {
@@ -3863,7 +4234,9 @@ function readCodex(signal, options = {}) {
         child.stdin.write(JSON.stringify(message) + `
 `);
     };
-    createInterface({ input: child.stdout }).on("line", (line) => {
+    createInterface({
+      input: child.stdout
+    }).on("line", (line) => {
       if (finishing)
         return;
       try {
@@ -3871,16 +4244,31 @@ function readCodex(signal, options = {}) {
         if (message.error)
           return finish();
         if (message.id === 0 && message.result) {
-          send({ method: "initialized", params: {} });
-          send({ id: 1, method: "account/rateLimits/read" });
-          send({ id: 2, method: "account/read", params: { refreshToken: false } });
+          send({
+            method: "initialized",
+            params: {}
+          });
+          send({
+            id: 1,
+            method: "account/rateLimits/read"
+          });
+          send({
+            id: 2,
+            method: "account/read",
+            params: {
+              refreshToken: false
+            }
+          });
         }
         if (message.id === 1)
           limits = message.result;
         if (message.id === 2)
           account = record(message.result).account;
         if (limits && account)
-          finish({ limits, account });
+          finish({
+            limits,
+            account
+          });
       } catch {
         finish();
       }
@@ -3888,13 +4276,25 @@ function readCodex(signal, options = {}) {
     if (signal?.aborted)
       finish();
     else
-      send({ id: 0, method: "initialize", params: {
-        clientInfo: { name: "flight_deck", version: "1.0.0" }
-      } });
+      send({
+        id: 0,
+        method: "initialize",
+        params: {
+          clientInfo: {
+            name: "flight_deck",
+            version: "1.0.0"
+          }
+        }
+      });
   });
 }
 function startCodexQuota(host, deps = {}) {
-  const opened = host.storage?.memory?.("flight-deck.codex-quota", { initial: { value: null, at: 0 } });
+  const opened = host.storage?.memory?.("flight-deck.codex-quota", {
+    initial: {
+      value: null,
+      at: 0
+    }
+  });
   if (!Array.isArray(opened) || typeof opened[1] !== "function")
     return;
   const [state, update] = opened;
@@ -3952,7 +4352,11 @@ function readFrame2(store) {
 function openStore3(storage) {
   let opened;
   try {
-    opened = storage.memory(TICKER_KEY, { initial: { frame: 0 } });
+    opened = storage.memory(TICKER_KEY, {
+      initial: {
+        frame: 0
+      }
+    });
   } catch {
     return;
   }
@@ -3963,7 +4367,10 @@ function openStore3(storage) {
     return;
   if (typeof update !== "function")
     return;
-  return { store, update };
+  return {
+    store,
+    update
+  };
 }
 function startTicker(host, intervalMs, isBusy = () => true) {
   if (!Number.isFinite(intervalMs) || intervalMs <= 0)
@@ -4024,14 +4431,23 @@ function createProjectTotals(context) {
       let cost = 0;
       for (const entry of scoped)
         cost += asCount2(asRecord2(entry)?.["cost"]) ?? 0;
-      const value = { cost, count: scoped.length };
-      projectCache = { projectID, at: Date.now(), value };
+      const value = {
+        cost,
+        count: scoped.length
+      };
+      projectCache = {
+        projectID,
+        at: Date.now(),
+        value
+      };
       return value;
     } catch {
       return;
     }
   };
-  return { projectTotals };
+  return {
+    projectTotals
+  };
 }
 
 // src/tui/session-elapsed.ts
@@ -4051,13 +4467,17 @@ function createActiveTime(reads, options) {
         entries.delete(id);
     }
   };
-  return function activeTimeMs(sessionID, now) {
+  return function activeTimeMs(sessionID, now, provided) {
     let entry = entries.get(sessionID);
     const fresh = entry === undefined || Number.isFinite(now) && now - entry.at >= cacheMs;
     if (fresh && Number.isFinite(now)) {
       let union = 0;
       try {
-        union = unionSpanMs(reads.spansOf(sessionID, now));
+        const source = provided ?? reads.spansOf(sessionID, now);
+        union = unionSpanMs(source.map((span) => span.live ? {
+          ...span,
+          end: now
+        } : span));
       } catch {
         union = 0;
       }
@@ -4067,7 +4487,11 @@ function createActiveTime(reads, options) {
       if (entry === undefined) {
         if (entries.size >= maxSessions)
           sweepForgotten();
-        entry = { union, at: now, high };
+        entry = {
+          union,
+          at: now,
+          high
+        };
         entries.set(sessionID, entry);
       } else {
         entry.union = union;
@@ -4101,7 +4525,10 @@ function createSessionReads(context) {
     input: 0,
     output: 0,
     reasoning: 0,
-    cache: { read: 0, write: 0 }
+    cache: {
+      read: 0,
+      write: 0
+    }
   });
   const readTokens = (source) => {
     const record = asRecord2(source);
@@ -4173,7 +4600,10 @@ function createSessionReads(context) {
         if (price === undefined)
           continue;
         const tier = asRecord2(asRecord2(row)?.["tier"]);
-        tiers.push({ size: asCount2(tier?.["size"]) ?? 0, price });
+        tiers.push({
+          size: asCount2(tier?.["size"]) ?? 0,
+          price
+        });
       }
       if (tiers.length === 0)
         continue;
@@ -4234,7 +4664,10 @@ function createSessionReads(context) {
     }
     if (counted === 0)
       return;
-    return { cost, kind: estimated ? "estimated" : "bounded" };
+    return {
+      cost,
+      kind: estimated ? "estimated" : "bounded"
+    };
   };
   const hostFamilyCost = (sessionID) => {
     try {
@@ -4327,9 +4760,19 @@ function createSessionReads(context) {
       };
     }
     if (visible > 0)
-      return { cost: visible, count, tokens, kind: "bounded" };
+      return {
+        cost: visible,
+        count,
+        tokens,
+        kind: "bounded"
+      };
     if (!complete)
-      return { cost: 0, count, tokens, kind: "bounded" };
+      return {
+        cost: 0,
+        count,
+        tokens,
+        kind: "bounded"
+      };
     let priced = 0;
     for (const id of members) {
       const record = recordOf(id);
@@ -4352,8 +4795,18 @@ function createSessionReads(context) {
         priced += catalogCost(readTokens(record.tokens), record.model);
     }
     if (priced > 0)
-      return { cost: priced, count, tokens, kind: "estimated" };
-    return { cost: 0, count, tokens, kind: "exact" };
+      return {
+        cost: priced,
+        count,
+        tokens,
+        kind: "estimated"
+      };
+    return {
+      cost: 0,
+      count,
+      tokens,
+      kind: "exact"
+    };
   };
   const contextUsage = (sessionID, model) => {
     const messages = messagesOf(sessionID);
@@ -4366,7 +4819,10 @@ function createSessionReads(context) {
       const used = input + (asCount2(cache?.read) ?? 0) + (asCount2(cache?.write) ?? 0);
       if (used === 0)
         return;
-      return { used, limit: contextLimit(model) };
+      return {
+        used,
+        limit: contextLimit(model)
+      };
     }
     return;
   };
@@ -4435,7 +4891,11 @@ function createSessionReads(context) {
       const action = typeof first?.["action"] === "string" ? first["action"] : undefined;
       const resources = Array.isArray(first?.["resources"]) ? first["resources"] : [];
       const resource = typeof resources[0] === "string" ? resources[0] : undefined;
-      return { count: requests.length, action, resource };
+      return {
+        count: requests.length,
+        action,
+        resource
+      };
     } catch {
       return;
     }
@@ -4490,7 +4950,7 @@ function createSessionReads(context) {
       return true;
     return status === undefined ? undefined : false;
   };
-  const spansOf = (sessionID, now) => {
+  const spansOf = (sessionID, _now) => {
     try {
       let live = false;
       try {
@@ -4515,14 +4975,15 @@ function createSessionReads(context) {
             continue;
           const completed = asCount2(stamp?.["completed"]);
           const streamed = asCount2(stamp?.["streamed"]);
-          const end = completed ?? (live ? now : streamed ?? created);
+          const end = completed ?? streamed ?? created;
           if (!Number.isFinite(end))
             continue;
           const output = asRecord2(message["tokens"])?.["output"];
           spans.push({
             key: turnKey(message["id"], created, completed, output, streamed),
             start: created,
-            end: Math.max(created, end)
+            end: Math.max(created, end),
+            live: completed === undefined && live
           });
         }
       }
@@ -4538,9 +4999,13 @@ function createSessionReads(context) {
       return false;
     }
   };
-  const activeTime = createActiveTime({ spansOf, knows });
-  const sessionElapsed = (sessionID, now = Date.now()) => activeTime(sessionID, now);
+  const activeTime = createActiveTime({
+    spansOf,
+    knows
+  });
+  const sessionElapsed = (sessionID, now = Date.now(), provided) => activeTime(sessionID, now, provided);
   return {
+    spansOf,
     messagesOf,
     treeTotals,
     sessionCost,
@@ -4558,7 +5023,7 @@ function createSessionReads(context) {
 }
 
 // src/tui/session-tps.ts
-function createTpsReader(context, live, scope = DEFAULT_TPS_SCOPE, realtime) {
+function createTpsReader(context, live, scope = DEFAULT_TPS_SCOPE, realtime, wantsAvg = true) {
   const TPS_CACHE_MS = 1000;
   let hostStamps;
   let tpsCache;
@@ -4568,7 +5033,12 @@ function createTpsReader(context, live, scope = DEFAULT_TPS_SCOPE, realtime) {
     try {
       messages = context.data.session.message.list(id) ?? [];
     } catch {
-      return { ok: false, assistant: 0, stamped: 0, settled: [] };
+      return {
+        ok: false,
+        assistant: 0,
+        stamped: 0,
+        settled: []
+      };
     }
     const settled = [];
     let assistant = 0;
@@ -4602,7 +5072,12 @@ function createTpsReader(context, live, scope = DEFAULT_TPS_SCOPE, realtime) {
       if (streamed !== undefined)
         settled.push(turn);
     }
-    return { ok: true, assistant, stamped, settled };
+    return {
+      ok: true,
+      assistant,
+      stamped,
+      settled
+    };
   };
   const familyIds = (sessionID) => {
     const ids = [sessionID];
@@ -4626,9 +5101,17 @@ function createTpsReader(context, live, scope = DEFAULT_TPS_SCOPE, realtime) {
       assistant += scan.assistant;
       stamped += scan.stamped;
       for (const span of scan.settled)
-        settled.push({ ...span, key: `${id} ${String(span.key)}` });
+        settled.push({
+          ...span,
+          key: `${id} ${String(span.key)}`
+        });
     }
-    return { ok, assistant, stamped, settled };
+    return {
+      ok,
+      assistant,
+      stamped,
+      settled
+    };
   };
   const recordGeneration = (session) => {
     const tokens = asRecord2(session?.tokens);
@@ -4646,13 +5129,32 @@ function createTpsReader(context, live, scope = DEFAULT_TPS_SCOPE, realtime) {
         ok = false;
       }
     }
-    return { ok, generation };
+    return {
+      ok,
+      generation
+    };
   };
-  const computeAvg = (sessionID, session) => {
+  const settledSpansOf = (sessionID) => {
+    const now = Date.now();
+    if (hostStamps === false)
+      return {
+        ok: true,
+        assistant: 0,
+        stamped: 0,
+        settled: []
+      };
+    return scope === "family" ? scanScope(familyIds(sessionID), now) : scanMessages(sessionID, now);
+  };
+  const computeAvg = (sessionID, session, provided) => {
     const time = asRecord2(session?.time);
     const created = asCount2(time?.["created"]);
     const now = Date.now();
-    const scan = hostStamps === false ? { ok: true, assistant: 0, stamped: 0, settled: [] } : scope === "family" ? scanScope(familyIds(sessionID), now) : scanMessages(sessionID, now);
+    const scan = provided ?? (hostStamps === false ? {
+      ok: true,
+      assistant: 0,
+      stamped: 0,
+      settled: []
+    } : scope === "family" ? scanScope(familyIds(sessionID), now) : scanMessages(sessionID, now));
     if (hostStamps === undefined) {
       if (scan.stamped > 0)
         hostStamps = true;
@@ -4681,7 +5183,7 @@ function createTpsReader(context, live, scope = DEFAULT_TPS_SCOPE, realtime) {
     }
     return genMs > 0 ? generation / (genMs / 1000) : undefined;
   };
-  const sessionTps = (sessionID, session) => {
+  const sessionTps = (sessionID, session, settled) => {
     const ids = scope === "family" ? familyIds(sessionID) : [sessionID];
     let rt = 0;
     try {
@@ -4695,25 +5197,48 @@ function createTpsReader(context, live, scope = DEFAULT_TPS_SCOPE, realtime) {
     } catch {
       ttft = undefined;
     }
+    if (!wantsAvg)
+      return {
+        rt,
+        avg: undefined,
+        ttft
+      };
     const cached = tpsCache;
     if (cached !== undefined && cached.sessionID === sessionID && Date.now() - cached.at < TPS_CACHE_MS) {
-      return { rt, avg: cached.avg, ttft };
+      return {
+        rt,
+        avg: cached.avg,
+        ttft
+      };
     }
-    const avg = computeAvg(sessionID, session);
-    tpsCache = { sessionID, at: Date.now(), avg };
-    return { rt, avg, ttft };
+    const avg = computeAvg(sessionID, session, settled);
+    tpsCache = {
+      sessionID,
+      at: Date.now(),
+      avg
+    };
+    return {
+      rt,
+      avg,
+      ttft
+    };
   };
-  return { sessionTps };
+  return {
+    sessionTps,
+    settledSpansOf
+  };
 }
 
 // src/tui/index.tsx
-import { jsx, jsxs } from "@opentui/solid/jsx-runtime";
 var observe = (..._reads) => {};
 var tui_default = Plugin.define({
   id: "oc-flight-deck",
   setup(context) {
     const file = loadConfigFile();
-    const { config, issues } = resolveConfig(mergeOptions(file.options, context.options));
+    const {
+      config,
+      issues
+    } = resolveConfig(mergeOptions(file.options, context.options));
     const rows = config.sidebar.enabled ? new Set(config.sidebar.rows.map(canonicalField)) : new Set;
     const wants = (name) => rows.has(name);
     if (file.issue !== undefined && file.source !== undefined) {
@@ -4734,19 +5259,33 @@ var tui_default = Plugin.define({
     const themedLine = (line, copyId) => {
       const style = railLineStyle(config.style, line);
       const lineFg = themeColor(style.color, context.theme);
-      const text = /* @__PURE__ */ jsx("text", {
-        fg: lineFg,
-        attributes: attributeMask(style.attributes) ?? 0,
-        wrapMode: line.field === "ses" ? "char" : undefined,
-        children: railLineSpans(line, style).map((span) => /* @__PURE__ */ jsx("span", {
-          style: { fg: themeColor(span.color, context.theme) },
-          children: span.text
-        }))
-      });
+      const text = (() => {
+        var _el$ = _$createElement("text");
+        _$setProp(_el$, "fg", lineFg);
+        _$insert(_el$, () => railLineSpans(line, style).map((span) => (() => {
+          var _el$2 = _$createElement("span");
+          _$insert(_el$2, () => span.text);
+          _$effect((_$p) => _$setProp(_el$2, "style", {
+            fg: themeColor(span.color, context.theme)
+          }, _$p));
+          return _el$2;
+        })()));
+        _$effect((_p$) => {
+          var _v$ = attributeMask(style.attributes) ?? 0, _v$2 = line.field === "ses" ? "char" : undefined;
+          _v$ !== _p$.e && (_p$.e = _$setProp(_el$, "attributes", _v$, _p$.e));
+          _v$2 !== _p$.t && (_p$.t = _$setProp(_el$, "wrapMode", _v$2, _p$.t));
+          return _p$;
+        }, {
+          e: undefined,
+          t: undefined
+        });
+        return _el$;
+      })();
       if (copyId === undefined)
         return text;
-      return /* @__PURE__ */ jsx("box", {
-        onMouseUp: () => {
+      return (() => {
+        var _el$3 = _$createElement("box");
+        _$setProp(_el$3, "onMouseUp", () => {
           (async () => {
             try {
               const result = await copyToClipboard(context.renderer, copyId);
@@ -4763,9 +5302,10 @@ var tui_default = Plugin.define({
               });
             } catch {}
           })();
-        },
-        children: text
-      });
+        });
+        _$insert(_el$3, text);
+        return _el$3;
+      })();
     };
     const reads = createSessionReads(context);
     const {
@@ -4783,8 +5323,12 @@ var tui_default = Plugin.define({
       pausedOf,
       busy
     } = reads;
-    const { projectTotals } = createProjectTotals(context);
-    const lifetimeTotals = createLifetimeTotals({ path: config.lifetimeTotalsPath });
+    const {
+      projectTotals
+    } = createProjectTotals(context);
+    const lifetimeTotals = createLifetimeTotals({
+      path: config.lifetimeTotalsPath
+    });
     const cautionThreshold = cautionThresholds(config.caution);
     const cautionsOf = (sessionID, now) => detectCautions({
       parts: recentParts(sessionID),
@@ -4795,9 +5339,12 @@ var tui_default = Plugin.define({
       lastMessageAt: lastActivity(sessionID),
       thresholds: cautionThreshold
     });
-    const { sessionTps } = createTpsReader(context, {
+    const {
+      sessionTps,
+      settledSpansOf
+    } = createTpsReader(context, {
       elapsedMsOf: (id, now) => sessionElapsed(id, now)
-    }, config.sidebar.tps.scope, realtime);
+    }, config.sidebar.tps.scope, realtime, config.sidebar.tps.display !== "rt");
     const sparkValues = (sessionID) => {
       const sizes = [];
       for (const entry of messagesOf(sessionID)) {
@@ -4823,7 +5370,10 @@ var tui_default = Plugin.define({
     const goBridge = wantGo ? startGoBridge(context) : undefined;
     const dexBridge = dexEnabled ? startCodexQuota(context) : undefined;
     const goPanelLayout = goOption === true ? undefined : typeof goOption === "object" && goOption !== null ? goOption : undefined;
-    const goLook = createGoLookReader({ hostOptions: context.options, initial: goPanelLayout });
+    const goLook = createGoLookReader({
+      hostOptions: context.options,
+      initial: goPanelLayout
+    });
     const announce = (sessionID) => {
       if (!config.caution.enabled)
         return;
@@ -4862,7 +5412,11 @@ var tui_default = Plugin.define({
         }
         const high = Math.max(live ?? 0, stored ?? 0);
         if (live !== undefined || stored !== undefined) {
-          lifetime = { cost: high, count: tree?.count ?? 0, kind: tree?.kind ?? "bounded" };
+          lifetime = {
+            cost: high,
+            count: tree?.count ?? 0,
+            kind: tree?.kind ?? "bounded"
+          };
         }
       }
       return {
@@ -4880,16 +5434,13 @@ var tui_default = Plugin.define({
         busy: isBusy,
         paused,
         perms: wants("perms") ? permsOf(sessionID) : undefined,
-        tps: wants("tps") ? sessionTps(sessionID, session) : undefined,
         spark: wants("spark") ? sparkValues(sessionID) : undefined,
-        elapsedMs: wants("elapsed") ? sessionElapsed(sessionID) : undefined,
         lastActionMs: wants("updated") ? lastActivity(sessionID) : undefined,
         turns,
         guard: bridge?.status,
         go: goBridge?.usage,
         dex: dexBridge?.value,
-        sessionId: wants("ses") ? sessionID : undefined,
-        frame: ticker?.frame ?? 0
+        sessionId: wants("ses") ? sessionID : undefined
       };
     };
     let watchedSession;
@@ -4921,18 +5472,27 @@ var tui_default = Plugin.define({
     if (config.sidebar.enabled) {
       releases.push(context.ui.slot({
         append: "sidebar.content",
-        render: ({ sessionID }) => {
+        render: (props) => {
+          const sessionID = props.sessionID;
           watchedSession = sessionID;
           bridge?.follow(sessionID);
-          observe(ticker?.frame, bridge?.status, goBridge?.usage);
-          const source = snapshot(sessionID);
-          const lines = railLines(config, source);
-          if (lines.length === 0)
-            return null;
-          return /* @__PURE__ */ jsx("box", {
-            flexDirection: "column",
-            children: lines.map((line) => themedLine(line, line.field === "ses" ? sessionID : undefined))
+          const source = createMemo(() => snapshot(sessionID));
+          const spans = wants("elapsed") ? createMemo(() => reads.spansOf(sessionID)) : undefined;
+          const settled = config.sidebar.tps.display !== "rt" ? createMemo(() => settledSpansOf(sessionID)) : undefined;
+          const lines = () => railLines(config, {
+            ...source(),
+            frame: ticker?.frame ?? 0,
+            caution: wants("caution") ? announce(sessionID) : undefined,
+            elapsedMs: wants("elapsed") ? sessionElapsed(sessionID, Date.now(), spans?.()) : undefined,
+            tps: wants("tps") ? sessionTps(sessionID, context.data.session.get(sessionID), settled?.()) : undefined
           });
+          observe(bridge?.status, goBridge?.usage);
+          return (() => {
+            var _el$4 = _$createElement("box");
+            _$setProp(_el$4, "flexDirection", "column");
+            _$insert(_el$4, () => lines().map((line) => themedLine(line, line.field === "ses" ? sessionID : undefined)));
+            return _el$4;
+          })();
         }
       }));
     }
@@ -4944,23 +5504,27 @@ var tui_default = Plugin.define({
           const goUsage = goBridge?.usage;
           const goReason = goBridge === undefined ? "no-bridge" : goBridge.reason ?? (goUsage === undefined ? "pending" : undefined);
           const panel = goPanelEnabled ? goPanelLines(goUsage, Date.now(), goLook.current(), frame ?? 0, goReason) : [];
-          return /* @__PURE__ */ jsxs("box", {
-            flexDirection: "column",
-            children: [
-              config.sidebar.footer.lines.map((text) => themedLine({ text })),
-              panel.map((line) => themedLine(line))
-            ]
-          });
+          return (() => {
+            var _el$5 = _$createElement("box");
+            _$setProp(_el$5, "flexDirection", "column");
+            _$insert(_el$5, () => config.sidebar.footer.lines.map((text) => themedLine({
+              text
+            })), null);
+            _$insert(_el$5, () => panel.map((line) => themedLine(line)), null);
+            return _el$5;
+          })();
         }
       }));
     }
     if (footer !== undefined) {
       releases.push(context.ui.slot({
         append: "prompt.footer.status",
-        render: () => /* @__PURE__ */ jsx("text", {
-          fg: themeColor("subdued", context.theme),
-          children: footer
-        })
+        render: () => (() => {
+          var _el$6 = _$createElement("text");
+          _$insert(_el$6, footer);
+          _$effect((_$p) => _$setProp(_el$6, "fg", themeColor("subdued", context.theme), _$p));
+          return _el$6;
+        })()
       }));
     }
     return () => {
