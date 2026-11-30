@@ -1665,6 +1665,8 @@ function createLifetimeTotals(options = {}) {
     },
     read: (file) => readFileSync(file, "utf8")
   };
+  const maxRoots = Math.max(1, options.maxRoots ?? 256);
+  const onEvict = options.onEvict;
   let cached;
   const storedValues = () => {
     let stamp;
@@ -1707,10 +1709,33 @@ function createLifetimeTotals(options = {}) {
       renameSync(temporary, path);
     } catch {}
   };
+  const touch = (id) => {
+    const value = held.get(id);
+    if (value === undefined)
+      return;
+    held.delete(id);
+    held.set(id, value);
+  };
+  const capToRecent = (drawn) => {
+    if (held.size <= maxRoots)
+      return;
+    for (const id of held.keys()) {
+      if (held.size <= maxRoots)
+        break;
+      if (id === drawn)
+        continue;
+      held.delete(id);
+      try {
+        onEvict?.(id);
+      } catch {}
+    }
+  };
   return {
     read(id) {
       const stored = storedValues()[id];
       const memory = held.get(id);
+      touch(id);
+      capToRecent(id);
       if (stored === undefined && memory === undefined)
         return;
       return Math.max(stored ?? 0, memory ?? 0);
@@ -1720,11 +1745,13 @@ function createLifetimeTotals(options = {}) {
         return;
       const values = storedValues();
       const previous = Math.max(held.get(id) ?? 0, values[id] ?? 0);
-      if (value <= previous)
-        return;
-      held.set(id, value);
-      values[id] = value;
-      writeAll(values);
+      touch(id);
+      if (value > previous) {
+        held.set(id, value);
+        values[id] = value;
+        writeAll(values);
+      }
+      capToRecent(id);
     }
   };
 }
