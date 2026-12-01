@@ -14,7 +14,8 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
-const STATE_FILE = process.env.OC_TALK_STATE_FILE || path.join(os.homedir(), '.local', 'state', 'opencode', 'service.json');
+const stateHome = process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state');
+const STATE_FILE = process.env.OC_TALK_STATE_FILE || path.join(stateHome, 'opencode', 'service.json');
 const AUTH_USER = 'opencode';
 const REQUEST_TIMEOUT_MS = 20000;
 // A response larger than this is refused, not buffered. A hostile or runaway

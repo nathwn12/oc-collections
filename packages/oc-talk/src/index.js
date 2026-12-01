@@ -321,17 +321,16 @@ function envelopeText(text, callerID, callerTitle) {
   );
 }
 
-// The messages a send produced, not the whole history. The baseline is the newest
-// id before the send; everything after it is new. The sender's own delivery is
-// removed by both the id it chose and the id the service echoed. Oldest first,
-// capped, with only the fields a reply reader needs.
-function replyRows(messages, baselineID, ownIDs) {
-  const asc = Array.isArray(messages) ? messages : [];
-  const at = baselineID ? asc.findIndex((m) => m && m.id === baselineID) : -1;
-  const fresh = at < 0 ? asc.slice() : asc.slice(at + 1);
-  return fresh
+// Newest-first page -> fresh rows after baseline, returned oldest-first, capped.
+// If baseline is not on the page, the whole page is newer; cap after filtering own ids.
+function replyRowsFromNewest(messages, baselineID, ownIDs) {
+  const desc = Array.isArray(messages) ? messages : [];
+  const at = baselineID ? desc.findIndex((m) => m && m.id === baselineID) : -1;
+  const freshDesc = at < 0 ? desc : desc.slice(0, at);
+  return freshDesc
     .filter((m) => m && !ownIDs.has(m.id))
-    .slice(-REPLY_LIMIT)
+    .slice(0, REPLY_LIMIT)
+    .reverse()
     .map((m) => ({ role: m.role || m.type, text: messageText(m) }));
 }
 
@@ -518,14 +517,15 @@ async function ensureTools(ctx) {
         if (signal && signal.aborted) return fail('cancelled', 'request cancelled');
         if (!t.ok) return fail(t.error, t.reason, t.candidates, t.truncated);
         // The sender's identity is resolved before the send so the peer has a reply
-        // target. A caller the host does not expose keeps the old bare-text shape.
+        // target. If the caller session cannot be resolved, keep its id so the peer
+        // can still reply; the envelope carries the id with an empty title.
         let callerID = context && typeof context.sessionID === 'string' && context.sessionID ? context.sessionID : '';
         let callerTitle = '';
         if (callerID) {
           const cg = await getSession(callerID, { signal });
           if (signal && signal.aborted) return fail('cancelled', 'request cancelled');
           if (cg.ok && cg.session && cg.session.id) callerTitle = cg.session.title || '';
-          else callerID = '';
+          else callerTitle = '';
         }
         // The baseline is read before the send: the turn boundary this call waits
         // for must be a message that did not exist when the message was sent.
@@ -595,9 +595,11 @@ async function ensureTools(ctx) {
             if (signal.aborted) {
               out.replyReadError = { code: context && context.signal && context.signal.aborted ? 'cancelled' : 'timeout', reason: 'message read did not complete within the wait deadline' };
             } else {
-              const got = await collectMessages(t.id, READ_MAX_LIMIT, 1, signal);
-              if (got.ok) out.messages = replyRows(got.messages, baseline, new Set([clientID, d.id].filter(Boolean)));
-              else out.replyReadError = { code: got.code || 'backend_error', reason: got.detail || 'read failed' };
+              const got = await runApi(['session.message.list', '--param', 'sessionID=' + t.id, '--param', 'limit=' + READ_MAX_LIMIT], { signal });
+              if (got.ok) {
+                const rows = Array.isArray(got.json.data) ? got.json.data : [];
+                out.messages = replyRowsFromNewest(rows, baseline, new Set([clientID, d.id].filter(Boolean)));
+              } else out.replyReadError = { code: got.code || 'backend_error', reason: got.detail || 'read failed' };
             }
           } finally {
             clearTimeout(waitTimer);
