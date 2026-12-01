@@ -49,7 +49,7 @@ test('a malformed manifest fails loudly instead of shipping an empty version', (
 
 test('the host plugin is a peer range, never a bundled runtime dependency', () => {
   const pkg = JSON.parse(fs.readFileSync(PKG, 'utf8'));
-  assert.equal(pkg.devDependencies && pkg.devDependencies['@opencode/plugin'], '2.3.2', 'the dev pin stays exact');
+  assert.equal(pkg.devDependencies && pkg.devDependencies['@opencode/plugin'], '2.4.2', 'the dev pin stays exact');
   assert.equal(pkg.dependencies && pkg.dependencies['@opencode/plugin'], undefined, 'no nested copy may be bundled');
   const peer = pkg.peerDependencies && pkg.peerDependencies['@opencode/plugin'];
   assert.ok(peer, 'the host requirement must be declared as a peer');
