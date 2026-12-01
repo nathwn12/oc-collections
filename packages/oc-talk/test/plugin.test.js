@@ -520,6 +520,34 @@ test('a caller with no session id keeps the bare text and reports from: null', a
   assert.equal(calls.filter((a) => a[0] === 'session.get').length, 1, 'only the target is looked up');
 });
 
+test('a caller lookup backend_unavailable keeps caller identity and reply target', async () => {
+  const mod = await load();
+  const calls = [];
+  mod.setApiRunner(async (args) => {
+    calls.push(args);
+    const [verb, target] = args;
+    if (verb === 'session.get') {
+      const id = args.find((a) => typeof a === 'string' && a.startsWith('sessionID='))?.slice('sessionID='.length);
+      if (id === 'ses_caller') return { ok: false, code: 'backend_unavailable', detail: 'state unreadable' };
+      return { ok: true, json: { data: { id: id || 'ses_a', title: 'active work' } } };
+    }
+    if (verb === 'post' && String(target).endsWith('/synthetic')) {
+      return { ok: true, json: { data: { id: 'msg_sent', sessionID: 'ses_a', type: 'synthetic' } } };
+    }
+    return { ok: true, json: { data: {} } };
+  });
+  const { ctx, added } = host();
+  await mod.default.setup(ctx);
+  const tool = added.find((t) => t.name === 'talk_send');
+  const out = JSON.parse((await tool.execute({ session: 'ses_a', text: 'hello' }, CALLER)).content);
+  assert.equal(out.error, undefined, JSON.stringify(out));
+  assert.equal(out.replyTo, 'ses_caller');
+  assert.deepEqual(out.from, { sessionID: 'ses_caller', title: '' });
+  const body = syntheticBody(calls);
+  assert.match(body.text, /^\[oc-talk\] from ses_caller ".*"\n/);
+  assert.ok(body.text.startsWith('[oc-talk] from ses_caller "'), 'envelope should carry caller id: ' + body.text);
+});
+
 test('an incoming envelope is not wrapped a second time', async () => {
   const { tool, calls } = await toolWith('talk_send');
   const text = envel('relayed body', 'ses_other', 'relay lane');
@@ -544,7 +572,11 @@ async function replyTool(history) {
     if (args.includes('limit=1')) {
       return { ok: true, json: { data: [{ id: posted ? 'msg_idle_new' : 'msg_before', type: 'idle' }] } };
     }
-    return { ok: true, json: { data: history, cursor: {} } };
+    const asc = args.includes('order=asc');
+    const limitArg = args.find((a) => typeof a === 'string' && a.startsWith('limit='));
+    const limit = limitArg ? Number(limitArg.slice('limit='.length)) : history.length;
+    const ordered = asc ? history.slice(0, limit) : history.slice(-limit).reverse();
+    return { ok: true, json: { data: ordered, cursor: {} } };
   });
   const { ctx, added } = host();
   await mod.default.setup(ctx);
@@ -577,6 +609,36 @@ test('a wait reply read is capped at twenty newest, still ascending', async () =
   assert.equal(out.messages[19].text, 'r24', 'the newest last: ascending');
 });
 
+test('wait reply reads newest page so a 150-message history keeps the reply', async () => {
+  const history = [];
+  for (let i = 0; i < 120; i++) history.push({ id: 'msg_old' + i, type: 'assistant', text: 'old ' + i });
+  history.push({ id: 'msg_before', type: 'idle' });
+  history.push({ id: 'msg_own', type: 'synthetic', text: 'our note' });
+  for (let i = 0; i < 28; i++) history.push({ id: 'msg_new' + i, type: 'assistant', text: 'new ' + i });
+  history.push({ id: 'msg_reply', type: 'assistant', text: 'the real reply' });
+  const tool = await replyTool(history);
+  const out = JSON.parse((await tool.execute({ session: 'ses_a', text: 'hello', wait: 30 }, CALLER)).content);
+  assert.equal(out.timedOut, false);
+  const texts = out.messages.map((m) => m.text);
+  assert.ok(texts.includes('the real reply'), 'reply missing: ' + JSON.stringify(texts));
+  assert.ok(!texts.some((t) => t.startsWith('old ')), 'old rows leaked: ' + JSON.stringify(texts));
+});
+
+
+test('wait reply with baseline off the newest page still returns twenty without the own message', async () => {
+  const history = [];
+  for (let i = 0; i < 150; i++) history.push({ id: 'msg_old' + i, type: 'assistant', text: 'old ' + i });
+  history.push({ id: 'msg_before', type: 'idle' });
+  for (let i = 0; i < 130; i++) history.push({ id: 'msg_new' + i, type: 'assistant', text: 'new ' + i });
+  history.push({ id: 'msg_own', type: 'synthetic', text: 'our own note' });
+  history.push({ id: 'msg_reply', type: 'assistant', text: 'the real reply' });
+  const tool = await replyTool(history);
+  const out = JSON.parse((await tool.execute({ session: 'ses_a', text: 'hello', wait: 30 }, CALLER)).content);
+  assert.equal(out.timedOut, false);
+  assert.equal(out.messages.length, 20, 'twenty fresh rows even when own message is in the top twenty: ' + JSON.stringify(out.messages.map((m) => m.text)));
+  assert.ok(!out.messages.some((m) => m.text === 'our own note'), 'own message must be filtered: ' + JSON.stringify(out.messages.map((m) => m.text)));
+  assert.equal(out.messages[19].text, 'the real reply', 'reply is the newest (last) row');
+});
 test('talk_inbox reads synthetic peer mail with its envelope', async () => {
   const mod = await load();
   const envelope = envel('please review the parser', 'ses_peer', 'parser lane');

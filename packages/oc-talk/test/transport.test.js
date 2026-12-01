@@ -271,3 +271,38 @@ test('a response past the byte cap is refused as backend_error, not buffered', a
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('serviceEndpoint resolves XDG_STATE_HOME like OpenCode and OC_TALK_STATE_FILE wins', async () => {
+  const emptyHome = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-talk-empty-home-'));
+  const xdg = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-talk-xdg-'));
+  const stateDir = path.join(xdg, 'opencode');
+  fs.mkdirSync(stateDir, { recursive: true });
+  const port = 43123;
+  fs.writeFileSync(path.join(stateDir, 'service.json'), JSON.stringify({ url: 'http://0.0.0.0:' + port, password: SECRET }));
+  const script = [
+    "import { pathToFileURL } from 'node:url';",
+    "const mod = await import(pathToFileURL(process.env.OC_TALK_TRANSPORT).href);",
+    "const ep = mod.serviceEndpoint();",
+    "process.stdout.write(JSON.stringify(ep));",
+  ].join('\n');
+  const env = { ...process.env, HOME: emptyHome, USERPROFILE: emptyHome, XDG_STATE_HOME: xdg, OC_TALK_TRANSPORT: TRANSPORT };
+  delete env.OC_TALK_STATE_FILE;
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', env });
+  assert.equal(child.error, undefined, 'child failed to start: ' + child.error);
+  assert.equal(child.status, 0, 'child exited badly:\n' + child.stdout + '\n' + child.stderr);
+  const ep = JSON.parse(child.stdout);
+  assert.equal(ep.error, undefined, 'XDG_STATE_HOME should resolve: ' + child.stdout);
+  assert.equal(ep.base, 'http://127.0.0.1:' + port);
+  assert.equal(ep.port, port);
+
+  const overrideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-talk-override-'));
+  const overrideFile = path.join(overrideDir, 'state.json');
+  const overridePort = 43124;
+  fs.writeFileSync(overrideFile, JSON.stringify({ url: 'http://0.0.0.0:' + overridePort, password: SECRET }));
+  const envOverride = { ...env, OC_TALK_STATE_FILE: overrideFile };
+  const child2 = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', env: envOverride });
+  assert.equal(child2.status, 0, 'override child exited badly:\n' + child2.stdout + '\n' + child2.stderr);
+  const ep2 = JSON.parse(child2.stdout);
+  assert.equal(ep2.error, undefined, 'OC_TALK_STATE_FILE should win: ' + child2.stdout);
+  assert.equal(ep2.port, overridePort);
+});
