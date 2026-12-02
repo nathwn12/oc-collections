@@ -1119,6 +1119,8 @@ function providerKeyOf(info) {
   if (settings === null || typeof settings !== "object")
     return;
   const apiKey = settings["apiKey"];
+  if (apiKey === "public")
+    return;
   return typeof apiKey === "string" && apiKey.length > 0 ? apiKey : undefined;
 }
 function unwrapOne(value) {
@@ -1137,18 +1139,18 @@ async function providerAttempt(provider, ms) {
   const get = collection["get"];
   const list = collection["list"];
   if (typeof get === "function") {
+    const settled = await Promise.all(GO_INTEGRATION_IDS.map((id) => settleCall(() => get.call(collection, id), ms)));
     let answered = false;
     let timedOut = false;
-    for (const id of GO_INTEGRATION_IDS) {
-      const settled = await settleCall(() => get.call(collection, id), ms);
-      if (!settled.ok) {
-        timedOut = timedOut || settled.timedOut;
+    for (const result of settled) {
+      if (!result.ok) {
+        timedOut = timedOut || result.timedOut;
         continue;
       }
       answered = true;
-      if (settled.value === undefined || settled.value === null)
+      if (result.value === undefined || result.value === null)
         continue;
-      const key = providerKeyOf(unwrapOne(settled.value));
+      const key = providerKeyOf(unwrapOne(result.value));
       if (key !== undefined)
         return {
           key,
@@ -1314,7 +1316,6 @@ function startGoBridge(host, deps, intervalMs = GO_POLL_MS) {
         src: "provider"
       };
     answered = answered || provider.answered;
-    connected = connected || provider.reason === "no-go-key";
     timedOut = timedOut || provider.reason === "timeout";
     if (answered)
       return {

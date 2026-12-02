@@ -46,8 +46,6 @@ import { normalizeGoUsage, type GoUsage, type GoWindow } from "./go-usage.js";
  *     all: the client was absent, its `list` was not a function, or it answered
  *     with something that was not a usable list. The key lookup never had a
  *     chance to run.
- *   * `"no-key"`    - a source answered, but held no usable `opencode-go`
- *     credential.
  *   * `"http"`      - a key was resolved and the usage request threw or came
  *     back non-OK.
  *   * `"parse"`     - the request succeeded but the body did not normalize into
@@ -543,13 +541,6 @@ function isActive(value: unknown): boolean {
   return Boolean(value);
 }
 
-/**
- * The Zen Go key among credential entries.
- *
- * The ACTIVE entry for the `opencode-go` integration always wins. A non-active
- * entry is a fallback ONLY when no entry is marked active. Among equally-active
- * entries the first usable one wins.
- */
 interface GoKeyMatch {
   readonly key?: string;
   readonly connected: boolean;
@@ -593,7 +584,6 @@ async function credentialAttempt(store: unknown, ms: number): Promise<KeyAttempt
     : { key: match.key, answered: true };
 }
 
-/** The `opencode-go` provider's own `settings.apiKey`, if it is there. */
 function providerKeyOf(info: unknown): string | undefined {
   if (info === null || typeof info !== "object") return undefined;
   const record = info as Record<string, unknown>;
@@ -607,6 +597,7 @@ function providerKeyOf(info: unknown): string | undefined {
   const settings = record["settings"];
   if (settings === null || typeof settings !== "object") return undefined;
   const apiKey = (settings as Record<string, unknown>)["apiKey"];
+  if (apiKey === "public") return undefined;
   return typeof apiKey === "string" && apiKey.length > 0 ? apiKey : undefined;
 }
 
@@ -617,13 +608,6 @@ function unwrapOne(value: unknown): unknown {
   return data !== null && typeof data === "object" && !Array.isArray(data) ? data : value;
 }
 
-/**
- * Ask the provider catalog for the `opencode-go` provider's resolved credential.
- *
- * The provider RPC does not redact, so the key may sit in `settings.apiKey`.
- * Either collection shape - `get(id)` or `list()` - is handled defensively, and
- * the call is guarded and timed like every other source. Never throws.
- */
 async function providerAttempt(provider: unknown, ms: number): Promise<KeyAttempt> {
   if (provider === null || typeof provider !== "object") return { reason: "no-client", answered: false };
   const collection = provider as Record<string, unknown>;
@@ -631,17 +615,19 @@ async function providerAttempt(provider: unknown, ms: number): Promise<KeyAttemp
   const list = collection["list"];
 
   if (typeof get === "function") {
+    const settled = await Promise.all(
+      GO_INTEGRATION_IDS.map((id) => settleCall(() => (get as (id: string) => unknown).call(collection, id), ms)),
+    );
     let answered = false;
     let timedOut = false;
-    for (const id of GO_INTEGRATION_IDS) {
-      const settled = await settleCall(() => (get as (id: string) => unknown).call(collection, id), ms);
-      if (!settled.ok) {
-        timedOut = timedOut || settled.timedOut;
+    for (const result of settled) {
+      if (!result.ok) {
+        timedOut = timedOut || result.timedOut;
         continue;
       }
       answered = true;
-      if (settled.value === undefined || settled.value === null) continue;
-      const key = providerKeyOf(unwrapOne(settled.value));
+      if (result.value === undefined || result.value === null) continue;
+      const key = providerKeyOf(unwrapOne(result.value));
       if (key !== undefined) return { key, answered: true };
     }
     if (answered) return { reason: "no-key", answered: true };
@@ -750,26 +736,6 @@ export function startGoBridge(
   const fetchJson = resolveFetchJson(deps);
   const credentialTimeoutMs = resolveCredentialTimeout(deps);
 
-  // The key source, in order: an injected override (`key`, then `resolveKey`),
-  // then the real sources - the host's own credential store (direct, then a
-  // context that wraps the client) and the provider catalog's unredacted
-  // `settings.apiKey`. Every source is guarded and timed, and the result names
-  // WHICH source produced the key (or why none did), so the blank panel is
-  // never silent and never lies. There is deliberately no environment fallback:
-  // the key comes only from OpenCode's own credential store.
-  // Deliberately renderer-side, not server-side: the TUI/CLI plugin page
-  // documents `context.client` as "the generated OpenCode client" but gives
-  // no credential-read example or credential-specific authorization; the
-  // documented server-side secret channel is `integration.connection.active`
-  // + `resolve`, exposed to the renderer through an RPC contract. The move
-  // stays unmade because one fact is unestablished: whether
-  // `resolve(active("opencode-go"))` yields the SAME key the Zen Go usage
-  // endpoint accepts. OpenCode's own provider plugin
-  // (`packages/core/src/plugin/provider/opencode.ts`, upstream) resolves only
-  // the `opencode` (Console OAuth) integration; the endpoint's accepted
-  // credential is undocumented, and the `settings.apiKey` source below has
-  // no documented server-side equivalent, so the move could silently lose
-  // the feature for installs whose key lives outside that connection.
   const readKey = async (): Promise<{ key?: string; src: GoKeySource; reason?: GoNoDataReason }> => {
     if (keyFn !== undefined) {
       try {
@@ -819,7 +785,6 @@ export function startGoBridge(
     const provider = await providerAttempt(providerSource, credentialTimeoutMs);
     if (provider.key !== undefined) return { key: provider.key, src: "provider" };
     answered = answered || provider.answered;
-    connected = connected || provider.reason === "no-go-key";
     timedOut = timedOut || provider.reason === "timeout";
 
     if (answered) return { src: "none", reason: connected ? "no-go-key" : "no-key" };
