@@ -30,6 +30,7 @@ interface HarnessOptions {
   readonly payloads?: { readonly A?: unknown; readonly B?: unknown };
   readonly gateA?: boolean;
   readonly failB?: boolean;
+  readonly provider?: unknown;
 }
 
 const KEYS = { A: "synthetic-key-a", B: "synthetic-key-b" } as const;
@@ -116,6 +117,7 @@ function harness(entries: readonly unknown[], options: HarnessOptions = {}) {
   });
   const handlers = new Map<string, ((event: unknown) => void)[]>();
   const bearers: string[] = [];
+  const urls: string[] = [];
   const entryFor = (which: "A" | "B" | null) =>
     which === null
       ? {}
@@ -144,7 +146,11 @@ function harness(entries: readonly unknown[], options: HarnessOptions = {}) {
           handlers.set(type, list.filter((entry) => entry !== handler));
         };
       },
-      location: { default: () => ({ directory }), vcs: { info: () => undefined } },
+      location: {
+        default: () => ({ directory }),
+        vcs: { info: () => undefined },
+        ...(options.provider === undefined ? {} : { provider: options.provider }),
+      },
       model: { list: () => [] },
       session: {
         get: () => undefined,
@@ -206,8 +212,9 @@ function harness(entries: readonly unknown[], options: HarnessOptions = {}) {
     intervals += 1;
     return savedSetInterval(handler, delay, ...args);
   }) as unknown as typeof setInterval;
-  globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     fetches += 1;
+    urls.push(String(input));
     const auth = (init?.headers as Record<string, string> | undefined)?.["Authorization"] ?? "";
     bearers.push(
       auth === `Bearer ${KEYS.A}`
@@ -247,6 +254,9 @@ function harness(entries: readonly unknown[], options: HarnessOptions = {}) {
     },
     get bearers(): readonly string[] {
       return bearers;
+    },
+    get urls(): readonly string[] {
+      return urls;
     },
     get intervals(): number {
       return intervals;
@@ -572,6 +582,7 @@ test("a service-account key under either proved integration id yields the live q
       const frame = await railFrame(sidebarClaim(bridge.claims));
       expect(frame).toContain(LIVE_ROW);
       expect(bridge.bearers).toEqual(["A"]);
+      expect(bridge.urls).toEqual(["https://opencode.ai/zen/go/v1/usage"]);
     } finally {
       bridge.cleanup();
     }
@@ -682,6 +693,26 @@ test("a switch reported under opencode triggers the same identity-safe repoll", 
     expect(frame).not.toContain(LIVE_ROW);
     expect(bridge.bearers).toEqual(["A", "B"]);
     expect(bridge.fetches).toBe(before + 1);
+  } finally {
+    bridge.cleanup();
+  }
+});
+
+test("the upstream public provider sentinel is never used as a Bearer key", async () => {
+  const bridge = harness([], {
+    provider: {
+      get: (id: string) =>
+        id === "opencode" ? { id: "opencode", settings: { apiKey: "public" } } : undefined,
+    },
+  });
+  try {
+    await Bun.sleep(40);
+    const frame = await railFrame(sidebarClaim(bridge.claims));
+    expect(frame).toContain("go        no-key");
+    expect(frame).not.toContain(ZERO_ROW);
+    expect(bridge.fetches).toBe(0);
+    expect(bridge.urls).toEqual([]);
+    expect(bridge.bearers).toEqual([]);
   } finally {
     bridge.cleanup();
   }
