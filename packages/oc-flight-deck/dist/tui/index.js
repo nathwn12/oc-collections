@@ -768,7 +768,7 @@ function goResetSuffix(window, nowMs) {
 var GO_KEY = "flight-deck.go";
 var GO_POLL_MS = 60000;
 var GO_USAGE_URL = "https://opencode.ai/zen/go/v1/usage";
-var GO_INTEGRATION_ID = "opencode-go";
+var GO_INTEGRATION_IDS = ["opencode", "opencode-go"];
 var GO_TIMEOUT_MS = 1e4;
 var GO_CREDENTIAL_TIMEOUT_MS = 6000;
 var GO_LOG_DIR = "opencode";
@@ -929,7 +929,7 @@ function readUsage(store) {
     return;
   }
 }
-var GO_NO_DATA_REASONS = ["no-client", "no-key", "http", "parse", "timeout", "pending"];
+var GO_NO_DATA_REASONS = ["no-client", "no-key", "no-go-key", "http", "parse", "timeout", "pending"];
 function readReason(store) {
   try {
     const reason = store?.reason;
@@ -1050,23 +1050,34 @@ function asList(value) {
 function isActive(value) {
   return Boolean(value);
 }
-function goKeyFromEntries(entries) {
+function goKeyMatchFromEntries(entries) {
   let fallback;
+  let connected = false;
   for (const entry of entries) {
     if (entry === null || typeof entry !== "object")
       continue;
     const record = entry;
-    if (record["integrationID"] !== GO_INTEGRATION_ID)
+    const id = record["integrationID"];
+    if (typeof id !== "string" || !GO_INTEGRATION_IDS.includes(id))
       continue;
+    connected = true;
     const key = keyOfValue(record["value"]);
     if (key === undefined)
       continue;
     if (isActive(record["active"]))
-      return key;
+      return {
+        key,
+        connected: true
+      };
     if (fallback === undefined)
-      fallback = key;
+      fallback = {
+        key,
+        connected: true
+      };
   }
-  return fallback;
+  return fallback ?? {
+    connected
+  };
 }
 async function credentialAttempt(store, ms) {
   const list = safeGet(store, "list");
@@ -1087,12 +1098,12 @@ async function credentialAttempt(store, ms) {
       reason: "no-client",
       answered: false
     };
-  const key = goKeyFromEntries(entries);
-  return key === undefined ? {
-    reason: "no-key",
+  const match = goKeyMatchFromEntries(entries);
+  return match.key === undefined ? {
+    reason: match.connected ? "no-go-key" : "no-key",
     answered: true
   } : {
-    key,
+    key: match.key,
     answered: true
   };
 }
@@ -1100,7 +1111,9 @@ function providerKeyOf(info) {
   if (info === null || typeof info !== "object")
     return;
   const record = info;
-  if (record["id"] !== GO_INTEGRATION_ID && record["integrationID"] !== GO_INTEGRATION_ID)
+  const id = record["id"];
+  const integrationID = record["integrationID"];
+  if (!(typeof id === "string" && GO_INTEGRATION_IDS.includes(id)) && !(typeof integrationID === "string" && GO_INTEGRATION_IDS.includes(integrationID)))
     return;
   const settings = record["settings"];
   if (settings === null || typeof settings !== "object")
@@ -1124,24 +1137,32 @@ async function providerAttempt(provider, ms) {
   const get = collection["get"];
   const list = collection["list"];
   if (typeof get === "function") {
-    const settled = await settleCall(() => get.call(collection, GO_INTEGRATION_ID), ms);
-    if (!settled.ok)
-      return {
-        reason: settled.timedOut ? "timeout" : "no-client",
-        answered: false
-      };
-    if (settled.value === undefined || settled.value === null)
+    let answered = false;
+    let timedOut = false;
+    for (const id of GO_INTEGRATION_IDS) {
+      const settled = await settleCall(() => get.call(collection, id), ms);
+      if (!settled.ok) {
+        timedOut = timedOut || settled.timedOut;
+        continue;
+      }
+      answered = true;
+      if (settled.value === undefined || settled.value === null)
+        continue;
+      const key = providerKeyOf(unwrapOne(settled.value));
+      if (key !== undefined)
+        return {
+          key,
+          answered: true
+        };
+    }
+    if (answered)
       return {
         reason: "no-key",
         answered: true
       };
-    const key = providerKeyOf(unwrapOne(settled.value));
-    return key === undefined ? {
-      reason: "no-key",
-      answered: true
-    } : {
-      key,
-      answered: true
+    return {
+      reason: timedOut ? "timeout" : "no-client",
+      answered: false
     };
   }
   if (typeof list === "function") {
@@ -1157,19 +1178,16 @@ async function providerAttempt(provider, ms) {
         reason: "no-client",
         answered: false
       };
-    let key;
     for (const entry of entries) {
       const candidate = providerKeyOf(entry);
-      if (candidate !== undefined) {
-        key = candidate;
-        break;
-      }
+      if (candidate !== undefined)
+        return {
+          key: candidate,
+          answered: true
+        };
     }
-    return key === undefined ? {
+    return {
       reason: "no-key",
-      answered: true
-    } : {
-      key,
       answered: true
     };
   }
@@ -1270,6 +1288,7 @@ function startGoBridge(host, deps, intervalMs = GO_POLL_MS) {
     const providerSource = safeGet(safeGet(safeGet(host, "data"), "location"), "provider");
     let answered = false;
     let timedOut = false;
+    let connected = false;
     const direct = await credentialAttempt(directStore, credentialTimeoutMs);
     if (direct.key !== undefined)
       return {
@@ -1277,6 +1296,7 @@ function startGoBridge(host, deps, intervalMs = GO_POLL_MS) {
         src: "credential"
       };
     answered = answered || direct.answered;
+    connected = connected || direct.reason === "no-go-key";
     timedOut = timedOut || direct.reason === "timeout";
     const wrapped = await credentialAttempt(wrappedStore, credentialTimeoutMs);
     if (wrapped.key !== undefined)
@@ -1285,6 +1305,7 @@ function startGoBridge(host, deps, intervalMs = GO_POLL_MS) {
         src: "credential"
       };
     answered = answered || wrapped.answered;
+    connected = connected || wrapped.reason === "no-go-key";
     timedOut = timedOut || wrapped.reason === "timeout";
     const provider = await providerAttempt(providerSource, credentialTimeoutMs);
     if (provider.key !== undefined)
@@ -1293,11 +1314,12 @@ function startGoBridge(host, deps, intervalMs = GO_POLL_MS) {
         src: "provider"
       };
     answered = answered || provider.answered;
+    connected = connected || provider.reason === "no-go-key";
     timedOut = timedOut || provider.reason === "timeout";
     if (answered)
       return {
         src: "none",
-        reason: "no-key"
+        reason: connected ? "no-go-key" : "no-key"
       };
     return {
       src: "none",
@@ -1398,7 +1420,8 @@ function startGoBridge(host, deps, intervalMs = GO_POLL_MS) {
   if (typeof on === "function") {
     try {
       const stop = on.call(data, "credential.switched", (event) => {
-        if (safeGet(safeGet(event, "data"), "integrationID") !== GO_INTEGRATION_ID)
+        const switchedID = safeGet(safeGet(event, "data"), "integrationID");
+        if (typeof switchedID !== "string" || !GO_INTEGRATION_IDS.includes(switchedID))
           return;
         generation += 1;
         scheduleSwitchPoll();
