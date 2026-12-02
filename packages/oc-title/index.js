@@ -3,6 +3,7 @@
 import { normalizeTitle, stateOf } from "./title.js";
 import { STATE_FOR, sessionIDOf, seqOf, deriveState, isChild } from "./state.js";
 import { createWriter, counters } from "./write.js";
+import { LifecycleRpc, makeLifecycleHandler } from "./rpc.js";
 import { scopeFromMessage, newestUserMessage } from "./refresh.js";
 
 const CLEANUP_TIMEOUT_MS = 2000; // One cap for the sweep wait and the writer flush.
@@ -34,6 +35,24 @@ export default {
     const o = ctx.options ?? {};
     const options = { ...(Number.isFinite(o.maxLength) && { maxLength: o.maxLength }), ...(typeof o.fallbackTitle === "string" && { fallbackTitle: o.fallbackTitle }) };
     const writer = createWriter(ctx, { options, trace });
+
+    let rpcRegistration = null;
+    let rpcPending = null;
+    let rpcDisposal = null;
+    let cleanupStarted = false;
+    const disposeRpc = () => {
+      if (rpcDisposal) return rpcDisposal;
+      const registration = rpcRegistration;
+      if (!registration || typeof registration.dispose !== "function") return Promise.resolve();
+      rpcDisposal = Promise.resolve().then(() => registration.dispose()).catch(() => {});
+      return rpcDisposal;
+    };
+    if (ctx.rpc && typeof ctx.rpc.register === "function") {
+      rpcPending = Promise.resolve(ctx.rpc.register(LifecycleRpc, makeLifecycleHandler(writer))).then(
+        (registration) => { rpcRegistration = registration; if (cleanupStarted) void disposeRpc(); },
+        (err) => { counters.failures++; trace(`rpc register failed: ${err?.message ?? err}`); },
+      );
+    }
 
     // Explicit scope refresh: a small tool that rewrites only the scope text of a
     // title this plugin already stamped. The writer owns every guard and ordering.
@@ -122,9 +141,12 @@ export default {
     trace("subscribed");
 
     return async () => { // Abort, let the sweep stop enqueueing, then drain writes; both capped.
+      cleanupStarted = true;
       controller.abort();
       try { await withTimeout(sweep, CLEANUP_TIMEOUT_MS); } catch {}
       try { await writer.flush(CLEANUP_TIMEOUT_MS); } catch {}
+      if (rpcPending) { try { await withTimeout(rpcPending, CLEANUP_TIMEOUT_MS); } catch {} }
+      await disposeRpc();
     };
   },
 };

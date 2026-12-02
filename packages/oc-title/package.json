@@ -26,10 +26,15 @@
     ".": {
       "import": "./index.js",
       "default": "./index.js"
+    },
+    "./rpc": {
+      "import": "./rpc.js",
+      "default": "./rpc.js"
     }
   },
   "files": [
     "index.js",
+    "rpc.js",
     "refresh.js",
     "state.js",
     "title.js",
