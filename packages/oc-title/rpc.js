@@ -1,13 +1,12 @@
 // The lifecycle-prefix RPC: a non-conversation channel owned by oc-title.
 
 import { Rpc } from "@opencode/plugin/rpc";
-import { STATES } from "./title.js";
 
 export const LIFECYCLE_RPC_ID = "oc-title";
 export const LIFECYCLE_METHOD = "stampLifecycle";
 
 const sessionSchema = { type: "string", minLength: 1 };
-const stateSchema = { type: "string", enum: STATES };
+const stateSchema = { type: "string", enum: ["closed"] };
 const sessionOnly = {
   type: "object",
   properties: { session: sessionSchema },
@@ -88,7 +87,7 @@ export function makeLifecycleHandler(writer) {
       if (!id) return fail("no_record", "no session id");
       const caller = callerSessionID(context);
       if (caller && caller !== id) return fail("forbidden", "caller session does not match target session");
-      if (!STATES.includes(state)) return fail("invalid_state", "invalid lifecycle state");
+      if (state !== "closed") return fail("invalid_state", "only closing a title is accepted");
       const outcome = await writer.stamp(id, state);
       if (outcome !== "stamped" && outcome !== "unchanged") return fail(ERROR_FOR[outcome] || "failed", "lifecycle stamp not applied: " + outcome);
       return { ok: true, sessionID: id, state, prefixOwner: "oc-title" };

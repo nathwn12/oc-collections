@@ -37,9 +37,19 @@ export default {
     const writer = createWriter(ctx, { options, trace });
 
     let rpcRegistration = null;
+    let rpcPending = null;
+    let rpcDisposal = null;
+    let cleanupStarted = false;
+    const disposeRpc = () => {
+      if (rpcDisposal) return rpcDisposal;
+      const registration = rpcRegistration;
+      if (!registration || typeof registration.dispose !== "function") return Promise.resolve();
+      rpcDisposal = Promise.resolve().then(() => registration.dispose()).catch(() => {});
+      return rpcDisposal;
+    };
     if (ctx.rpc && typeof ctx.rpc.register === "function") {
-      void Promise.resolve(ctx.rpc.register(LifecycleRpc, makeLifecycleHandler(writer))).then(
-        (registration) => { rpcRegistration = registration; },
+      rpcPending = Promise.resolve(ctx.rpc.register(LifecycleRpc, makeLifecycleHandler(writer))).then(
+        (registration) => { rpcRegistration = registration; if (cleanupStarted) void disposeRpc(); },
         (err) => { counters.failures++; trace(`rpc register failed: ${err?.message ?? err}`); },
       );
     }
@@ -131,12 +141,12 @@ export default {
     trace("subscribed");
 
     return async () => { // Abort, let the sweep stop enqueueing, then drain writes; both capped.
+      cleanupStarted = true;
       controller.abort();
       try { await withTimeout(sweep, CLEANUP_TIMEOUT_MS); } catch {}
       try { await writer.flush(CLEANUP_TIMEOUT_MS); } catch {}
-      if (rpcRegistration && typeof rpcRegistration.dispose === "function") {
-        try { await rpcRegistration.dispose(); } catch {}
-      }
+      if (rpcPending) { try { await withTimeout(rpcPending, CLEANUP_TIMEOUT_MS); } catch {} }
+      await disposeRpc();
     };
   },
 };

@@ -73,9 +73,11 @@ export function createWriter(ctx, { options = {}, trace = () => {} } = {}) {
       }
       const child = isChild(rec);
       const effective = isArchived(rec) ? "closed" : target;
-      const next = normalizeTitle(rec.title, child ? null : effective, options);
       const old = rec.metadata && typeof rec.metadata === "object" ? rec.metadata : {};
-      if (old["oc-title"] && typeof old["oc-title"] === "object" && bodyOf(rec.title) !== bodyOf(rec.title).toLowerCase()) return skip(id, "manual rename");
+      const stamped = !!(old["oc-title"] && typeof old["oc-title"] === "object");
+      if (stamped && bodyOf(rec.title) !== bodyOf(rec.title).toLowerCase()) return skip(id, "manual rename");
+      if (stamped && !child && stateOf(rec.title) === effective && old["oc-title"].state === effective) return skip(id, "unchanged");
+      const next = stamped && !child ? stampPrefix(rec.title, effective) : normalizeTitle(rec.title, child ? null : effective, options);
       const metadata = { ...old, "oc-title": { state: effective, at: Date.now() } };
       const titleChanged = rec.title !== next;
       if (!titleChanged && old["oc-title"]?.state === effective) return skip(id, "unchanged");

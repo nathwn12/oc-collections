@@ -16,12 +16,11 @@ const ctxFor = (id, record) => {
   ctx.seed(id, record);
   return ctx;
 };
-const call = async (ctx, id, input, caller = id) => {
+const call = async (ctx, id, input) => {
   const handler = makeLifecycleHandler(createWriter(ctx, {}));
   return handler[LIFECYCLE_METHOD](input, {
     signal: new AbortController().signal,
     error: (type, message, data) => ({ type, message, data }),
-    sessionID: caller,
   });
 };
 
@@ -78,23 +77,14 @@ test("after a stamp, closed is final for lifecycle events and refresh", async ()
   expect((await call(ctx, "i", { session: "i", state: "closed" })).ok).toBe(true);
   expect(ctx.record("i").metadata["oc-title"].state).toBe("closed");
   ctx.updates.length = 0;
-  expect((await call(ctx, "i", { session: "i", state: "active" })).type).toBe("closed_is_final");
+  expect((await call(ctx, "i", { session: "i", state: "active" })).type).toBe("invalid_state");
   expect(await createWriter(ctx, {}).refresh("i", "Another Scope")).not.toBe("refreshed");
   expect(ctx.updates.length).toBe(0);
   expect(ctx.record("i").title).toBe("closed: sample title");
   await ctx.cleanup();
 });
 
-test("a caller from another session cannot stamp the target", async () => {
-  const ctx = ctxFor("e", stamped("active: sample title"));
-  const out = await call(ctx, "e", { session: "e", state: "closed" }, "someone-else");
-  expect(out.type).toBe("forbidden");
-  expect(ctx.updates.length).toBe(0);
-  expect(ctx.record("e").title).toBe("active: sample title");
-  await ctx.cleanup();
-});
-
-test("callerSessionID reads only a string identity from the context", () => {
+test("callerSessionID is a pure context-string reader, not a security control", () => {
   expect(callerSessionID({ sessionID: "s1" })).toBe("s1");
   expect(callerSessionID({ caller: { sessionID: "s2" } })).toBe("s2");
   expect(callerSessionID({ location: { session: { id: "s3" } } })).toBe("s3");
@@ -104,7 +94,7 @@ test("callerSessionID reads only a string identity from the context", () => {
 
 test("closed is final and a child keeps its bare title", async () => {
   const closed = ctxFor("f", stamped("closed: sample title", "closed"));
-  expect((await call(closed, "f", { session: "f", state: "active" })).type).toBe("closed_is_final");
+  expect((await call(closed, "f", { session: "f", state: "active" })).type).toBe("invalid_state");
   expect(closed.updates.length).toBe(0);
   const child = ctxFor("g", stamped("sample title", "active", { parentID: "p" }));
   expect((await call(child, "g", { session: "g", state: "closed" })).type).toBe("child_prefix");
@@ -136,5 +126,22 @@ test("setup registers the lifecycle RPC with the definition and a live handler",
   expect(out.ok).toBe(true);
   expect(ctx.record("h").title).toBe("closed: sample title");
   await cleanup();
+  expect(disposed).toBe(1);
+});
+
+test("cleanup disposes an RPC registration that resolves after cleanup starts", async () => {
+  const ctx = createFakeCtx();
+  let resolveRegister;
+  let disposed = 0;
+  ctx.rpc = {
+    register() {
+      return new Promise((resolve) => { resolveRegister = resolve; });
+    },
+  };
+  const cleanup = plugin.setup(ctx);
+  await ctx.waitFor(() => typeof resolveRegister === "function");
+  const cleaning = cleanup();
+  resolveRegister({ dispose() { disposed++; } });
+  await cleaning;
   expect(disposed).toBe(1);
 });

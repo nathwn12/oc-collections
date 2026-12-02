@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- A `stampLifecycle` plugin RPC replaces only the leading lifecycle prefix on a session oc-title already stamped. It preserves the body byte-for-byte and returns a soft hint only in the RPC response. Access rests on OpenCode's existing authenticated RPC route plus an explicit validated target session and reserved-prefix-only mutation: there is no caller-session binding. An optional identity field, when the host supplies one, is checked but is not a security guarantee.
+- A `stampLifecycle` plugin RPC replaces only the leading lifecycle prefix on a session oc-title already stamped and accepts only `state: "closed"`. It preserves the body byte-for-byte and returns a soft hint only in the RPC response. Access rests on OpenCode's existing authenticated RPC route plus an explicit validated target session and reserved-prefix-only mutation: there is no caller-session binding. An optional identity field, when the host supplies one, is checked but is not a security guarantee.
 - First public release: session titles carry their state as `active:`, `parked:` or `closed:`, with a `oc_title_refresh` tool that rewrites only the scope of a title this plugin already stamped.
 
 ### Roadmap
