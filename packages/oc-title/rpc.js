@@ -1,7 +1,5 @@
 // The lifecycle-prefix RPC: a non-conversation channel owned by oc-title.
 
-import { Rpc } from "@opencode/plugin/rpc";
-
 export const LIFECYCLE_RPC_ID = "oc-title";
 export const LIFECYCLE_METHOD = "stampLifecycle";
 
@@ -14,7 +12,17 @@ const sessionOnly = {
   additionalProperties: false,
 };
 
-export const LifecycleRpc = Rpc.define({
+// defineRpc: the host helper's only runtime behaviour is this reserved name guard.
+export function defineRpc(definition) {
+  for (const method of Object.values(definition.methods || {})) {
+    for (const name of Object.keys(method.errors || {})) {
+      if (name.startsWith("rpc.")) throw new Error('RPC error names starting with "rpc." are reserved: ' + name);
+    }
+  }
+  return definition;
+}
+
+export const LifecycleRpc = defineRpc({
   id: LIFECYCLE_RPC_ID,
   methods: {
     [LIFECYCLE_METHOD]: {
