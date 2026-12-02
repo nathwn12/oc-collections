@@ -41,3 +41,13 @@ export function normalizeTitle(title, state, { fallbackTitle = "untitled session
   const body = (cleanBody(title, maxLength) || fallbackTitle).toLowerCase();
   return state == null ? body : `${state}: ${body}`;
 }
+
+// stampPrefix: replace every leading state prefix and leave the rest of the
+// title byte-for-byte alone. Used by the RPC so a body is never rewritten.
+export function stampPrefix(title, state) {
+  if (!STATES.includes(state)) return null;
+  let rest = typeof title === "string" ? title : "";
+  let match;
+  while ((match = PREFIX.exec(rest))) rest = rest.slice(match[0].length);
+  return `${state}: ${rest}`;
+}

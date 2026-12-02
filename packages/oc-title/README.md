@@ -46,6 +46,10 @@ Synthetic, steered or tool-only sessions have no user request to read: pass the
 `scope` argument explicitly to refresh those. No scope is invented from a note
 or summary.
 
+## Lifecycle RPC
+
+`stampLifecycle` is registered on the plugin RPC channel (`POST /api/rpc/oc-title/stampLifecycle`). It replaces only the leading lifecycle prefix of a session oc-title already stamped, leaves the rest of the title byte-for-byte, and preserves a manual rename's body byte-for-byte and refuses a child title. Access rests on OpenCode's existing authenticated RPC route plus an explicit validated target session and reserved-prefix-only mutation: there is no caller-session binding over HTTP. An optional identity field, when the host supplies one, is checked but is not a security guarantee. The HTTP response carries only a soft hint (`ok`, `sessionID`, `state`, `prefixOwner`): it is never a message, a tool result or a title suffix. The authoritative title is read back from the session itself.
+
 ## Events
 
 Any other session.* event is a catch-up: it stamps only a session that has no `oc-title` metadata yet, and it never reopens a title that already reads closed.

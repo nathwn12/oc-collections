@@ -1,6 +1,6 @@
 // The only ctx-touching module: serialized, guarded title writes.
 
-import { normalizeTitle, stateOf, bodyOf, STATES } from "./title.js";
+import { normalizeTitle, stateOf, bodyOf, stampPrefix, STATES } from "./title.js";
 import { isChild, isArchived, deriveState } from "./state.js";
 
 export const counters = { events: 0, writes: 0, skips: 0, failures: 0 }; // Shared health counters.
@@ -139,6 +139,35 @@ export function createWriter(ctx, { options = {}, trace = () => {} } = {}) {
     return enqueueRun(id, () => applyRefresh(id, scope));
   }
 
+  async function applyStamp(id, state) { // RPC: replace only the leading lifecycle prefix.
+    try {
+      const rec = await readRecord(id);
+      if (!rec) return skip(id, "no record");
+      if (typeof rec.title !== "string") return skip(id, "no title");
+      const old = rec.metadata && typeof rec.metadata === "object" ? rec.metadata : {};
+      const meta = old["oc-title"];
+      if (!meta || typeof meta !== "object") return skip(id, "not stamped");
+      if (isChild(rec)) return skip(id, "child has no lifecycle prefix");
+      const closed = stateOf(rec.title) === "closed" || meta.state === "closed" || isArchived(rec);
+      if (closed && state !== "closed") return skip(id, "closed is final");
+      const next = stampPrefix(rec.title, state);
+      if (rec.title === next) return "unchanged";
+      await ctx.session.update({ sessionID: id, title: next, metadata: { ...old, "oc-title": { state, at: Date.now() } } });
+      counters.writes++;
+      trace("stamp " + id + ": " + next);
+      return "stamped";
+    } catch (err) {
+      counters.failures++;
+      trace("stamp fail " + id + ": " + (err?.message ?? err));
+      return "failed";
+    }
+  }
+
+  // stamp: the only lifecycle-prefix writer, serialized with every other write.
+  function stamp(id, state) {
+    return enqueueRun(id, () => applyStamp(id, state));
+  }
+
   async function flush(timeoutMs = 2000) { // Await in-flight writes, capped by a timeout.
     const pending = Promise.allSettled([...chains.values()]);
     if (!(timeoutMs > 0)) return void (await pending);
@@ -148,5 +177,5 @@ export function createWriter(ctx, { options = {}, trace = () => {} } = {}) {
     clearTimeout(timer);
   }
 
-  return { enqueue, refresh, flush, get appliedSize() { return applied.size; } }; // appliedSize: test seam
+  return { enqueue, refresh, stamp, flush, get appliedSize() { return applied.size; } }; // appliedSize: test seam
 }

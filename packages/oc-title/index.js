@@ -3,6 +3,7 @@
 import { normalizeTitle, stateOf } from "./title.js";
 import { STATE_FOR, sessionIDOf, seqOf, deriveState, isChild } from "./state.js";
 import { createWriter, counters } from "./write.js";
+import { LifecycleRpc, makeLifecycleHandler } from "./rpc.js";
 import { scopeFromMessage, newestUserMessage } from "./refresh.js";
 
 const CLEANUP_TIMEOUT_MS = 2000; // One cap for the sweep wait and the writer flush.
@@ -34,6 +35,14 @@ export default {
     const o = ctx.options ?? {};
     const options = { ...(Number.isFinite(o.maxLength) && { maxLength: o.maxLength }), ...(typeof o.fallbackTitle === "string" && { fallbackTitle: o.fallbackTitle }) };
     const writer = createWriter(ctx, { options, trace });
+
+    let rpcRegistration = null;
+    if (ctx.rpc && typeof ctx.rpc.register === "function") {
+      void Promise.resolve(ctx.rpc.register(LifecycleRpc, makeLifecycleHandler(writer))).then(
+        (registration) => { rpcRegistration = registration; },
+        (err) => { counters.failures++; trace(`rpc register failed: ${err?.message ?? err}`); },
+      );
+    }
 
     // Explicit scope refresh: a small tool that rewrites only the scope text of a
     // title this plugin already stamped. The writer owns every guard and ordering.
@@ -125,6 +134,9 @@ export default {
       controller.abort();
       try { await withTimeout(sweep, CLEANUP_TIMEOUT_MS); } catch {}
       try { await writer.flush(CLEANUP_TIMEOUT_MS); } catch {}
+      if (rpcRegistration && typeof rpcRegistration.dispose === "function") {
+        try { await rpcRegistration.dispose(); } catch {}
+      }
     };
   },
 };
