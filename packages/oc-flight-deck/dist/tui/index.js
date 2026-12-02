@@ -569,6 +569,11 @@ function asRecord2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value : undefined;
 }
 
+// src/tui/go.ts
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+
 // src/tui/go-usage.ts
 var WINDOW_ORDER = ["5h", "1w", "1m"];
 function asFiniteNumber(value) {
@@ -759,6 +764,674 @@ function goResetSuffix(window, nowMs) {
   return ` \xB7 ${formatRemaining(remaining)}`;
 }
 
+// src/tui/go.ts
+var GO_KEY = "flight-deck.go";
+var GO_POLL_MS = 60000;
+var GO_USAGE_URL = "https://opencode.ai/zen/go/v1/usage";
+var GO_INTEGRATION_ID = "opencode-go";
+var GO_TIMEOUT_MS = 1e4;
+var GO_CREDENTIAL_TIMEOUT_MS = 6000;
+var GO_LOG_DIR = "opencode";
+var GO_LOG_FILE = "flight-deck-go.log";
+var GO_LOG_ENV = "FLIGHT_DECK_GO_LOG";
+function goLogEnabled() {
+  try {
+    return process.env[GO_LOG_ENV] === "1";
+  } catch {
+    return false;
+  }
+}
+var GO_LOG_MAX_LINES = 200;
+async function defaultFetchJson(url, init) {
+  const response = await fetch(url, init);
+  if (!response.ok) {
+    const error = new Error(`go usage: HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  return response.json();
+}
+function openStore(storage) {
+  let opened;
+  try {
+    opened = storage.memory(GO_KEY, {
+      initial: {
+        value: null,
+        reason: null
+      }
+    });
+  } catch {
+    return;
+  }
+  if (!Array.isArray(opened) || opened.length < 2)
+    return;
+  const [store, update] = opened;
+  if (store === null || typeof store !== "object")
+    return;
+  if (typeof update !== "function")
+    return;
+  return {
+    store,
+    update
+  };
+}
+var GO_WINDOW_ORDER = ["5h", "1w", "1m"];
+function asStoredNumber(value) {
+  try {
+    return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+  } catch {
+    return;
+  }
+}
+function asStoredWindow(entry, seen) {
+  try {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry))
+      return;
+    const record = entry;
+    let id;
+    let ratioRaw;
+    let usedRaw;
+    let limitRaw;
+    let resetRaw;
+    let statusRaw;
+    try {
+      id = record["id"];
+    } catch {
+      return;
+    }
+    if (id !== "5h" && id !== "1w" && id !== "1m")
+      return;
+    if (seen.has(id))
+      return;
+    try {
+      ratioRaw = record["ratio"];
+    } catch {
+      return;
+    }
+    let ratio;
+    if (ratioRaw !== undefined) {
+      const finite = asStoredNumber(ratioRaw);
+      if (finite === undefined)
+        return;
+      ratio = Math.min(1, Math.max(0, finite));
+    }
+    let used;
+    let limit;
+    let resetAtMs;
+    let status;
+    try {
+      usedRaw = record["used"];
+      limitRaw = record["limit"];
+      resetRaw = record["resetAtMs"];
+      statusRaw = record["status"];
+    } catch {
+      return;
+    }
+    used = asStoredNumber(usedRaw);
+    limit = asStoredNumber(limitRaw);
+    resetAtMs = asStoredNumber(resetRaw);
+    try {
+      if (typeof statusRaw === "string" && statusRaw.trim().length > 0)
+        status = statusRaw.trim();
+    } catch {
+      status = undefined;
+    }
+    if (used === undefined && limit === undefined && ratio === undefined)
+      return;
+    seen.add(id);
+    const result = {
+      id
+    };
+    if (used !== undefined)
+      result.used = used;
+    if (limit !== undefined)
+      result.limit = limit;
+    if (ratio !== undefined)
+      result.ratio = ratio;
+    if (resetAtMs !== undefined)
+      result.resetAtMs = resetAtMs;
+    if (status !== undefined)
+      result.status = status;
+    return result;
+  } catch {
+    return;
+  }
+}
+function readUsage(store) {
+  try {
+    const value = store?.value;
+    if (value === null || value === undefined)
+      return;
+    if (typeof value !== "object" || Array.isArray(value))
+      return;
+    let windowsRaw;
+    try {
+      windowsRaw = value["windows"];
+    } catch {
+      return;
+    }
+    if (!Array.isArray(windowsRaw))
+      return;
+    const windows = [];
+    const seen = new Set;
+    for (const entry of windowsRaw) {
+      const window = asStoredWindow(entry, seen);
+      if (window !== undefined)
+        windows.push(window);
+    }
+    if (windows.length === 0)
+      return;
+    windows.sort((a, b) => GO_WINDOW_ORDER.indexOf(a.id) - GO_WINDOW_ORDER.indexOf(b.id));
+    return {
+      windows
+    };
+  } catch {
+    return;
+  }
+}
+var GO_NO_DATA_REASONS = ["no-client", "no-key", "http", "parse", "timeout", "pending"];
+function readReason(store) {
+  try {
+    const reason = store?.reason;
+    if (typeof reason !== "string")
+      return;
+    return GO_NO_DATA_REASONS.includes(reason) ? reason : undefined;
+  } catch {
+    return;
+  }
+}
+function writeValue(opened, value, reason) {
+  try {
+    opened.update((draft) => {
+      draft.value = value;
+      draft.reason = value === null ? reason : null;
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+function resolveKeyFn(deps) {
+  if (deps !== undefined) {
+    try {
+      if (typeof deps.key === "function")
+        return deps.key;
+    } catch {}
+  }
+  return;
+}
+function resolveAsyncKeyFn(deps) {
+  if (deps !== undefined) {
+    try {
+      if (typeof deps.resolveKey === "function")
+        return deps.resolveKey;
+    } catch {}
+  }
+  return;
+}
+function keyOfValue(value) {
+  if (value === null || typeof value !== "object")
+    return;
+  const record = value;
+  if (record["type"] !== "key")
+    return;
+  const key = record["key"];
+  return typeof key === "string" && key.length > 0 ? key : undefined;
+}
+function safeGet(target, key) {
+  try {
+    if (target === null || typeof target !== "object" && typeof target !== "function")
+      return;
+    return target[key];
+  } catch {
+    return;
+  }
+}
+function resolveCredentialTimeout(deps) {
+  if (deps !== undefined) {
+    try {
+      const value = deps.credentialTimeoutMs;
+      if (typeof value === "number" && Number.isFinite(value) && value > 0)
+        return value;
+    } catch {}
+  }
+  return GO_CREDENTIAL_TIMEOUT_MS;
+}
+function settleCall(call, ms) {
+  let produced;
+  try {
+    produced = call();
+  } catch {
+    return Promise.resolve({
+      ok: false,
+      timedOut: false
+    });
+  }
+  const thenable = produced !== null && (typeof produced === "object" || typeof produced === "function") ? produced.then : undefined;
+  if (typeof thenable !== "function")
+    return Promise.resolve({
+      ok: true,
+      value: produced
+    });
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve({
+      ok: false,
+      timedOut: true
+    }), ms);
+    produced.then((value) => {
+      clearTimeout(timer);
+      resolve({
+        ok: true,
+        value
+      });
+    }, () => {
+      clearTimeout(timer);
+      resolve({
+        ok: false,
+        timedOut: false
+      });
+    });
+  });
+}
+function asList(value) {
+  if (Array.isArray(value))
+    return value;
+  if (value === null || typeof value !== "object")
+    return;
+  const record = value;
+  const data = record["data"];
+  if (Array.isArray(data))
+    return data;
+  const output = record["output"];
+  if (Array.isArray(output))
+    return output;
+  return;
+}
+function isActive(value) {
+  return Boolean(value);
+}
+function goKeyFromEntries(entries) {
+  let fallback;
+  for (const entry of entries) {
+    if (entry === null || typeof entry !== "object")
+      continue;
+    const record = entry;
+    if (record["integrationID"] !== GO_INTEGRATION_ID)
+      continue;
+    const key = keyOfValue(record["value"]);
+    if (key === undefined)
+      continue;
+    if (isActive(record["active"]))
+      return key;
+    if (fallback === undefined)
+      fallback = key;
+  }
+  return fallback;
+}
+async function credentialAttempt(store, ms) {
+  const list = safeGet(store, "list");
+  if (typeof list !== "function")
+    return {
+      reason: "no-client",
+      answered: false
+    };
+  const settled = await settleCall(() => list.call(store), ms);
+  if (!settled.ok)
+    return {
+      reason: settled.timedOut ? "timeout" : "no-client",
+      answered: false
+    };
+  const entries = asList(settled.value);
+  if (entries === undefined)
+    return {
+      reason: "no-client",
+      answered: false
+    };
+  const key = goKeyFromEntries(entries);
+  return key === undefined ? {
+    reason: "no-key",
+    answered: true
+  } : {
+    key,
+    answered: true
+  };
+}
+function providerKeyOf(info) {
+  if (info === null || typeof info !== "object")
+    return;
+  const record = info;
+  if (record["id"] !== GO_INTEGRATION_ID && record["integrationID"] !== GO_INTEGRATION_ID)
+    return;
+  const settings = record["settings"];
+  if (settings === null || typeof settings !== "object")
+    return;
+  const apiKey = settings["apiKey"];
+  return typeof apiKey === "string" && apiKey.length > 0 ? apiKey : undefined;
+}
+function unwrapOne(value) {
+  if (value === null || typeof value !== "object")
+    return value;
+  const data = value["data"];
+  return data !== null && typeof data === "object" && !Array.isArray(data) ? data : value;
+}
+async function providerAttempt(provider, ms) {
+  if (provider === null || typeof provider !== "object")
+    return {
+      reason: "no-client",
+      answered: false
+    };
+  const collection = provider;
+  const get = collection["get"];
+  const list = collection["list"];
+  if (typeof get === "function") {
+    const settled = await settleCall(() => get.call(collection, GO_INTEGRATION_ID), ms);
+    if (!settled.ok)
+      return {
+        reason: settled.timedOut ? "timeout" : "no-client",
+        answered: false
+      };
+    if (settled.value === undefined || settled.value === null)
+      return {
+        reason: "no-key",
+        answered: true
+      };
+    const key = providerKeyOf(unwrapOne(settled.value));
+    return key === undefined ? {
+      reason: "no-key",
+      answered: true
+    } : {
+      key,
+      answered: true
+    };
+  }
+  if (typeof list === "function") {
+    const settled = await settleCall(() => list.call(collection), ms);
+    if (!settled.ok)
+      return {
+        reason: settled.timedOut ? "timeout" : "no-client",
+        answered: false
+      };
+    const entries = asList(settled.value);
+    if (entries === undefined)
+      return {
+        reason: "no-client",
+        answered: false
+      };
+    let key;
+    for (const entry of entries) {
+      const candidate = providerKeyOf(entry);
+      if (candidate !== undefined) {
+        key = candidate;
+        break;
+      }
+    }
+    return key === undefined ? {
+      reason: "no-key",
+      answered: true
+    } : {
+      key,
+      answered: true
+    };
+  }
+  return {
+    reason: "no-client",
+    answered: false
+  };
+}
+function resolveFetchJson(deps) {
+  if (deps !== undefined) {
+    try {
+      if (typeof deps.fetchJson === "function")
+        return deps.fetchJson;
+    } catch {}
+  }
+  return defaultFetchJson;
+}
+function httpOf(error) {
+  const status = error !== null && typeof error === "object" ? error.status : undefined;
+  return typeof status === "number" && Number.isFinite(status) ? String(status) : "n/a";
+}
+function logPoll(entry) {
+  if (!goLogEnabled())
+    return;
+  try {
+    const directory = join(tmpdir(), GO_LOG_DIR);
+    const path = join(directory, GO_LOG_FILE);
+    const line = `ts=${new Date().toISOString()} src=${entry.src} key=${entry.key ? "yes" : "no"} http=${entry.http} parse=${entry.parse} reason=${entry.reason}
+`;
+    let prior = "";
+    try {
+      if (existsSync(path))
+        prior = readFileSync(path, "utf8");
+    } catch {
+      prior = "";
+    }
+    const lines = prior.length === 0 ? 0 : prior.split(`
+`).filter((row) => row.length > 0).length;
+    mkdirSync(directory, {
+      recursive: true
+    });
+    if (lines >= GO_LOG_MAX_LINES)
+      writeFileSync(path, line);
+    else
+      appendFileSync(path, line);
+  } catch {}
+}
+function startGoBridge(host, deps, intervalMs = GO_POLL_MS) {
+  const storage = host?.storage;
+  if (host === undefined || storage === undefined || typeof storage.memory !== "function")
+    return;
+  const opened = openStore(storage);
+  if (opened === undefined)
+    return;
+  const cadence = Number.isFinite(intervalMs) && intervalMs > 0 ? intervalMs : GO_POLL_MS;
+  const keyFn = resolveKeyFn(deps);
+  const asyncKeyFn = resolveAsyncKeyFn(deps);
+  const fetchJson = resolveFetchJson(deps);
+  const credentialTimeoutMs = resolveCredentialTimeout(deps);
+  const readKey = async () => {
+    if (keyFn !== undefined) {
+      try {
+        const key = keyFn();
+        return typeof key === "string" && key.length > 0 ? {
+          key,
+          src: "credential"
+        } : {
+          src: "none",
+          reason: "no-key"
+        };
+      } catch {
+        return {
+          src: "none",
+          reason: "no-key"
+        };
+      }
+    }
+    if (asyncKeyFn !== undefined) {
+      try {
+        const key = await asyncKeyFn();
+        return typeof key === "string" && key.length > 0 ? {
+          key,
+          src: "credential"
+        } : {
+          src: "none",
+          reason: "no-key"
+        };
+      } catch {
+        return {
+          src: "none",
+          reason: "no-key"
+        };
+      }
+    }
+    const client = safeGet(host, "client");
+    const directStore = safeGet(client, "credential");
+    const wrappedStore = safeGet(safeGet(client, "api"), "credential");
+    const providerSource = safeGet(safeGet(safeGet(host, "data"), "location"), "provider");
+    let answered = false;
+    let timedOut = false;
+    const direct = await credentialAttempt(directStore, credentialTimeoutMs);
+    if (direct.key !== undefined)
+      return {
+        key: direct.key,
+        src: "credential"
+      };
+    answered = answered || direct.answered;
+    timedOut = timedOut || direct.reason === "timeout";
+    const wrapped = await credentialAttempt(wrappedStore, credentialTimeoutMs);
+    if (wrapped.key !== undefined)
+      return {
+        key: wrapped.key,
+        src: "credential"
+      };
+    answered = answered || wrapped.answered;
+    timedOut = timedOut || wrapped.reason === "timeout";
+    const provider = await providerAttempt(providerSource, credentialTimeoutMs);
+    if (provider.key !== undefined)
+      return {
+        key: provider.key,
+        src: "provider"
+      };
+    answered = answered || provider.answered;
+    timedOut = timedOut || provider.reason === "timeout";
+    if (answered)
+      return {
+        src: "none",
+        reason: "no-key"
+      };
+    return {
+      src: "none",
+      reason: timedOut ? "timeout" : "no-client"
+    };
+  };
+  let timer;
+  let generation = 0;
+  let nextSeq = 0;
+  let latestSeq = 0;
+  let disposed = false;
+  let switchScheduled = false;
+  let unsubscribe;
+  const stopTimer = () => {
+    if (timer !== undefined)
+      clearInterval(timer);
+    timer = undefined;
+  };
+  const poll = async () => {
+    if (disposed)
+      return;
+    const myGeneration = generation;
+    const mySeq = ++nextSeq;
+    latestSeq = mySeq;
+    const stillCurrent = () => myGeneration === generation && mySeq === latestSeq && !disposed;
+    let key;
+    let keySrc = "none";
+    let keyReason = "no-key";
+    try {
+      const resolved = await readKey();
+      key = resolved.key;
+      keySrc = resolved.src;
+      if (resolved.reason !== undefined)
+        keyReason = resolved.reason;
+    } catch {
+      key = undefined;
+    }
+    if (typeof key !== "string" || key.length === 0) {
+      if (stillCurrent() && !writeValue(opened, null, keyReason))
+        stopTimer();
+      logPoll({
+        src: keySrc,
+        key: false,
+        http: "n/a",
+        parse: "n/a",
+        reason: keyReason
+      });
+      return;
+    }
+    let raw;
+    try {
+      raw = await fetchJson(GO_USAGE_URL, {
+        headers: {
+          Authorization: `Bearer ${key}`
+        },
+        signal: AbortSignal.timeout(GO_TIMEOUT_MS)
+      });
+    } catch (error) {
+      if (stillCurrent() && !writeValue(opened, null, "http"))
+        stopTimer();
+      logPoll({
+        src: keySrc,
+        key: true,
+        http: httpOf(error),
+        parse: "n/a",
+        reason: "http"
+      });
+      return;
+    }
+    let normalized;
+    try {
+      normalized = normalizeGoUsage(raw) ?? null;
+    } catch {
+      normalized = null;
+    }
+    if (stillCurrent() && !writeValue(opened, normalized, "parse"))
+      stopTimer();
+    logPoll({
+      src: keySrc,
+      key: true,
+      http: "ok",
+      parse: normalized === null ? "no" : "ok",
+      reason: normalized === null ? "parse" : "none"
+    });
+  };
+  const scheduleSwitchPoll = () => {
+    if (switchScheduled || disposed)
+      return;
+    switchScheduled = true;
+    queueMicrotask(() => {
+      switchScheduled = false;
+      if (!disposed)
+        poll();
+    });
+  };
+  const data = safeGet(host, "data");
+  const on = safeGet(data, "on");
+  if (typeof on === "function") {
+    try {
+      const stop = on.call(data, "credential.switched", (event) => {
+        if (safeGet(safeGet(event, "data"), "integrationID") !== GO_INTEGRATION_ID)
+          return;
+        generation += 1;
+        scheduleSwitchPoll();
+      });
+      if (typeof stop === "function")
+        unsubscribe = stop;
+    } catch {}
+  }
+  timer = setInterval(() => {
+    poll();
+  }, cadence);
+  poll();
+  return {
+    get usage() {
+      return readUsage(opened.store);
+    },
+    get reason() {
+      return readReason(opened.store);
+    },
+    dispose() {
+      if (unsubscribe !== undefined) {
+        try {
+          unsubscribe();
+        } catch {}
+        unsubscribe = undefined;
+      }
+      disposed = true;
+      generation += 1;
+      stopTimer();
+    }
+  };
+}
+
 // src/tui/guard-tokens.ts
 function asGuardCount(value) {
   if (typeof value === "number" && Number.isFinite(value) && value >= 0)
@@ -932,6 +1605,13 @@ function asGoWindows(value) {
   }
   windows.sort((a, b) => GO_ORDER.indexOf(a.id) - GO_ORDER.indexOf(b.id));
   return windows;
+}
+function goReasonValue(value) {
+  if (typeof value !== "string")
+    return;
+  if (value === "no-bridge" || value === "no-ratio")
+    return value;
+  return GO_NO_DATA_REASONS.includes(value) ? value : undefined;
 }
 function goValueSegments(source, layout, name = "go") {
   let windows = asGoWindows(source[name]);
@@ -1196,6 +1876,11 @@ function statLine(field, source, layout = {}) {
       const value = goValueSegments(source, layout, name);
       if (name === "dex" && value === undefined)
         return row("dex", "unavailable");
+      if (name === "go" && value === undefined && layout.persist === true) {
+        const windows = asRecord2(source.go)?.["windows"];
+        const reason = goReasonValue(source.goReason) ?? (Array.isArray(windows) && windows.length > 0 ? "no-ratio" : undefined);
+        return reason === undefined ? undefined : row("go", reason);
+      }
       return value === undefined ? undefined : row(name, value.map((segment) => segment.text).join(""));
     }
     default:
@@ -1640,11 +2325,11 @@ function createRealtimeTps(context, opts) {
   };
 }
 // src/tui/lifetime-totals.ts
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "fs";
+import { mkdirSync as mkdirSync2, readFileSync as readFileSync2, renameSync, statSync, writeFileSync as writeFileSync2 } from "fs";
 import { homedir } from "os";
-import { dirname, join } from "path";
+import { dirname, join as join2 } from "path";
 function defaultLifetimeTotalsPath() {
-  return join(homedir(), ".local", "share", "opencode", "flight-deck", "totals.json");
+  return join2(homedir(), ".local", "share", "opencode", "flight-deck", "totals.json");
 }
 function createLifetimeTotals(options = {}) {
   const path = options.path ?? defaultLifetimeTotalsPath();
@@ -1663,7 +2348,7 @@ function createLifetimeTotals(options = {}) {
         return;
       }
     },
-    read: (file) => readFileSync(file, "utf8")
+    read: (file) => readFileSync2(file, "utf8")
   };
   const maxRoots = Math.max(1, options.maxRoots ?? 256);
   const onEvict = options.onEvict;
@@ -1701,11 +2386,11 @@ function createLifetimeTotals(options = {}) {
   };
   const writeAll = (values) => {
     try {
-      mkdirSync(dirname(path), {
+      mkdirSync2(dirname(path), {
         recursive: true
       });
       const temporary = `${path}.${process.pid}.tmp`;
-      writeFileSync(temporary, JSON.stringify(values));
+      writeFileSync2(temporary, JSON.stringify(values));
       renameSync(temporary, path);
     } catch {}
   };
@@ -2665,19 +3350,19 @@ function shouldNotify(config, kind) {
 }
 
 // src/tui/file-config.ts
-import { existsSync, readFileSync as readFileSync2, statSync as statSync2 } from "fs";
+import { existsSync as existsSync2, readFileSync as readFileSync3, statSync as statSync2 } from "fs";
 import { homedir as homedir2 } from "os";
-import { isAbsolute, join as join2 } from "path";
+import { isAbsolute, join as join3 } from "path";
 var CONFIG_FILE_CANDIDATES = ["flight-deck.jsonc", "flight-deck.json"];
 function globalConfigDirectory() {
   const xdg = process.env["XDG_CONFIG_HOME"]?.trim();
-  return xdg !== undefined && xdg.length > 0 && isAbsolute(xdg) ? join2(xdg, "opencode") : join2(homedir2(), ".config", "opencode");
+  return xdg !== undefined && xdg.length > 0 && isAbsolute(xdg) ? join3(xdg, "opencode") : join3(homedir2(), ".config", "opencode");
 }
 var MAX_CONFIG_BYTES = 64 * 1024;
 function findConfigFile(directory = globalConfigDirectory()) {
   for (const candidate of CONFIG_FILE_CANDIDATES) {
-    const path = join2(directory, candidate);
-    if (existsSync(path))
+    const path = join3(directory, candidate);
+    if (existsSync2(path))
       return path;
   }
   return;
@@ -2711,7 +3396,7 @@ function loadConfigFile(directory = globalConfigDirectory()) {
         issue: `${source} is larger than ${limit} KiB; using defaults`
       };
     }
-    const text = readFileSync2(source, "utf8");
+    const text = readFileSync3(source, "utf8");
     if (text.trim().length === 0) {
       return {
         options: undefined,
@@ -2742,12 +3427,12 @@ function loadConfigFile(directory = globalConfigDirectory()) {
 }
 
 // src/tui/go-look.ts
-import { existsSync as existsSync2, statSync as statSync3 } from "fs";
-import { join as join3 } from "path";
+import { existsSync as existsSync3, statSync as statSync3 } from "fs";
+import { join as join4 } from "path";
 function findCandidate(directory) {
   for (const candidate of CONFIG_FILE_CANDIDATES) {
-    const path = join3(directory, candidate);
-    if (existsSync2(path))
+    const path = join4(directory, candidate);
+    if (existsSync3(path))
       return path;
   }
   return;
@@ -3066,7 +3751,7 @@ function appendRun(runs, text, tone) {
     tone
   });
 }
-function readReason(reason) {
+function readReason2(reason) {
   return typeof reason === "string" && /^[a-z][a-z0-9-]{0,15}$/.test(reason) ? reason : undefined;
 }
 function headerLine() {
@@ -3169,7 +3854,7 @@ function goPanelLines(usage, nowMs, layout, frame, reason) {
   try {
     const look = readLook(layout);
     const windows = windowById(usage);
-    const tag = windows.size === 0 ? readReason(reason) : undefined;
+    const tag = windows.size === 0 ? readReason2(reason) : undefined;
     const sweepFrame = readFrame(frame);
     const rows = PANEL_WINDOWS.map((id, index) => {
       const label = look.labels[labelKeyFor(id)];
@@ -3279,7 +3964,7 @@ function normalizeGuardStatus(value) {
     return;
   }
 }
-function openStore(storage) {
+function openStore2(storage) {
   let opened;
   try {
     opened = storage.memory(GUARD_KEY, {
@@ -3337,7 +4022,7 @@ function resolveStatusFn(host, deps) {
     return;
   }
 }
-function writeValue(opened, value) {
+function writeValue2(opened, value) {
   try {
     opened.update((draft) => {
       draft.value = value;
@@ -3351,7 +4036,7 @@ function startGuardBridge(host, deps, intervalMs = GUARD_POLL_MS) {
   const storage = host?.storage;
   if (host === undefined || storage === undefined || typeof storage.memory !== "function")
     return;
-  const opened = openStore(storage);
+  const opened = openStore2(storage);
   if (opened === undefined)
     return;
   const cadence = Number.isFinite(intervalMs) && intervalMs > 0 ? intervalMs : GUARD_POLL_MS;
@@ -3383,7 +4068,7 @@ function startGuardBridge(host, deps, intervalMs = GUARD_POLL_MS) {
           return;
         if (currentSessionID !== sessionID)
           return;
-        if (!writeValue(opened, null))
+        if (!writeValue2(opened, null))
           stopTimer();
         return;
       }
@@ -3395,7 +4080,7 @@ function startGuardBridge(host, deps, intervalMs = GUARD_POLL_MS) {
         return;
       if (currentSessionID !== sessionID)
         return;
-      if (!writeValue(opened, null))
+      if (!writeValue2(opened, null))
         stopTimer();
       return;
     }
@@ -3409,7 +4094,7 @@ function startGuardBridge(host, deps, intervalMs = GUARD_POLL_MS) {
     } catch {
       normalized = null;
     }
-    if (!writeValue(opened, normalized))
+    if (!writeValue2(opened, normalized))
       stopTimer();
   };
   timer = setInterval(() => {
@@ -3432,655 +4117,16 @@ function startGuardBridge(host, deps, intervalMs = GUARD_POLL_MS) {
         generation += 1;
         currentSessionID = next;
         if (next === undefined) {
-          if (!writeValue(opened, null))
+          if (!writeValue2(opened, null))
             stopTimer();
           return;
         }
-        if (!writeValue(opened, null)) {
+        if (!writeValue2(opened, null)) {
           stopTimer();
           return;
         }
         poll(next);
       } catch {}
-    },
-    dispose() {
-      disposed = true;
-      generation += 1;
-      stopTimer();
-    }
-  };
-}
-
-// src/tui/go.ts
-import { appendFileSync, existsSync as existsSync3, mkdirSync as mkdirSync2, readFileSync as readFileSync3, writeFileSync as writeFileSync2 } from "fs";
-import { tmpdir } from "os";
-import { join as join4 } from "path";
-var GO_KEY = "flight-deck.go";
-var GO_POLL_MS = 60000;
-var GO_USAGE_URL = "https://opencode.ai/zen/go/v1/usage";
-var GO_INTEGRATION_ID = "opencode-go";
-var GO_TIMEOUT_MS = 1e4;
-var GO_CREDENTIAL_TIMEOUT_MS = 6000;
-var GO_LOG_DIR = "opencode";
-var GO_LOG_FILE = "flight-deck-go.log";
-var GO_LOG_ENV = "FLIGHT_DECK_GO_LOG";
-function goLogEnabled() {
-  try {
-    return process.env[GO_LOG_ENV] === "1";
-  } catch {
-    return false;
-  }
-}
-var GO_LOG_MAX_LINES = 200;
-async function defaultFetchJson(url, init) {
-  const response = await fetch(url, init);
-  if (!response.ok) {
-    const error = new Error(`go usage: HTTP ${response.status}`);
-    error.status = response.status;
-    throw error;
-  }
-  return response.json();
-}
-function openStore2(storage) {
-  let opened;
-  try {
-    opened = storage.memory(GO_KEY, {
-      initial: {
-        value: null,
-        reason: null
-      }
-    });
-  } catch {
-    return;
-  }
-  if (!Array.isArray(opened) || opened.length < 2)
-    return;
-  const [store, update] = opened;
-  if (store === null || typeof store !== "object")
-    return;
-  if (typeof update !== "function")
-    return;
-  return {
-    store,
-    update
-  };
-}
-var GO_WINDOW_ORDER = ["5h", "1w", "1m"];
-function asStoredNumber(value) {
-  try {
-    return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-  } catch {
-    return;
-  }
-}
-function asStoredWindow(entry, seen) {
-  try {
-    if (entry === null || typeof entry !== "object" || Array.isArray(entry))
-      return;
-    const record = entry;
-    let id;
-    let ratioRaw;
-    let usedRaw;
-    let limitRaw;
-    let resetRaw;
-    let statusRaw;
-    try {
-      id = record["id"];
-    } catch {
-      return;
-    }
-    if (id !== "5h" && id !== "1w" && id !== "1m")
-      return;
-    if (seen.has(id))
-      return;
-    try {
-      ratioRaw = record["ratio"];
-    } catch {
-      return;
-    }
-    let ratio;
-    if (ratioRaw !== undefined) {
-      const finite = asStoredNumber(ratioRaw);
-      if (finite === undefined)
-        return;
-      ratio = Math.min(1, Math.max(0, finite));
-    }
-    let used;
-    let limit;
-    let resetAtMs;
-    let status;
-    try {
-      usedRaw = record["used"];
-      limitRaw = record["limit"];
-      resetRaw = record["resetAtMs"];
-      statusRaw = record["status"];
-    } catch {
-      return;
-    }
-    used = asStoredNumber(usedRaw);
-    limit = asStoredNumber(limitRaw);
-    resetAtMs = asStoredNumber(resetRaw);
-    try {
-      if (typeof statusRaw === "string" && statusRaw.trim().length > 0)
-        status = statusRaw.trim();
-    } catch {
-      status = undefined;
-    }
-    if (used === undefined && limit === undefined && ratio === undefined)
-      return;
-    seen.add(id);
-    const result = {
-      id
-    };
-    if (used !== undefined)
-      result.used = used;
-    if (limit !== undefined)
-      result.limit = limit;
-    if (ratio !== undefined)
-      result.ratio = ratio;
-    if (resetAtMs !== undefined)
-      result.resetAtMs = resetAtMs;
-    if (status !== undefined)
-      result.status = status;
-    return result;
-  } catch {
-    return;
-  }
-}
-function readUsage(store) {
-  try {
-    const value = store?.value;
-    if (value === null || value === undefined)
-      return;
-    if (typeof value !== "object" || Array.isArray(value))
-      return;
-    let windowsRaw;
-    try {
-      windowsRaw = value["windows"];
-    } catch {
-      return;
-    }
-    if (!Array.isArray(windowsRaw))
-      return;
-    const windows = [];
-    const seen = new Set;
-    for (const entry of windowsRaw) {
-      const window = asStoredWindow(entry, seen);
-      if (window !== undefined)
-        windows.push(window);
-    }
-    if (windows.length === 0)
-      return;
-    windows.sort((a, b) => GO_WINDOW_ORDER.indexOf(a.id) - GO_WINDOW_ORDER.indexOf(b.id));
-    return {
-      windows
-    };
-  } catch {
-    return;
-  }
-}
-var GO_NO_DATA_REASONS = ["no-client", "no-key", "http", "parse", "timeout", "pending"];
-function readReason2(store) {
-  try {
-    const reason = store?.reason;
-    if (typeof reason !== "string")
-      return;
-    return GO_NO_DATA_REASONS.includes(reason) ? reason : undefined;
-  } catch {
-    return;
-  }
-}
-function writeValue2(opened, value, reason) {
-  try {
-    opened.update((draft) => {
-      draft.value = value;
-      draft.reason = value === null ? reason : null;
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
-function resolveKeyFn(deps) {
-  if (deps !== undefined) {
-    try {
-      if (typeof deps.key === "function")
-        return deps.key;
-    } catch {}
-  }
-  return;
-}
-function resolveAsyncKeyFn(deps) {
-  if (deps !== undefined) {
-    try {
-      if (typeof deps.resolveKey === "function")
-        return deps.resolveKey;
-    } catch {}
-  }
-  return;
-}
-function keyOfValue(value) {
-  if (value === null || typeof value !== "object")
-    return;
-  const record = value;
-  if (record["type"] !== "key")
-    return;
-  const key = record["key"];
-  return typeof key === "string" && key.length > 0 ? key : undefined;
-}
-function safeGet(target, key) {
-  try {
-    if (target === null || typeof target !== "object" && typeof target !== "function")
-      return;
-    return target[key];
-  } catch {
-    return;
-  }
-}
-function resolveCredentialTimeout(deps) {
-  if (deps !== undefined) {
-    try {
-      const value = deps.credentialTimeoutMs;
-      if (typeof value === "number" && Number.isFinite(value) && value > 0)
-        return value;
-    } catch {}
-  }
-  return GO_CREDENTIAL_TIMEOUT_MS;
-}
-function settleCall(call, ms) {
-  let produced;
-  try {
-    produced = call();
-  } catch {
-    return Promise.resolve({
-      ok: false,
-      timedOut: false
-    });
-  }
-  const thenable = produced !== null && (typeof produced === "object" || typeof produced === "function") ? produced.then : undefined;
-  if (typeof thenable !== "function")
-    return Promise.resolve({
-      ok: true,
-      value: produced
-    });
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve({
-      ok: false,
-      timedOut: true
-    }), ms);
-    produced.then((value) => {
-      clearTimeout(timer);
-      resolve({
-        ok: true,
-        value
-      });
-    }, () => {
-      clearTimeout(timer);
-      resolve({
-        ok: false,
-        timedOut: false
-      });
-    });
-  });
-}
-function asList(value) {
-  if (Array.isArray(value))
-    return value;
-  if (value === null || typeof value !== "object")
-    return;
-  const record = value;
-  const data = record["data"];
-  if (Array.isArray(data))
-    return data;
-  const output = record["output"];
-  if (Array.isArray(output))
-    return output;
-  return;
-}
-function isActive(value) {
-  return Boolean(value);
-}
-function goKeyFromEntries(entries) {
-  let fallback;
-  for (const entry of entries) {
-    if (entry === null || typeof entry !== "object")
-      continue;
-    const record = entry;
-    if (record["integrationID"] !== GO_INTEGRATION_ID)
-      continue;
-    const key = keyOfValue(record["value"]);
-    if (key === undefined)
-      continue;
-    if (isActive(record["active"]))
-      return key;
-    if (fallback === undefined)
-      fallback = key;
-  }
-  return fallback;
-}
-async function credentialAttempt(store, ms) {
-  const list = safeGet(store, "list");
-  if (typeof list !== "function")
-    return {
-      reason: "no-client",
-      answered: false
-    };
-  const settled = await settleCall(() => list.call(store), ms);
-  if (!settled.ok)
-    return {
-      reason: settled.timedOut ? "timeout" : "no-client",
-      answered: false
-    };
-  const entries = asList(settled.value);
-  if (entries === undefined)
-    return {
-      reason: "no-client",
-      answered: false
-    };
-  const key = goKeyFromEntries(entries);
-  return key === undefined ? {
-    reason: "no-key",
-    answered: true
-  } : {
-    key,
-    answered: true
-  };
-}
-function providerKeyOf(info) {
-  if (info === null || typeof info !== "object")
-    return;
-  const record = info;
-  if (record["id"] !== GO_INTEGRATION_ID && record["integrationID"] !== GO_INTEGRATION_ID)
-    return;
-  const settings = record["settings"];
-  if (settings === null || typeof settings !== "object")
-    return;
-  const apiKey = settings["apiKey"];
-  return typeof apiKey === "string" && apiKey.length > 0 ? apiKey : undefined;
-}
-function unwrapOne(value) {
-  if (value === null || typeof value !== "object")
-    return value;
-  const data = value["data"];
-  return data !== null && typeof data === "object" && !Array.isArray(data) ? data : value;
-}
-async function providerAttempt(provider, ms) {
-  if (provider === null || typeof provider !== "object")
-    return {
-      reason: "no-client",
-      answered: false
-    };
-  const collection = provider;
-  const get = collection["get"];
-  const list = collection["list"];
-  if (typeof get === "function") {
-    const settled = await settleCall(() => get.call(collection, GO_INTEGRATION_ID), ms);
-    if (!settled.ok)
-      return {
-        reason: settled.timedOut ? "timeout" : "no-client",
-        answered: false
-      };
-    if (settled.value === undefined || settled.value === null)
-      return {
-        reason: "no-key",
-        answered: true
-      };
-    const key = providerKeyOf(unwrapOne(settled.value));
-    return key === undefined ? {
-      reason: "no-key",
-      answered: true
-    } : {
-      key,
-      answered: true
-    };
-  }
-  if (typeof list === "function") {
-    const settled = await settleCall(() => list.call(collection), ms);
-    if (!settled.ok)
-      return {
-        reason: settled.timedOut ? "timeout" : "no-client",
-        answered: false
-      };
-    const entries = asList(settled.value);
-    if (entries === undefined)
-      return {
-        reason: "no-client",
-        answered: false
-      };
-    let key;
-    for (const entry of entries) {
-      const candidate = providerKeyOf(entry);
-      if (candidate !== undefined) {
-        key = candidate;
-        break;
-      }
-    }
-    return key === undefined ? {
-      reason: "no-key",
-      answered: true
-    } : {
-      key,
-      answered: true
-    };
-  }
-  return {
-    reason: "no-client",
-    answered: false
-  };
-}
-function resolveFetchJson(deps) {
-  if (deps !== undefined) {
-    try {
-      if (typeof deps.fetchJson === "function")
-        return deps.fetchJson;
-    } catch {}
-  }
-  return defaultFetchJson;
-}
-function httpOf(error) {
-  const status = error !== null && typeof error === "object" ? error.status : undefined;
-  return typeof status === "number" && Number.isFinite(status) ? String(status) : "n/a";
-}
-function logPoll(entry) {
-  if (!goLogEnabled())
-    return;
-  try {
-    const directory = join4(tmpdir(), GO_LOG_DIR);
-    const path = join4(directory, GO_LOG_FILE);
-    const line = `ts=${new Date().toISOString()} src=${entry.src} key=${entry.key ? "yes" : "no"} http=${entry.http} parse=${entry.parse} reason=${entry.reason}
-`;
-    let prior = "";
-    try {
-      if (existsSync3(path))
-        prior = readFileSync3(path, "utf8");
-    } catch {
-      prior = "";
-    }
-    const lines = prior.length === 0 ? 0 : prior.split(`
-`).filter((row) => row.length > 0).length;
-    mkdirSync2(directory, {
-      recursive: true
-    });
-    if (lines >= GO_LOG_MAX_LINES)
-      writeFileSync2(path, line);
-    else
-      appendFileSync(path, line);
-  } catch {}
-}
-function startGoBridge(host, deps, intervalMs = GO_POLL_MS) {
-  const storage = host?.storage;
-  if (host === undefined || storage === undefined || typeof storage.memory !== "function")
-    return;
-  const opened = openStore2(storage);
-  if (opened === undefined)
-    return;
-  const cadence = Number.isFinite(intervalMs) && intervalMs > 0 ? intervalMs : GO_POLL_MS;
-  const keyFn = resolveKeyFn(deps);
-  const asyncKeyFn = resolveAsyncKeyFn(deps);
-  const fetchJson = resolveFetchJson(deps);
-  const credentialTimeoutMs = resolveCredentialTimeout(deps);
-  const client = host.client;
-  const directStore = safeGet(client, "credential");
-  const wrappedStore = safeGet(safeGet(client, "api"), "credential");
-  const providerSource = safeGet(safeGet(safeGet(host, "data"), "location"), "provider");
-  const readKey = async () => {
-    if (keyFn !== undefined) {
-      try {
-        const key = keyFn();
-        return typeof key === "string" && key.length > 0 ? {
-          key,
-          src: "credential"
-        } : {
-          src: "none",
-          reason: "no-key"
-        };
-      } catch {
-        return {
-          src: "none",
-          reason: "no-key"
-        };
-      }
-    }
-    if (asyncKeyFn !== undefined) {
-      try {
-        const key = await asyncKeyFn();
-        return typeof key === "string" && key.length > 0 ? {
-          key,
-          src: "credential"
-        } : {
-          src: "none",
-          reason: "no-key"
-        };
-      } catch {
-        return {
-          src: "none",
-          reason: "no-key"
-        };
-      }
-    }
-    let answered = false;
-    let timedOut = false;
-    const direct = await credentialAttempt(directStore, credentialTimeoutMs);
-    if (direct.key !== undefined)
-      return {
-        key: direct.key,
-        src: "credential"
-      };
-    answered = answered || direct.answered;
-    timedOut = timedOut || direct.reason === "timeout";
-    const wrapped = await credentialAttempt(wrappedStore, credentialTimeoutMs);
-    if (wrapped.key !== undefined)
-      return {
-        key: wrapped.key,
-        src: "credential"
-      };
-    answered = answered || wrapped.answered;
-    timedOut = timedOut || wrapped.reason === "timeout";
-    const provider = await providerAttempt(providerSource, credentialTimeoutMs);
-    if (provider.key !== undefined)
-      return {
-        key: provider.key,
-        src: "provider"
-      };
-    answered = answered || provider.answered;
-    timedOut = timedOut || provider.reason === "timeout";
-    if (answered)
-      return {
-        src: "none",
-        reason: "no-key"
-      };
-    return {
-      src: "none",
-      reason: timedOut ? "timeout" : "no-client"
-    };
-  };
-  let timer;
-  let generation = 0;
-  let nextSeq = 0;
-  let latestSeq = 0;
-  let disposed = false;
-  const stopTimer = () => {
-    if (timer !== undefined)
-      clearInterval(timer);
-    timer = undefined;
-  };
-  const poll = async () => {
-    if (disposed)
-      return;
-    const myGeneration = generation;
-    const mySeq = ++nextSeq;
-    latestSeq = mySeq;
-    const stillCurrent = () => myGeneration === generation && mySeq === latestSeq && !disposed;
-    let key;
-    let keySrc = "none";
-    let keyReason = "no-key";
-    try {
-      const resolved = await readKey();
-      key = resolved.key;
-      keySrc = resolved.src;
-      if (resolved.reason !== undefined)
-        keyReason = resolved.reason;
-    } catch {
-      key = undefined;
-    }
-    if (typeof key !== "string" || key.length === 0) {
-      if (stillCurrent() && !writeValue2(opened, null, keyReason))
-        stopTimer();
-      logPoll({
-        src: keySrc,
-        key: false,
-        http: "n/a",
-        parse: "n/a",
-        reason: keyReason
-      });
-      return;
-    }
-    let raw;
-    try {
-      raw = await fetchJson(GO_USAGE_URL, {
-        headers: {
-          Authorization: `Bearer ${key}`
-        },
-        signal: AbortSignal.timeout(GO_TIMEOUT_MS)
-      });
-    } catch (error) {
-      if (stillCurrent() && !writeValue2(opened, null, "http"))
-        stopTimer();
-      logPoll({
-        src: keySrc,
-        key: true,
-        http: httpOf(error),
-        parse: "n/a",
-        reason: "http"
-      });
-      return;
-    }
-    let normalized;
-    try {
-      normalized = normalizeGoUsage(raw) ?? null;
-    } catch {
-      normalized = null;
-    }
-    if (stillCurrent() && !writeValue2(opened, normalized, "parse"))
-      stopTimer();
-    logPoll({
-      src: keySrc,
-      key: true,
-      http: "ok",
-      parse: normalized === null ? "no" : "ok",
-      reason: normalized === null ? "parse" : "none"
-    });
-  };
-  timer = setInterval(() => {
-    poll();
-  }, cadence);
-  poll();
-  return {
-    get usage() {
-      return readUsage(opened.store);
-    },
-    get reason() {
-      return readReason2(opened.store);
     },
     dispose() {
       disposed = true;
@@ -5556,6 +5602,7 @@ var tui_default = Plugin.define({
         turns,
         guard: bridge?.status,
         go: goBridge?.usage,
+        goReason: goBridge === undefined ? "no-bridge" : goBridge.reason ?? (goBridge.usage === undefined ? "pending" : undefined),
         dex: dexBridge?.value,
         sessionId: wants("ses") ? sessionID : undefined
       };

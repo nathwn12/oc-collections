@@ -127,6 +127,7 @@ export interface GoHost {
    * there when the credential store is not.
    */
   readonly data?: {
+    readonly on?: unknown;
     readonly location?: {
       readonly provider?: unknown;
     };
@@ -732,12 +733,6 @@ export function startGoBridge(
   const asyncKeyFn = resolveAsyncKeyFn(deps);
   const fetchJson = resolveFetchJson(deps);
   const credentialTimeoutMs = resolveCredentialTimeout(deps);
-  const client = host.client;
-  // Read the nested sources once, through `safeGet`, so a hostile getter or a
-  // wrapped client cannot throw out of the setup.
-  const directStore = safeGet(client, "credential");
-  const wrappedStore = safeGet(safeGet(client, "api"), "credential");
-  const providerSource = safeGet(safeGet(safeGet(host, "data"), "location"), "provider");
 
   // The key source, in order: an injected override (`key`, then `resolveKey`),
   // then the real sources - the host's own credential store (direct, then a
@@ -781,6 +776,11 @@ export function startGoBridge(
       }
     }
 
+    const client = safeGet(host, "client");
+    const directStore = safeGet(client, "credential");
+    const wrappedStore = safeGet(safeGet(client, "api"), "credential");
+    const providerSource = safeGet(safeGet(safeGet(host, "data"), "location"), "provider");
+
     let answered = false;
     let timedOut = false;
 
@@ -816,6 +816,8 @@ export function startGoBridge(
   let nextSeq = 0;
   let latestSeq = 0;
   let disposed = false;
+  let switchScheduled = false;
+  let unsubscribe: (() => void) | undefined;
 
   const stopTimer = (): void => {
     if (timer !== undefined) clearInterval(timer);
@@ -880,6 +882,32 @@ export function startGoBridge(
     });
   };
 
+  const scheduleSwitchPoll = (): void => {
+    if (switchScheduled || disposed) return;
+    switchScheduled = true;
+    queueMicrotask(() => {
+      switchScheduled = false;
+      if (!disposed) void poll();
+    });
+  };
+
+  const data = safeGet(host, "data");
+  const on = safeGet(data, "on");
+  if (typeof on === "function") {
+    try {
+      const stop = (on as (type: string, handler: (event: unknown) => void) => unknown).call(
+        data,
+        "credential.switched",
+        (event: unknown) => {
+          if (safeGet(safeGet(event, "data"), "integrationID") !== GO_INTEGRATION_ID) return;
+          generation += 1;
+          scheduleSwitchPoll();
+        },
+      );
+      if (typeof stop === "function") unsubscribe = stop as () => void;
+    } catch {}
+  }
+
   timer = setInterval(() => {
     void poll();
   }, cadence);
@@ -894,6 +922,12 @@ export function startGoBridge(
       return readReason(opened.store);
     },
     dispose() {
+      if (unsubscribe !== undefined) {
+        try {
+          unsubscribe();
+        } catch {}
+        unsubscribe = undefined;
+      }
       disposed = true;
       generation += 1;
       stopTimer();

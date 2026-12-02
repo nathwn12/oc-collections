@@ -8,6 +8,7 @@
 
 import { DEFAULT_BAR_WIDTH, clip, formatCost, formatCount, formatDuration, formatTimestamp, fuelBar, sparkline } from "./format.js";
 import { asCount, asRecord, asText } from "./coerce.js";
+import { GO_NO_DATA_REASONS } from "./go.js";
 import { goResetSuffix, goTone, type GoWindow } from "./go-usage.js";
 import { guardToken } from "./guard-tokens.js";
 import type { StyleColor } from "./style.js";
@@ -161,6 +162,12 @@ function asGoWindows(value: unknown): readonly GoWindow[] {
   }
   windows.sort((a, b) => GO_ORDER.indexOf(a.id) - GO_ORDER.indexOf(b.id));
   return windows;
+}
+
+function goReasonValue(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  if (value === "no-bridge" || value === "no-ratio") return value;
+  return (GO_NO_DATA_REASONS as readonly string[]).includes(value) ? value : undefined;
 }
 
 /**
@@ -593,6 +600,13 @@ export function statLine(
       // character-for-character.
       const value = goValueSegments(source, layout, name);
       if (name === "dex" && value === undefined) return row("dex", "unavailable");
+      if (name === "go" && value === undefined && layout.persist === true) {
+        const windows = asRecord(source.go)?.["windows"];
+        const reason =
+          goReasonValue(source.goReason) ??
+          (Array.isArray(windows) && windows.length > 0 ? "no-ratio" : undefined);
+        return reason === undefined ? undefined : row("go", reason);
+      }
       return value === undefined ? undefined : row(name, value.map((segment) => segment.text).join(""));
     }
     default:
