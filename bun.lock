@@ -121,12 +121,6 @@
     "packages/oc-title": {
       "name": "oc-title",
       "version": "0.2.3",
-      "peerDependencies": {
-        "@opencode/plugin": ">=2.2.6 <3",
-      },
-      "optionalPeers": [
-        "@opencode/plugin",
-      ],
     },
     "packages/rea-shim": {
       "name": "rea-shim",
