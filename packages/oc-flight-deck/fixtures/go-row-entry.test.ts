@@ -33,6 +33,7 @@ interface HarnessOptions {
 }
 
 const KEYS = { A: "synthetic-key-a", B: "synthetic-key-b" } as const;
+const OAUTH_TOKEN = "synthetic-oauth-token";
 
 const B_PAYLOAD = {
   usage: {
@@ -114,6 +115,7 @@ function harness(entries: readonly unknown[], options: HarnessOptions = {}) {
     releaseFetchA = resolve;
   });
   const handlers = new Map<string, ((event: unknown) => void)[]>();
+  const bearers: string[] = [];
   const entryFor = (which: "A" | "B" | null) =>
     which === null
       ? {}
@@ -207,6 +209,15 @@ function harness(entries: readonly unknown[], options: HarnessOptions = {}) {
   globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
     fetches += 1;
     const auth = (init?.headers as Record<string, string> | undefined)?.["Authorization"] ?? "";
+    bearers.push(
+      auth === `Bearer ${KEYS.A}`
+        ? "A"
+        : auth === `Bearer ${KEYS.B}`
+          ? "B"
+          : auth === `Bearer ${OAUTH_TOKEN}`
+            ? "oauth"
+            : "other",
+    );
     const which = auth === `Bearer ${KEYS.A}` ? "A" : auth === `Bearer ${KEYS.B}` ? "B" : undefined;
     if (options.gateA === true && which === "A") await fetchGateA;
     const status = options.status ?? (which === "B" && options.failB === true ? 503 : 200);
@@ -233,6 +244,9 @@ function harness(entries: readonly unknown[], options: HarnessOptions = {}) {
     state,
     get fetches(): number {
       return fetches;
+    },
+    get bearers(): readonly string[] {
+      return bearers;
     },
     get intervals(): number {
       return intervals;
@@ -536,4 +550,139 @@ test("duplicate switch events coalesce to one repoll, add no timer, and unsubscr
   bridge.emit("credential.switched", switchEvent("cred_b"));
   await Bun.sleep(20);
   expect(bridge.fetches).toBe(afterDispose);
+});
+
+function credentialEntry(integrationID: string, active: boolean, value: unknown, id?: string) {
+  return {
+    id: id ?? `${integrationID}:${active}`,
+    integrationID,
+    label: "synthetic",
+    active,
+    value,
+  };
+}
+
+test("a service-account key under either proved integration id yields the live quota", async () => {
+  for (const integrationID of ["opencode", "opencode-go"]) {
+    const bridge = harness([], {
+      list: async () => [credentialEntry(integrationID, true, { type: "key", key: KEYS.A })],
+    });
+    try {
+      await Bun.sleep(40);
+      const frame = await railFrame(sidebarClaim(bridge.claims));
+      expect(frame).toContain(LIVE_ROW);
+      expect(bridge.bearers).toEqual(["A"]);
+    } finally {
+      bridge.cleanup();
+    }
+  }
+});
+
+test("when both integration ids exist the active key wins", async () => {
+  for (const scenario of [
+    {
+      activeId: "opencode-go",
+      activeKey: "A" as const,
+      otherId: "opencode",
+      otherKey: "B" as const,
+      percent: 2,
+      row: LIVE_ROW,
+      bearer: "A",
+    },
+    {
+      activeId: "opencode",
+      activeKey: "B" as const,
+      otherId: "opencode-go",
+      otherKey: "A" as const,
+      percent: 31,
+      row: B_ROW,
+      bearer: "B",
+    },
+  ]) {
+    const bridge = harness([], {
+      list: async () => [
+        credentialEntry(scenario.activeId, true, { type: "key", key: KEYS[scenario.activeKey] }),
+        credentialEntry(scenario.otherId, false, { type: "key", key: KEYS[scenario.otherKey] }),
+      ],
+      payloads: { A: LIVE_PAYLOAD, B: B_PAYLOAD },
+    });
+    try {
+      await Bun.sleep(40);
+      const frame = await railFrame(sidebarClaim(bridge.claims));
+      expect(frame).toContain(scenario.row);
+      expect(bridge.bearers).toEqual([scenario.bearer]);
+    } finally {
+      bridge.cleanup();
+    }
+  }
+});
+
+test("absent, unrelated and connected-but-keyless credentials keep distinct reasons", async () => {
+  for (const scenario of [
+    { name: "absent", entries: [] as readonly unknown[], reason: "no-key" },
+    {
+      name: "unrelated",
+      entries: [credentialEntry("other", true, { type: "key", key: KEYS.A })],
+      reason: "no-key",
+    },
+    {
+      name: "oauth under opencode",
+      entries: [credentialEntry("opencode", true, { type: "oauth", access: OAUTH_TOKEN })],
+      reason: "no-go-key",
+    },
+    {
+      name: "empty key under opencode",
+      entries: [credentialEntry("opencode", true, { type: "key", key: "" })],
+      reason: "no-go-key",
+    },
+    {
+      name: "external under opencode-go",
+      entries: [credentialEntry("opencode-go", true, { type: "external" })],
+      reason: "no-go-key",
+    },
+  ]) {
+    const bridge = harness([], { list: async () => scenario.entries });
+    try {
+      await waitFor(
+        () => (typeof bridge.state.reason === "string" ? bridge.state.reason : undefined),
+        scenario.name,
+      );
+      expect(bridge.state.reason).toBe(scenario.reason);
+      const frame = await railFrame(sidebarClaim(bridge.claims));
+      expect(frame).toContain(`go        ${scenario.reason}`);
+      expect(frame).not.toContain(ZERO_ROW);
+      expect(bridge.fetches).toBe(0);
+      expect(bridge.bearers).not.toContain("oauth");
+    } finally {
+      bridge.cleanup();
+    }
+  }
+});
+
+test("a switch reported under opencode triggers the same identity-safe repoll", async () => {
+  let integrationID = "opencode";
+  const bridge = harness([], {
+    list: async () => [
+      credentialEntry(integrationID, true, {
+        type: "key",
+        key: integrationID === "opencode" ? KEYS.A : KEYS.B,
+      }),
+    ],
+    payloads: { A: LIVE_PAYLOAD, B: B_PAYLOAD },
+  });
+  try {
+    await Bun.sleep(40);
+    expect(await railFrame(sidebarClaim(bridge.claims))).toContain(LIVE_ROW);
+    const before = bridge.fetches;
+    integrationID = "opencode-go";
+    bridge.emit("credential.switched", { integrationID: "opencode", credentialID: "cred_b" });
+    await Bun.sleep(40);
+    const frame = await railFrame(sidebarClaim(bridge.claims));
+    expect(frame).toContain(B_ROW);
+    expect(frame).not.toContain(LIVE_ROW);
+    expect(bridge.bearers).toEqual(["A", "B"]);
+    expect(bridge.fetches).toBe(before + 1);
+  } finally {
+    bridge.cleanup();
+  }
 });
