@@ -46,6 +46,9 @@
   "scripts": {
     "test": "bun test ."
   },
+  "dependencies": {
+    "@opencode/plugin": "^2.4.3"
+  },
   "engines": {
     "bun": ">=1.0.0"
   }
