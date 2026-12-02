@@ -46,9 +46,17 @@
   "scripts": {
     "test": "bun test ."
   },
-  "dependencies": {
-    "@opencode/plugin": "^2.4.3"
+  "peerDependencies": {
+    "@opencode/plugin": ">=2.2.6 <3"
   },
+  "peerDependenciesMeta": {
+    "@opencode/plugin": {
+      "optional": true
+    }
+  },
+  "hostRuntime": [
+    "./rpc"
+  ],
   "engines": {
     "bun": ">=1.0.0"
   }
