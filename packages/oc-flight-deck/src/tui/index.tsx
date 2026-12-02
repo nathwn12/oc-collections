@@ -390,6 +390,10 @@ export default Plugin.define({
         // Read the go store inside the render too, so a poll re-runs the rail
         // exactly as the guard read does.
         go: goBridge?.usage,
+        goReason:
+          goBridge === undefined
+            ? "no-bridge"
+            : (goBridge.reason ?? (goBridge.usage === undefined ? "pending" : undefined)),
         dex: dexBridge?.value,
         // The id comes from the slot render props, read fresh on every render
         // rather than cached: the sidebar is not remounted on a session switch,

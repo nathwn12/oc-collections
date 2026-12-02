@@ -86,6 +86,7 @@ export interface StatSource {
    * type across the module boundary.
    */
   readonly go?: unknown;
+  readonly goReason?: unknown;
   /** Authenticated Codex CLI account limits: 5h and 1w, never Go usage. */
   readonly dex?: unknown;
 }
