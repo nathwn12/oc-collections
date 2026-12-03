@@ -1,0 +1,81 @@
+name: oc-talk compatibility
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - 'packages/oc-talk/**'
+      - 'bun.lock'
+      - 'package.json'
+      - 'bunfig.toml'
+      - '.npmrc'
+      - '.github/workflows/oc-talk-compatibility.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+jobs:
+  guard:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+
+      - name: Install workspace dependencies (locked)
+        run: bun install --frozen-lockfile
+
+      # Bun blocks @opencode/cli's postinstall unless the dependency is trusted:
+      # an untrusted install leaves a stub that cannot start. The pinned CLI is
+      # installed in an ephemeral directory, never into the workspace.
+      - name: Install pinned OpenCode CLI (approved lifecycle)
+        shell: bash
+        run: |
+          set -euo pipefail
+          CLI_DIR="$RUNNER_TEMP/oc-talk-cli-244"
+          mkdir -p "$CLI_DIR"
+          printf '%s\n' '{"dependencies":{"@opencode/cli":"2.4.4"},"trustedDependencies":["@opencode/cli"]}' > "$CLI_DIR/package.json"
+          bun install --cwd "$CLI_DIR"
+          EXE="$CLI_DIR/node_modules/@opencode/cli/bin/opencode.exe"
+          test -s "$EXE"
+          "$EXE" --version
+
+      - name: Pack and install the shipped oc-talk artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          ART_DIR="$RUNNER_TEMP/oc-talk-artifact"
+          mkdir -p "$ART_DIR"
+          cd packages/oc-talk
+          npm pack --pack-destination "$RUNNER_TEMP"
+          cd ../..
+          TGZ=$(cygpath -m "$(ls "$RUNNER_TEMP"/oc-talk-*.tgz | head -1)")
+          printf '{"dependencies":{"oc-talk":"file:%s","@opencode/plugin":"2.4.2"}}' "$TGZ" > "$ART_DIR/package.json"
+          bun install --cwd "$ART_DIR"
+          test -f "$ART_DIR/node_modules/oc-talk/src/index.js"
+          test -f "$ART_DIR/node_modules/oc-talk/src/transport.mjs"
+
+      - name: Run real-service compatibility guard on the packed artifact
+        working-directory: packages/oc-talk
+        env:
+          OC_TALK_GUARD_CLI: ${{ runner.temp }}/oc-talk-cli-244/node_modules/@opencode/cli/bin/opencode.exe
+          OC_TALK_GUARD_VERSION: 2.4.4
+          OC_TALK_GUARD_PLUGIN_ENTRY: ${{ runner.temp }}/oc-talk-artifact/node_modules/oc-talk/src/index.js
+          OC_TALK_GUARD_TRANSPORT_ENTRY: ${{ runner.temp }}/oc-talk-artifact/node_modules/oc-talk/src/transport.mjs
+        run: node scripts/guard.mjs
