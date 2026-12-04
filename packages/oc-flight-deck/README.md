@@ -65,4 +65,5 @@ All settings live in one global file; there are no per-project files. Start from
 - [Issues](https://github.com/nathwn12/oc-collections/issues)
 - [Releases](https://github.com/nathwn12/oc-collections/releases)
 - [Guide](https://github.com/nathwn12/oc-collections/blob/main/packages/oc-flight-deck/docs/GUIDE.md)
+- [Package source](https://github.com/nathwn12/oc-collections/tree/main/packages/oc-flight-deck)
 - [MIT licence](https://github.com/nathwn12/oc-collections/blob/main/LICENSE)

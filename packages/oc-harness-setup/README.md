@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://www.npmjs.com/package/oc-harness-setup"><img src="https://img.shields.io/npm/v/oc-harness-setup" alt="npm version" /></a>
-  <img src="https://img.shields.io/badge/platform-windows--64bit-2b3137" alt="Windows x64" />
+  <img src="https://img.shields.io/badge/platform-windows-2b3137" alt="Windows" />
   <a href="https://github.com/nathwn12/oc-collections/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT licence" /></a>
 </p>
 
@@ -50,7 +50,7 @@ Setup records progress in `state/setup-state.yaml` in the config dir. Plain `set
 
 ## Requirements
 
-- Windows 10 or 11.
+- Windows (10/11 recommended).
 - Node.js 22 or newer.
 - OpenCode 2.2.0 or newer. A 2.0/2.1 host warns before installing; a 1.x host is refused before anything is written.
 

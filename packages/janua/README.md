@@ -1,11 +1,11 @@
 <p align="center"><img src="https://raw.githubusercontent.com/nathwn12/oc-collections/main/packages/janua/assets/icon.svg" width="120" height="120" alt="janua icon" /></p>
-<h1 align="center">janua</h1>
+<h1 align="center">@nathwn12/janua</h1>
 
 <p align="center"><strong>Persistent interactive terminals for agents: spawn once, then write and read across calls.</strong></p>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/@nathwn12/janua"><img src="https://img.shields.io/npm/v/@nathwn12%2Fjanua" alt="npm version" /></a>
-  <img src="https://img.shields.io/badge/platform-windows--linux-2b3137" alt="Windows and Linux" />
+  <img src="https://img.shields.io/badge/platform-windows%20%7C%20macOS%20%7C%20linux-2b3137" alt="Windows, macOS, Linux" />
   <img src="https://img.shields.io/badge/tools-6-brightgreen" alt="6 tools" />
   <a href="https://github.com/nathwn12/oc-collections/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT licence" /></a>
 </p>

@@ -125,7 +125,7 @@ and returns the `talk_send` calls to make. It adds no tool and sends nothing;
 
 ## Requirements
 
-- OpenCode V2.
+- OpenCode V2 with @opencode/plugin >=2.3.2 <3.
 - Node 22 or newer.
 - The harness's own local service with a readable state file. No network, no telemetry.
 
@@ -138,4 +138,5 @@ and returns the `talk_send` calls to make. It adds no tool and sends nothing;
 - [Issues](https://github.com/nathwn12/oc-collections/issues)
 - [Releases](https://github.com/nathwn12/oc-collections/releases)
 - [Package source](https://github.com/nathwn12/oc-collections/tree/main/packages/oc-talk)
+- [Changelog](https://github.com/nathwn12/oc-collections/blob/main/packages/oc-talk/CHANGELOG.md)
 - [MIT licence](https://github.com/nathwn12/oc-collections/blob/main/LICENSE)
