@@ -3,6 +3,12 @@
 
 <p align="center"><strong>Sets an OpenCode session title from the session's lifecycle, so the list reads as a board.</strong></p>
 
+<p align="center">
+  <a href="https://www.npmjs.com/package/oc-title"><img src="https://img.shields.io/npm/v/oc-title" alt="npm version"></a>
+  <img src="https://img.shields.io/badge/platform-windows--linux-2b3137" alt="platform">
+  <a href="https://github.com/nathwn12/oc-collections/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT"></a>
+</p>
+
 ## Install
 
 Install with the official OpenCode command, then restart OpenCode:
@@ -64,3 +70,20 @@ A created event that beats its own record is retried for about a second instead 
 ```sh
 bun test .
 ```
+
+## Requirements
+
+- Bun >=1.0.0.
+- OpenCode V2 with tool registration and plugin RPC.
+
+## Status
+
+**Unverified** — as-is, use at your own risk.
+
+## Links
+
+- [Issues](https://github.com/nathwn12/oc-collections/issues)
+- [Releases](https://github.com/nathwn12/oc-collections/releases)
+- [Package source](https://github.com/nathwn12/oc-collections/tree/main/packages/oc-title)
+- [Changelog](https://github.com/nathwn12/oc-collections/blob/main/packages/oc-title/CHANGELOG.md)
+- [MIT licence](https://github.com/nathwn12/oc-collections/blob/main/LICENSE)

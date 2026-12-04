@@ -1,7 +1,7 @@
 <p align="center"><img src="https://raw.githubusercontent.com/nathwn12/oc-collections/main/packages/rea-shim/assets/icon.svg" width="120" height="120" alt="rea-shim icon" /></p>
 <h1 align="center">rea-shim</h1>
 
-<p align="center"><strong>Unofficial one-line MCP launcher for REA ([morluto/rea](https://github.com/morluto/rea)). No upstream code and no install hook: the official pinned agent is resolved by npx at run time.</strong></p>
+<p align="center"><strong>Unofficial one-line MCP launcher for REA (<a href="https://github.com/morluto/rea">morluto/rea</a>). No upstream code and no install hook: the official pinned agent is resolved by npx at run time.</strong></p>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/rea-shim"><img src="https://img.shields.io/npm/v/rea-shim" alt="npm version" /></a>
@@ -59,7 +59,7 @@ No upstream code in the tarball, no install-time script, no dependency, no downl
 
 ## Status
 
-Restored to the original morluto/rea stdio entry; the release lane derives the next version from this commit.
+**Unverified** — as-is, use at your own risk.
 
 ## History
 

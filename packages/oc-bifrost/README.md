@@ -61,7 +61,7 @@ A stranded-file scan warns when a V1 plugin file sits in a discovery directory t
 
 ## Requirements
 
-- OpenCode 2.2.6 or newer.
+- OpenCode V2 with @opencode/plugin >=2.2.6 <3.
 - Node 22 or later.
 - The npm registry must be reachable for the first fetch of a registry or GitHub plugin.
 
@@ -74,5 +74,6 @@ A stranded-file scan warns when a V1 plugin file sits in a discovery directory t
 - [Issues](https://github.com/nathwn12/oc-collections/issues)
 - [Releases](https://github.com/nathwn12/oc-collections/releases)
 - [Guide](https://github.com/nathwn12/oc-collections/blob/main/packages/oc-bifrost/docs/GUIDE.md)
+- [Changelog](https://github.com/nathwn12/oc-collections/blob/main/packages/oc-bifrost/CHANGELOG.md)
 - [Third-party notices](https://github.com/nathwn12/oc-collections/blob/main/packages/oc-bifrost/THIRD-PARTY-NOTICES.md)
 - [MIT licence](https://github.com/nathwn12/oc-collections/blob/main/LICENSE)

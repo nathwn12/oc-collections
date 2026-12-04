@@ -5,7 +5,7 @@
 
 <p align="center">
   <a href="https://www.npmjs.com/package/oc-discord-rpc"><img src="https://img.shields.io/npm/v/oc-discord-rpc" alt="npm version"></a>
-  <img src="https://img.shields.io/badge/platform-windows--linux-2b3137" alt="platform">
+  <img src="https://img.shields.io/badge/platform-windows--linux-2b3137" alt="Windows and Linux">
   <a href="https://github.com/nathwn12/oc-collections/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT"></a>
 </p>
 
@@ -96,6 +96,7 @@ The alternative is `https://raw.githubusercontent.com/lobehub/lobe-icons/refs/he
 ## Known limitations
 
 - Restart and reload behaviour is proven in unit tests but not yet on a live Discord host: the tests inject pid, uptime and the state file, so an actual OpenCode restart with Discord watching the card has not been observed.
+- Tested platform scope is Windows and Linux: unit tests cover the Windows named-pipe and Linux socket-directory candidate lists. macOS has no equivalent test, and no live card has been observed on macOS or Linux. The macOS/Linux config path above is OpenCode's own, not evidence that presence was verified there.
 
 ## Options
 
