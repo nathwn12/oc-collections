@@ -123,5 +123,3 @@ function main() {
 }
 
 if (require.main === module) main();
-
-module.exports = { PIN, SPEC, childDescriptor, doctorText, main, runServer };

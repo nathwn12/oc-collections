@@ -94,6 +94,18 @@ test("a refresh respects the body cap", async () => {
   expect(updates(ctx, "i")[0].title).toBe("active: abcde");
 });
 
+test("a cancelled refresh stops the read retry chain and writes nothing", async () => {
+  const ctx = createFakeCtx({}, { getMisses: 3 });
+  ctx.seed("abort", stamped("active: old scope", "active"));
+  const writer = createWriter(ctx, {});
+  const controller = new AbortController();
+  controller.abort();
+  const outcome = await writer.refresh("abort", "New Scope", { signal: controller.signal });
+  expect(outcome).toBe("cancelled");
+  expect(ctx.getCalls.length).toBeLessThanOrEqual(1);
+  expect(updates(ctx, "abort").length).toBe(0);
+});
+
 test("refresh and lifecycle events share one serialized chain", async () => {
   const ctx = createFakeCtx();
   ctx.seed("j", stamped("active: old scope", "active"));

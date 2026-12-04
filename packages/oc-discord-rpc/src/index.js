@@ -1,12 +1,13 @@
 // oc-discord-rpc wiring: subscribe to lifecycle events, publish the card on a
 // revision change, and leave no ghost presence behind on shutdown.
 //
-// This is a bare default export, not Plugin.define({...}). define is identity in
-// V2, and importing @opencode/plugin would fail here: this package declares no
-// dependencies. The shape is what the host executes either way.
+// This is a bare default export, not Plugin.define({...}). define is an identity
+// function in V2 (verified against @opencode/plugin's source), and importing it
+// here would add a dependency this package deliberately declares none of. The
+// shape is what the host executes either way.
 
 import { createClient } from "./ipc.mjs";
-import { resolveOpenedAt, defaultStateFile } from "./epoch.mjs";
+import { resolveOpenedAtWithStorage, defaultStateFile } from "./epoch.mjs";
 import { buildActivity, planAction, gateAfterAction, normalizeInterval } from "./presence.mjs";
 import { createState, applyEvent, selectSnapshot, revisionOf } from "./state.mjs";
 
@@ -18,6 +19,12 @@ const DEFAULT_SWEEP_TIMEOUT_MS = 2000;
 const DEFAULT_CATALOG_TIMEOUT_MS = 2000;
 const DEFAULT_CATALOG_TTL_MS = 60 * 60 * 1000;
 const DEFAULT_CATALOG_COOLDOWN_MS = 60 * 1000;
+// The reducer only reads these session lifecycle events; every name is a valid
+// V2 event type, so the host's filter cannot discard a card signal.
+const SESSION_EVENT_TYPES = [
+  'session.created', 'session.renamed', 'session.agent.selected',
+  'session.model.selected', 'session.step.started', 'session.status', 'session.idle',
+];
 // Retry the seed sweep at these gaps, then every five minutes, with a hard cap
 // so a host that never opens a session stops cleanly.
 const SWEEP_RETRY_DELAYS_MS = [2000, 5000, 15000, 60000];
@@ -233,13 +240,14 @@ export default {
 
       // Once per setup, never per turn: a fresh record (or, failing that, the
       // host process start time) survives /reload, so Discord keeps counting.
-      const openedAt = resolveOpenedAt({
+      const openedAt = await resolveOpenedAtWithStorage({
         now: () => clock(),
         uptime: epochUptime,
         pid: epochPid,
         stateFile: epochStateFile,
         read: epochRead,
         write: epochWrite,
+        storage: ctx.storage,
         trace,
       });
       const directory = ctx.location && typeof ctx.location.directory === 'string' && ctx.location.directory
@@ -638,7 +646,10 @@ export default {
         let delay = BACKOFF_START_MS;
         while (!controller.signal.aborted) {
           try {
-            for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
+            for await (const event of ctx.event.subscribe({
+              signal: controller.signal,
+              types: SESSION_EVENT_TYPES,
+            })) {
               if (controller.signal.aborted) break;
               counters.events++;
               delay = BACKOFF_START_MS;

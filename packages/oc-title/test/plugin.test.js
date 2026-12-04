@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import plugin from "../index.js";
+import { STATE_FOR } from "../state.js";
+import manifest from "../package.json";
 import { createFakeCtx, event } from "./fake-ctx.js";
 
 function mount(ctx) {
@@ -11,12 +13,37 @@ const lastUpdateFor = (ctx, sessionID) =>
   ctx.updates.filter((u) => u.sessionID === sessionID).at(-1);
 const lastFor = (ctx, sessionID) => lastUpdateFor(ctx, sessionID)?.title;
 
-test("setup is synchronous and returns a cleanup function", async () => {
+test("setup is synchronous and returns a cleanup function that disposes the tool registration", async () => {
   const ctx = createFakeCtx();
+  let disposed = 0;
+  ctx.tool.transform = async (cb) => {
+    cb({ add: (tool) => ctx.tools.push(tool) });
+    return { dispose: async () => { disposed++; } };
+  };
   const cleanup = plugin.setup(ctx);
   expect(plugin.id).toBe("oc-title");
   expect(typeof cleanup).toBe("function");
-  ctx.attachCleanup(cleanup);
+  expect(ctx.tools.filter((t) => t.name === "oc_title_refresh").length).toBe(1);
+  expect(disposed).toBe(0);
+  await cleanup();
+  expect(disposed).toBe(1);
+});
+
+test("the package declares the host runtime for its plugin entry", () => {
+  expect(Array.isArray(manifest.hostRuntime)).toBe(true);
+  expect(manifest.hostRuntime).toContain(".");
+});
+
+test("the subscription filters to every session event type the plugin handles", async () => {
+  const ctx = createFakeCtx();
+  mount(ctx);
+  await ctx.waitFor(() => ctx.subscribeArgs.length > 0);
+  const types = ctx.subscribeArgs[0]?.types;
+  expect(Array.isArray(types)).toBe(true);
+  for (const type of Object.keys(STATE_FOR)) expect(types).toContain(type);
+  expect(types).toContain("session.renamed");
+  expect(types.filter((t) => !t.startsWith("session."))).toEqual([]);
+  for (const args of ctx.subscribeArgs) expect(args.types).toEqual(types);
   await ctx.cleanup();
 });
 

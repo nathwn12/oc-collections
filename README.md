@@ -36,7 +36,7 @@ An MCP goes into your client's server list, a plugin into `plugins` in your `ope
 
 - Node 22 or newer. Each workspace's `package.json` declares its own engines range; read that source instead of a copied list.
 - OpenCode 2 for the plugins and the starter. Each package's install guide and manifest state its own host floor; read those sources rather than a copied table.
-- Windows 10 or 11 x64 for `oc-harness-setup` and `rea-shim`. `janua` runs on Windows, Linux and macOS.
+- Windows 10 or 11 x64 for `oc-harness-setup`. `rea-shim` and `janua` run on Windows, Linux and macOS.
 - An MCP client for `janua`.
 
 ## Development

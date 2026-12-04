@@ -10,7 +10,16 @@ export const APPLIED_CAP = 1024; // Bound for the applied seq map. (exported: te
 const READ_TRIES = 4; // session.created can beat its own record into the store.
 const READ_BACKOFF_MS = 150; // 150, 300, 600: about a second, then give up.
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms, signal) => new Promise((resolve) => {
+  if (signal?.aborted) return resolve();
+  let onAbort;
+  const timer = setTimeout(() => {
+    if (signal) signal.removeEventListener("abort", onAbort);
+    resolve();
+  }, ms);
+  onAbort = () => { clearTimeout(timer); resolve(); };
+  signal?.addEventListener("abort", onAbort, { once: true });
+});
 
 // unwrap: accept a record directly or wrapped as { data: record }.
 function unwrap(value) {
@@ -36,11 +45,12 @@ export function createWriter(ctx, { options = {}, trace = () => {} } = {}) {
   // readRecord: retry a miss rather than drop the write. A created event can
   // arrive before the record it names is readable, and one missed read is the
   // difference between a titled session and a bare one for the life of the session.
-  async function readRecord(id) {
+  async function readRecord(id, signal) {
     for (let attempt = 0; attempt < READ_TRIES; attempt++) {
-      const rec = unwrap(await ctx.session.get({ sessionID: id }));
+      if (signal?.aborted) return undefined;
+      const rec = unwrap(await ctx.session.get({ sessionID: id }, { signal }));
       if (rec && rec.id === id) return rec;
-      if (attempt < READ_TRIES - 1) await sleep(READ_BACKOFF_MS * 2 ** attempt);
+      if (attempt < READ_TRIES - 1) await sleep(READ_BACKOFF_MS * 2 ** attempt, signal);
     }
     return undefined;
   }
@@ -107,10 +117,12 @@ export function createWriter(ctx, { options = {}, trace = () => {} } = {}) {
     return enqueueRun(id, () => apply(id, state, seq));
   }
 
-  async function applyRefresh(id, scope) { // Rewrite only the scope of an existing auto title.
+  async function applyRefresh(id, scope, signal) { // Rewrite only the scope of an existing auto title.
     try {
+      if (signal?.aborted) return skip(id, "cancelled");
       if (typeof scope !== "string" || !scope.trim()) return skip(id, "no scope");
-      const rec = await readRecord(id);
+      const rec = await readRecord(id, signal);
+      if (signal?.aborted) return skip(id, "cancelled");
       if (!rec) return skip(id, "no matching record");
       if (typeof rec.title !== "string") return skip(id, "no title");
       const old = rec.metadata && typeof rec.metadata === "object" ? rec.metadata : {};
@@ -125,7 +137,7 @@ export function createWriter(ctx, { options = {}, trace = () => {} } = {}) {
       const next = normalizeTitle(scope, isChild(rec) ? null : effective, options);
       if (rec.title === next) return skip(id, "unchanged");
       const metadata = { ...old, "oc-title": { state: effective, at: Date.now() } };
-      await ctx.session.update({ sessionID: id, title: next, metadata });
+      await ctx.session.update({ sessionID: id, title: next, metadata }, { signal });
       counters.writes++;
       trace("refresh " + id + ": " + next);
       return "refreshed";
@@ -137,8 +149,8 @@ export function createWriter(ctx, { options = {}, trace = () => {} } = {}) {
   }
 
   // refresh: explicit scope update, serialized with lifecycle events on one chain.
-  function refresh(id, scope) {
-    return enqueueRun(id, () => applyRefresh(id, scope));
+  function refresh(id, scope, { signal } = {}) {
+    return enqueueRun(id, () => applyRefresh(id, scope, signal));
   }
 
   async function applyStamp(id, state) { // RPC: replace only the leading lifecycle prefix.

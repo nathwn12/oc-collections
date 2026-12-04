@@ -668,7 +668,7 @@ export async function registerV1Hooks(
     ["experimental.text.complete", "no V2 equivalent"],
   ]
   for (const [hook, note] of refused) {
-    if (asHandler(table[hook])) reporter.record(hook, "unsupported", note)
+    if (table[hook] !== undefined) reporter.record(hook, "unsupported", note)
   }
 
   return { cleanups }

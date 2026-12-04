@@ -48,7 +48,6 @@
   "description": "A consent-first OpenCode starter for Windows with skills and a doctor gate in one command.",
   "keywords": [
     "opencode",
-    "plugin",
     "starter",
     "agents",
     "skills",

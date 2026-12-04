@@ -10,7 +10,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { createState, applyEvent, selectSnapshot, revisionOf, splitModel } from '../src/state.mjs';
 import { DEFAULT_LARGE_IMAGE, DEFAULT_APP_ID } from '../src/index.js';
-import { OPENED_AT_MAX_AGE_MS, defaultStateFile, resolveOpenedAt } from '../src/epoch.mjs';
+import { DEFAULT_STORAGE_KEY, OPENED_AT_MAX_AGE_MS, defaultStateFile, resolveOpenedAt, resolveOpenedAtWithStorage } from '../src/epoch.mjs';
 import { buildActivity } from '../src/presence.mjs';
 
 const ENTRY = path.join(import.meta.dirname, '..', 'src', 'index.js');
@@ -1261,7 +1261,7 @@ function epochDir(t) {
 }
 
 // Two calls to bootEpoch are two module instances: exactly what a /reload does.
-async function bootEpoch(env, start, t) {
+async function bootEpoch(env, start, t, extraCtx = {}) {
   const mod = await load();
   const clock = fakeClock(start);
   const rec = recorder();
@@ -1272,6 +1272,7 @@ async function bootEpoch(env, start, t) {
     options: { appId: '123456', minIntervalMs: 0 },
     app: { name: 'OpenCode' },
     event: { subscribe: scripted([created('s1')]) },
+    ...extraCtx,
   });
   await tick();
   t.after(() => cleanup());
@@ -1412,4 +1413,275 @@ test('a throwing trace logger cannot fail setup', (t) => {
     trace: () => { throw new Error('broken logger'); },
   });
   assert.equal(openedAt, now - 2000);
+});
+
+// --- ctx.storage: host-owned epoch state, with the raw file as fallback ----
+
+function fakeStorage(initial) {
+  const calls = [];
+  let value = initial;
+  return {
+    calls,
+    async get(key) { calls.push({ method: 'get', key }); return value; },
+    async set(key, record) { calls.push({ method: 'set', key, record }); value = record; },
+    async remove(key) { calls.push({ method: 'remove', key }); value = undefined; },
+  };
+}
+
+test('a fresh same-host record in ctx.storage reuses the exact epoch', async () => {
+  const now = 1795869962203;
+  const openedAt = now - 3000;
+  const storage = fakeStorage({ openedAt, hostPid: 4242, updatedAt: openedAt });
+  const resolved = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 30, pid: 4242, storage,
+  });
+  assert.equal(resolved, openedAt);
+  assert.deepEqual(storage.calls.map((call) => call.method), ['get', 'set']);
+  assert.equal(storage.calls[0].key, DEFAULT_STORAGE_KEY);
+  assert.deepEqual(storage.calls[1].record, { openedAt, hostPid: 4242, updatedAt: now });
+});
+
+test('a storage record from another pid or past the freshness window re-derives', async () => {
+  const now = 1795869962203;
+  const records = [
+    { openedAt: now - 1000, hostPid: 1111, updatedAt: now - 1000 },
+    { openedAt: now - OPENED_AT_MAX_AGE_MS - 1, hostPid: 2222, updatedAt: now - OPENED_AT_MAX_AGE_MS - 1 },
+  ];
+  for (const record of records) {
+    const storage = fakeStorage(record);
+    const uptime = 7;
+    const resolved = await resolveOpenedAtWithStorage({
+      now: () => now, uptime: () => uptime, pid: 2222, storage,
+    });
+    assert.equal(resolved, now - uptime * 1000);
+    assert.deepEqual(storage.calls.at(-1).record, {
+      openedAt: resolved, hostPid: 2222, updatedAt: now,
+    });
+  }
+});
+
+test('a missing, malformed or throwing ctx.storage read with no raw record falls back to uptime', async (t) => {
+  const now = 1795869962203;
+  const stateFile = path.join(epochDir(t), 'missing.json');
+  for (const value of [undefined, 'not json', 42, ['array']]) {
+    const storage = fakeStorage(value);
+    const resolved = await resolveOpenedAtWithStorage({
+      now: () => now, uptime: () => 5, pid: 9, storage, stateFile,
+    });
+    assert.equal(resolved, now - 5000);
+    assert.equal(storage.calls.at(-1).record.hostPid, 9);
+  }
+  const storage = { get: async () => { throw new Error('storage offline'); }, set: async () => {} };
+  const resolved = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 5, pid: 9, storage, stateFile,
+  });
+  assert.equal(resolved, now - 5000);
+});
+
+test('a non-finite resolution removes stale ctx.storage state instead of writing garbage', async () => {
+  const storage = fakeStorage({ openedAt: 1, hostPid: 9, updatedAt: 1 });
+  const resolved = await resolveOpenedAtWithStorage({
+    now: () => Number.NaN, uptime: () => 5, pid: 9, storage,
+  });
+  assert.equal(Number.isFinite(resolved), false);
+  assert.deepEqual(storage.calls.map((call) => call.method), ['get', 'remove']);
+  assert.equal(storage.calls[1].key, DEFAULT_STORAGE_KEY);
+});
+
+test('a throwing ctx.storage set or remove never fails resolution', async () => {
+  const now = 1795869962203;
+  const storage = {
+    get: async () => ({ openedAt: now - 100, hostPid: 9, updatedAt: now - 100 }),
+    set: () => { throw new Error('read-only'); },
+    remove: () => { throw new Error('read-only'); },
+  };
+  await assert.doesNotReject(() => resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 1, pid: 9, storage,
+  }));
+  const rejected = {
+    get: async () => null,
+    set: async () => { throw new Error('rejected write'); },
+  };
+  await assert.doesNotReject(() => resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 1, pid: 9, storage: rejected,
+  }));
+  await tick();
+});
+
+test('setup prefers ctx.storage and never touches the raw state file', async (t) => {
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const start = 1795869962203;
+  const openedAt = start - 4000;
+  const storage = fakeStorage({ openedAt, hostPid: 4242, updatedAt: openedAt });
+  const { rec } = await bootEpoch(
+    { stateFile, pid: 4242, uptime: () => 40 }, start, t, { storage },
+  );
+  assert.equal(rec.sends()[0].timestamps.start, Math.floor(openedAt / 1000));
+  assert.equal(fs.existsSync(stateFile), false);
+  assert.deepEqual(storage.calls.map((call) => call.method), ['get', 'set']);
+});
+
+test('an empty ctx.storage migrates a fresh same-host raw record and keeps its epoch', async (t) => {
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const now = 1795869962203;
+  const openedAt = now - 3000;
+  fs.writeFileSync(stateFile, JSON.stringify({ openedAt, hostPid: 4242, updatedAt: openedAt }));
+  const storage = fakeStorage(null);
+  const resolved = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 30, pid: 4242, stateFile, storage,
+  });
+  assert.equal(resolved, openedAt, 'an upgrade from the raw file does not restart the clock');
+  assert.deepEqual(storage.calls.map((call) => call.method), ['get', 'set', 'set']);
+  assert.deepEqual(storage.calls[1].record, { openedAt, hostPid: 4242, updatedAt: openedAt },
+    'the raw record is seeded into storage verbatim');
+  assert.deepEqual(storage.calls[2].record, { openedAt, hostPid: 4242, updatedAt: now },
+    'the reused epoch is refreshed in storage');
+});
+
+test('a never-resolving ctx.storage get is bounded and still migrates the raw record', async (t) => {
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const now = 1795869962203;
+  const openedAt = now - 3000;
+  fs.writeFileSync(stateFile, JSON.stringify({ openedAt, hostPid: 4242, updatedAt: openedAt }));
+  const calls = [];
+  const storage = {
+    get: () => new Promise(() => {}),
+    set: async (key, record) => { calls.push({ key, record }); },
+  };
+  const started = Date.now();
+  const resolved = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 30, pid: 4242, stateFile, storage, storageTimeoutMs: 10,
+  });
+  assert.ok(Date.now() - started < 500, 'a hung store cannot stall setup');
+  assert.equal(Number.isFinite(resolved), true);
+  assert.equal(resolved, openedAt, 'the raw file supplies the epoch when the store times out');
+  assert.deepEqual(calls.map((call) => call.record), [
+    { openedAt, hostPid: 4242, updatedAt: openedAt },
+    { openedAt, hostPid: 4242, updatedAt: now },
+  ], 'the raw record is migrated verbatim, then refreshed');
+});
+
+test('setup migrates the raw epoch into empty ctx.storage before publishing the card', async (t) => {
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const start = 1795869962203;
+  const openedAt = start - 4000;
+  fs.writeFileSync(stateFile, JSON.stringify({ openedAt, hostPid: 4242, updatedAt: openedAt }));
+  const storage = fakeStorage(undefined);
+  const { rec } = await bootEpoch(
+    { stateFile, pid: 4242, uptime: () => 40 }, start, t, { storage },
+  );
+  assert.equal(rec.sends()[0].timestamps.start, Math.floor(openedAt / 1000),
+    'the upgrade keeps the old timestamps.start');
+  assert.equal(storage.calls[0].method, 'get');
+  assert.equal(storage.calls.at(-1).record.openedAt, openedAt);
+  assert.equal(fs.readFileSync(stateFile, 'utf8'), JSON.stringify({ openedAt, hostPid: 4242, updatedAt: openedAt }),
+    'the raw file is left intact; storage now owns the epoch');
+});
+
+test('an injected read migrates into empty storage but never overrides a valid storage record', async (t) => {
+  const now = 1795869962203;
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const rawOpenedAt = now - 9000;
+  const raw = { openedAt: rawOpenedAt, hostPid: 4242, updatedAt: rawOpenedAt };
+  let reads = 0;
+  const read = () => { reads++; return raw; };
+
+  const empty = fakeStorage(undefined);
+  const migrated = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 40, pid: 4242, stateFile, storage: empty, read,
+  });
+  assert.equal(migrated, rawOpenedAt, 'the injected read is the migration fallback');
+  assert.equal(reads, 1);
+  assert.deepEqual(empty.calls[1].record, raw);
+
+  const storedOpenedAt = now - 3000;
+  const storage = fakeStorage({ openedAt: storedOpenedAt, hostPid: 4242, updatedAt: storedOpenedAt });
+  reads = 0;
+  const resolved = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 30, pid: 4242, stateFile, storage, read,
+  });
+  assert.equal(resolved, storedOpenedAt, 'the storage record wins over the injected read');
+  assert.equal(reads, 0, 'the injected read is not consulted when storage holds a record');
+  assert.equal(fs.existsSync(stateFile), false, 'the raw file is not even opened');
+});
+
+test('a get-only storage still persists through an injected write', async (t) => {
+  const now = 1795869962203;
+  const openedAt = now - 3000;
+  const storage = { get: async () => ({ openedAt, hostPid: 4242, updatedAt: openedAt }) };
+  const writes = [];
+  const resolved = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 30, pid: 4242,
+    stateFile: path.join(epochDir(t), 'discord-rpc.json'), storage,
+    write: (_file, record) => writes.push(record),
+  });
+  assert.equal(resolved, openedAt);
+  assert.deepEqual(writes, [{ openedAt, hostPid: 4242, updatedAt: now }],
+    'a missing set is not an excuse to drop persistence');
+});
+
+test('storage.set and an injected write both receive the refreshed record', async (t) => {
+  const now = 1795869962203;
+  const openedAt = now - 3000;
+  const storage = fakeStorage({ openedAt, hostPid: 4242, updatedAt: openedAt });
+  const writes = [];
+  const resolved = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 30, pid: 4242,
+    stateFile: path.join(epochDir(t), 'discord-rpc.json'), storage,
+    write: (_file, record) => writes.push(record),
+  });
+  assert.equal(resolved, openedAt);
+  assert.deepEqual(storage.calls.map((call) => call.method), ['get', 'set']);
+  assert.deepEqual(storage.calls[1].record, { openedAt, hostPid: 4242, updatedAt: now },
+    'storage is refreshed even though a raw writer was injected');
+  assert.deepEqual(writes, [{ openedAt, hostPid: 4242, updatedAt: now }],
+    'the injected writer still receives the refreshed record');
+});
+
+test('a migration seeds and refreshes storage even with an injected write', async (t) => {
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const now = 1795869962203;
+  const openedAt = now - 3000;
+  fs.writeFileSync(stateFile, JSON.stringify({ openedAt, hostPid: 4242, updatedAt: openedAt }));
+  const storage = fakeStorage(null);
+  const writes = [];
+  const resolved = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 30, pid: 4242, stateFile, storage,
+    write: (_file, record) => writes.push(record),
+  });
+  assert.equal(resolved, openedAt);
+  assert.deepEqual(storage.calls.map((call) => call.method), ['get', 'set', 'set'],
+    'the migration seed and the refresh both reach storage');
+  assert.deepEqual(storage.calls[1].record, { openedAt, hostPid: 4242, updatedAt: openedAt });
+  assert.deepEqual(storage.calls[2].record, { openedAt, hostPid: 4242, updatedAt: now });
+  assert.deepEqual(writes, [{ openedAt, hostPid: 4242, updatedAt: now }],
+    'the injected writer still receives only the refresh');
+});
+
+test('a get-only storage with no injected write persists to the raw state file', async (t) => {
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const now = 1795869962203;
+  const openedAt = now - 3000;
+  const storage = { get: async () => ({ openedAt, hostPid: 4242, updatedAt: openedAt }) };
+  const resolved = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 30, pid: 4242, stateFile, storage,
+  });
+  assert.equal(resolved, openedAt);
+  assert.deepEqual(JSON.parse(fs.readFileSync(stateFile, 'utf8')), {
+    openedAt, hostPid: 4242, updatedAt: now,
+  });
+});
+
+test('event.subscribe receives only the session types the card consumes', async () => {
+  let options;
+  const { cleanup } = await boot((opts) => {
+    options = opts;
+    return scripted([])(opts);
+  });
+  assert.deepEqual(options.types.slice().sort(), [
+    'session.agent.selected', 'session.created', 'session.idle', 'session.model.selected',
+    'session.renamed', 'session.status', 'session.step.started',
+  ]);
+  assert.ok(options.signal instanceof AbortSignal);
+  await cleanup();
 });
