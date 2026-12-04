@@ -23,7 +23,9 @@
  * in its paths derives nothing and is skipped.
  *
  * Level, highest wins: major on `!` or `BREAKING CHANGE`; else minor on `feat`;
- * else patch on `fix`/`perf`. A 0.x base bumps the minor instead of the major.
+ * else patch on `fix`/`perf`/`docs`. A docs commit counts only when it lands in
+ * a path the package owns: root docs touch no package and release nothing.
+ * A 0.x base bumps the minor instead of the major.
  *
  * Refusals (each names what to change):
  *   EMPTY_RANGE        no commit since the base
@@ -90,7 +92,8 @@ const TYPES = {
   feat: "minor",
   fix: "patch",
   perf: "patch",
-  docs: "ignore",
+  // Docs count only inside a package's owned path; root docs own no package.
+  docs: "patch",
   chore: "ignore",
   ci: "ignore",
   build: "ignore",
@@ -265,7 +268,7 @@ function lockCellChanged(sha, dir, root, releasedVersion) {
  * range; a commit that touches only the root lockfile joins it only when that
  * commit changes the package's version cell there. A commit touching no owned
  * path is never in the range, however it is typed: this is what keeps one
- * package's change (or a docs-only change) from bumping the other five.
+ * package's change, docs included, from bumping the other five.
  */
 export function readOwnedCommits(baseRef, dir, root = ROOT, releasedVersion = null) {
   const own = readCommits(baseRef, [dir], root)
@@ -787,7 +790,7 @@ const FIXTURES = [
     expect: { ok: true, level: "minor", version: "0.2.0", note: "base is the manifest version 0.1.0" },
   },
   {
-    name: "ignore-lists",
+    name: "docs-counts-and-ignore-lists",
     baseVersion: "1.2.3",
     baseSource: "tag",
     commits: [
@@ -797,7 +800,7 @@ const FIXTURES = [
     ],
     manifestVersion: "1.3.0",
     changelog: FIXTURE_CHANGELOG,
-    expect: { ok: true, level: "minor", version: "1.3.0", considered: 1, ignored: 2 },
+    expect: { ok: true, level: "minor", version: "1.3.0", considered: 2, ignored: 1 },
   },
   {
     name: "accept-changelog-closed",
@@ -821,13 +824,19 @@ const FIXTURES = [
     name: "refuse-only-chore",
     baseVersion: "1.2.3",
     baseSource: "tag",
-    commits: [
-      { sha: "h1", subject: "docs: say what the tool does" },
-      { sha: "h2", subject: "chore: sync the lockfile" },
-    ],
+    commits: [{ sha: "h2", subject: "chore: sync the lockfile" }],
     manifestVersion: "1.2.3",
     changelog: FIXTURE_CHANGELOG,
-    expect: { ok: false, codes: ["NO_RELEASABLE"], version: null },
+    expect: { ok: false, codes: ["NO_RELEASABLE"], version: null, ignored: 1 },
+  },
+  {
+    name: "docs-only-patch",
+    baseVersion: "1.2.3",
+    baseSource: "tag",
+    commits: [{ sha: "h1", subject: "docs(pkg): craft the npm README" }],
+    manifestVersion: "1.2.4",
+    changelog: FIXTURE_CHANGELOG,
+    expect: { ok: true, level: "patch", version: "1.2.4", considered: 1, ignored: 0 },
   },
   {
     name: "refuse-non-conventional",
@@ -1135,6 +1144,7 @@ const FIXTURE_BASE = "0.1.0"
 const FIXTURE_PACKAGES = [
   { dir: "oc-bifrost", name: "@nathwn12/oc-bifrost", scoped: true },
   { dir: "janua", name: "@nathwn12/janua", scoped: true },
+  { dir: "oc-discord-rpc", name: "oc-discord-rpc", scoped: false },
   { dir: "oc-flight-deck", name: "oc-flight-deck", scoped: false },
   { dir: "oc-harness-setup", name: "oc-harness-setup", scoped: false },
   { dir: "oc-phone-link", name: "oc-phone-link", scoped: false },
@@ -1214,9 +1224,14 @@ const GIT_CASES = [
     expect: { "@nathwn12/janua": "0.2.0" },
   },
   {
-    name: "git-ignores-a-docs-commit",
+    name: "git-ignores-a-root-docs-commit",
     commits: [{ subject: "docs: explain the release lane", files: { "docs/release.md": "# release lane\n", "README.md": "# fixture\n" } }],
     expect: {},
+  },
+  {
+    name: "git-counts-a-package-docs-commit",
+    commits: [{ subject: "docs(janua): craft the npm README", files: { "packages/janua/README.md": "# janua\n" } }],
+    expect: { "@nathwn12/janua": "0.1.1" },
   },
   {
     name: "git-counts-a-lockfile-cell-change",
