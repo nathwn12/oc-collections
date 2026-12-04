@@ -1,6 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { registerV1Hooks } from "../dist/hooks.js"
+import { COMPAT_MATRIX } from "../dist/compat-matrix.js"
 import { createReporter } from "../dist/report.js"
 
 /** Minimal V2 context that records every registration. */
@@ -985,6 +986,23 @@ test("bridge: autocontinue is refused out loud", async () => {
 
 test("bridge: text.complete is refused out loud", async () => {
   await assertRefused("experimental.text.complete")
+})
+
+test("bridge: non-function values on refused hooks are reported, not silently dropped", async () => {
+  // A V1 module may supply config/auth/provider as a plain value; asHandler() alone skips it.
+  const refusals = COMPAT_MATRIX.filter(
+    (row) => row.level === "unsupported" && !row.hook.startsWith("client."),
+  )
+  assert.ok(refusals.length > 0, "the matrix has no bridge-owned refusal rows — the guard is broken")
+  for (const { hook } of refusals) {
+    const { ctx, registered } = fakeContext()
+    const reporter = createReporter(`refuse-nonfn-${hook}`, {})
+    await registerV1Hooks(ctx, { [hook]: {} }, reporter)
+    const report = reporter.reports.find((entry) => entry.hook === hook)
+    assert.ok(report, `${hook} was silently dropped when its V1 value was a non-function object`)
+    assert.equal(report.level, "unsupported", `${hook} must be refused, not bridged`)
+    assert.equal(registered.size, 0, `${hook} must not register anything`)
+  }
 })
 
 test("bridge: chat.params fans out to every model-request kind", async () => {

@@ -32,6 +32,9 @@
       "default": "./rpc.js"
     }
   },
+  "hostRuntime": [
+    "."
+  ],
   "files": [
     "index.js",
     "rpc.js",

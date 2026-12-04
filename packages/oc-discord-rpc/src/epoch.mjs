@@ -8,7 +8,7 @@
 // restart does not); otherwise it comes from the host process start time.
 // Resolution never uses a bare per-load now. Every dependency is injectable,
 // so the whole decision is provable offline without touching the real state
-// file.
+// file. Host storage reads are bounded by DEFAULT_STORAGE_TIMEOUT_MS.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -20,6 +20,13 @@ import path from 'node:path';
 // clock from uptime.
 export const OPENED_AT_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 
+// ctx.storage is keyed and scoped to the plugin; the raw state file remains a
+// fallback for hosts that expose no storage context.
+export const DEFAULT_STORAGE_KEY = 'discord-rpc';
+
+// A host store is an RPC: a get that never settles must not hold setup hostage.
+export const DEFAULT_STORAGE_TIMEOUT_MS = 1000;
+
 // The host state home used elsewhere in this repo is ~/.local/state/opencode
 // (oc-talk publishes service.json there). Reuse it; do not invent a new root.
 export function defaultStateFile() {
@@ -28,6 +35,11 @@ export function defaultStateFile() {
 
 function finite(value) {
   return typeof value === 'number' && Number.isFinite(value);
+}
+
+function usableRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    && finite(value.openedAt);
 }
 
 function readRecord(file) {
@@ -106,5 +118,76 @@ export function resolveOpenedAt(options = {}) {
   try {
     trace('presence clock from ' + source);
   } catch { /* best effort: a broken logger never blocks setup */ }
+  return openedAt;
+}
+
+/**
+ * Resolve the epoch through ctx.storage when the host provides it. A storage
+ * record wins; an empty store migrates a usable raw record once. The sync
+ * resolver keeps its contract: get is raced against a finite deadline, so a
+ * hung store is treated as empty, and write/remove are best effort.
+ * @param {{storage?: {get?: Function, set?: Function, remove?: Function},
+ *   storageKey?: string, storageTimeoutMs?: number, read?: (file: string) => any,
+ *   write?: (file: string, record: object) => void, [key: string]: any}} [options]
+ * @returns {Promise<number>}
+ */
+export async function resolveOpenedAtWithStorage(options = {}) {
+  const cfg = options && typeof options === 'object' ? options : {};
+  const storage = cfg.storage;
+  if (!storage || typeof storage.get !== 'function') return resolveOpenedAt(cfg);
+
+  const key = typeof cfg.storageKey === 'string' && cfg.storageKey
+    ? cfg.storageKey : DEFAULT_STORAGE_KEY;
+  const timeoutMs = finite(cfg.storageTimeoutMs) && cfg.storageTimeoutMs > 0
+    ? cfg.storageTimeoutMs : DEFAULT_STORAGE_TIMEOUT_MS;
+  const stateFile = typeof cfg.stateFile === 'string' && cfg.stateFile
+    ? cfg.stateFile : defaultStateFile();
+  let record = null;
+  let timer;
+  const expired = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(undefined), timeoutMs);
+  });
+  try {
+    const value = await Promise.race([
+      Promise.resolve().then(() => storage.get(key)),
+      expired,
+    ]);
+    if (usableRecord(value)) record = value;
+  } catch { /* an unreadable store is the same as an empty one */ }
+  finally { clearTimeout(timer); }
+
+  if (!record) {
+    let raw = null;
+    try {
+      raw = typeof cfg.read === 'function' ? cfg.read(stateFile) : readRecord(stateFile);
+    } catch { /* an unreadable raw file is the same as a missing one */ }
+    if (usableRecord(raw)) {
+      record = raw;
+      if (typeof storage.set === 'function') {
+        // One-time upgrade: the old raw epoch becomes the storage record so a
+        // later /reload finds it there without touching the state file again.
+        try { Promise.resolve(storage.set(key, raw)).catch(() => {}); } catch {}
+      }
+    }
+  }
+
+  const hasStorageSet = typeof storage.set === 'function';
+  const hasInjectedWrite = typeof cfg.write === 'function';
+  // Storage must never go stale just because a raw writer was also injected.
+  const write = hasStorageSet || hasInjectedWrite
+    ? (_file, value) => {
+        if (hasStorageSet) {
+          try { Promise.resolve(storage.set(key, value)).catch(() => {}); } catch {}
+        }
+        if (hasInjectedWrite) {
+          try { Promise.resolve(cfg.write(_file, value)).catch(() => {}); } catch {}
+        }
+      }
+    : writeRecord;
+  const openedAt = resolveOpenedAt({ ...cfg, read: () => record, write });
+  if (!finite(openedAt) && typeof storage.remove === 'function') {
+    // A broken clock must not leave an unusable record behind.
+    try { Promise.resolve(storage.remove(key)).catch(() => {}); } catch {}
+  }
   return openedAt;
 }

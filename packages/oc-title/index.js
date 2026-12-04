@@ -1,7 +1,7 @@
 // oc-title wiring: subscribe to lifecycle events, sweep at setup and cleanly stop.
 
 import { normalizeTitle, stateOf } from "./title.js";
-import { STATE_FOR, sessionIDOf, seqOf, deriveState, isChild } from "./state.js";
+import { STATE_FOR, SESSION_EVENT_TYPES, sessionIDOf, seqOf, deriveState, isChild } from "./state.js";
 import { createWriter, counters } from "./write.js";
 import { LifecycleRpc, makeLifecycleHandler } from "./rpc.js";
 import { scopeFromMessage, newestUserMessage } from "./refresh.js";
@@ -56,8 +56,18 @@ export default {
 
     // Explicit scope refresh: a small tool that rewrites only the scope text of a
     // title this plugin already stamped. The writer owns every guard and ordering.
+    let toolRegistration = null;
+    let toolPending = null;
+    let toolDisposal = null;
+    const disposeTool = () => {
+      if (toolDisposal) return toolDisposal;
+      const registration = toolRegistration;
+      if (!registration || typeof registration.dispose !== "function") return Promise.resolve();
+      toolDisposal = Promise.resolve().then(() => registration.dispose()).catch(() => {});
+      return toolDisposal;
+    };
     if (ctx.tool && typeof ctx.tool.transform === "function") {
-      void ctx.tool.transform((editor) => {
+      toolPending = Promise.resolve(ctx.tool.transform((editor) => {
         editor.add({
           name: "oc_title_refresh",
           description: "Refresh an OpenCode session title's scope from the session's latest user request (or an explicit scope), without changing its state, closing a closed session, or touching a title oc-title has not stamped. Returns JSON with ok, sessionID and outcome.",
@@ -71,25 +81,31 @@ export default {
           },
           execute: async (input, context) => {
             const args = input && typeof input === "object" ? input : {};
+            const signal = context?.signal;
             const id = (typeof args.session === "string" && args.session) || (typeof context?.sessionID === "string" ? context.sessionID : "");
             if (!id) return { content: JSON.stringify({ ok: false, reason: "no session id" }) };
+            if (signal?.aborted) return { content: JSON.stringify({ ok: false, reason: "cancelled" }) };
             let scope = typeof args.scope === "string" && args.scope.trim() ? args.scope : undefined;
             if (!scope) {
-              // Documented V2 SessionContext method: session.context({sessionID})
+              // Documented V2 SessionContext method: session.context({sessionID}, {signal})
               // returns the full SessionMessageInfo[]; there is no message.list.
               if (typeof ctx?.session?.context !== "function") return { content: JSON.stringify({ ok: false, reason: "no scope and no session context reader" }) };
               try {
-                scope = scopeFromMessage(newestUserMessage(await ctx.session.context({ sessionID: id })));
+                scope = scopeFromMessage(newestUserMessage(await ctx.session.context({ sessionID: id }, { signal })));
               } catch (err) {
                 return { content: JSON.stringify({ ok: false, reason: "message read failed: " + (err?.message ?? err) }) };
               }
             }
             if (!scope) return { content: JSON.stringify({ ok: false, reason: "no user scope" }) };
-            const outcome = await writer.refresh(id, scope);
+            if (signal?.aborted) return { content: JSON.stringify({ ok: false, reason: "cancelled" }) };
+            const outcome = await writer.refresh(id, scope, { signal });
             return { content: JSON.stringify({ ok: outcome === "refreshed", sessionID: id, outcome }) };
           },
         });
-      });
+      })).then(
+        (registration) => { toolRegistration = registration; if (cleanupStarted) void disposeTool(); },
+        (err) => { counters.failures++; trace(`tool register failed: ${err?.message ?? err}`); },
+      );
     }
 
     const controller = new AbortController();
@@ -113,7 +129,7 @@ export default {
       let delay = 1000;
       while (!controller.signal.aborted) {
         try {
-          for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
+          for await (const event of ctx.event.subscribe({ signal: controller.signal, types: SESSION_EVENT_TYPES })) {
             counters.events++;
             delay = 1000;
             const type = event?.type;
@@ -147,6 +163,8 @@ export default {
       try { await writer.flush(CLEANUP_TIMEOUT_MS); } catch {}
       if (rpcPending) { try { await withTimeout(rpcPending, CLEANUP_TIMEOUT_MS); } catch {} }
       await disposeRpc();
+      if (toolPending) { try { await withTimeout(toolPending, CLEANUP_TIMEOUT_MS); } catch {} }
+      await disposeTool();
     };
   },
 };
