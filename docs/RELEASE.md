@@ -67,3 +67,7 @@ node scripts/derive-release.mjs --tag-exists '@nathwn12/janua@0.3.1'  # 0: exist
 node scripts/cleanroom.mjs --check         # harness green and red-on-broken
 npm run build && node scripts/cleanroom.mjs
 ```
+
+## Release pages
+
+`node scripts/check-release-pages.mjs` reads published GitHub releases through the API and fails the `ci` gate when a product has more than one page, any page's tag is not `<product>-latest`, or the `<product>-latest` page carries no asset named `<product>.apk`; `oc-phone-link` keeps one `oc-phone-link-latest` page carrying `oc-phone-link.apk`. Version tags such as `oc-phone-link@2.4.1` stay the derivation input for `scripts/derive-release.mjs` and never become release pages; each release overwrites the rolling page, and this read-only check names every offending product, page and tag without creating, editing or deleting a page or tag.

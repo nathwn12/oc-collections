@@ -1,11 +1,13 @@
-# The gate. Five jobs on four lanes: `static` runs the no-install checks on
+# The gate. Six jobs on five lanes: `static` runs the no-install checks on
 # Windows; `docs` carries the folded docs-report checks on Ubuntu (lychee
 # downloads a Linux binary, so it cannot run on the Windows runner); `plan`
 # derives the per-package check matrix from the shared plan; `check` runs one
 # leg per workspace on Windows through the scoped wrapper
 # (`node scripts/workspace-run.mjs check --package <name>`), so a red package
 # fails its own leg instead of the whole monorepo gate; `posix` runs janua's
-# own tests on Ubuntu, where its POSIX pipe path executes instead of skipping.
+# own tests on Ubuntu, where its POSIX pipe path executes instead of skipping;
+# `release-pages` reads the GitHub API and enforces one rolling page per
+# product.
 #
 # `npm run check` stays the documented root gate: scripts/check-docs.mjs, then
 # its selftest, then scripts/workspace-run.mjs check, which runs each
@@ -112,6 +114,27 @@ jobs:
         if: always()
         run: |
           echo "scope: ${{ steps.scope.outputs.code == 'true' && 'code changed - the full gate ran' || 'docs-only - build skipped, the check stays green' }}"
+
+  release-pages:
+    # Read-only guard for the owner's rule: one published page per product,
+    # tagged <product>-latest, with the stable <product>.apk asset. It runs on
+    # every gate event so a page created outside a PR is still caught on main.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+
+      - name: Published release pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/check-release-pages.mjs
 
   # Folded in from docs-report.yml, which branch protection does not require.
   # Kept on ubuntu-latest: lychee's action unpacks an x86_64-linux binary.
