@@ -117,7 +117,7 @@ export default {
         for (const rec of records) {
           if (isChild(rec) || typeof rec?.id !== "string" || typeof rec?.title !== "string") continue;
           const state = stateOf(rec.title) ?? deriveState(rec);
-          if (rec.title !== normalizeTitle(rec.title, state, options)) writer.enqueue(rec.id, state);
+          if (rec.title !== normalizeTitle(rec.title, state, options)) writer.enqueue(rec.id, state, undefined, "sweep");
         }
       } catch (err) {
         counters.failures++;
@@ -134,13 +134,15 @@ export default {
             delay = 1000;
             const type = event?.type;
             if (typeof type !== "string" || !type.startsWith("session.")) continue;
+            // Compaction is a maintenance phase, not a lifecycle state change.
+            if (type.startsWith("session.compaction.")) { counters.skips++; trace("skip " + type); continue; }
             const id = sessionIDOf(event);
             if (!id) { counters.skips++; trace("skip " + type + ": no session id"); continue; }
             const state = STATE_FOR[type];
             // An unmapped session event is the catch-up path, not a no-op: the
             // writer stamps a session it has never stamped and leaves the rest be.
             if (!state) trace("catch-up " + type);
-            writer.enqueue(id, state, seqOf(event));
+            writer.enqueue(id, state, seqOf(event), type);
           }
           if (controller.signal.aborted) break;
           trace("subscription ended; restarting");

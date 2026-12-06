@@ -11,7 +11,7 @@
 
 ## Install
 
-Install with the official OpenCode command, then restart OpenCode:
+Install with the official OpenCode command:
 
 ```sh
 opencode plugin add oc-title
@@ -23,13 +23,15 @@ Or add the plugin to your config yourself:
 { "plugins": ["oc-title"] }
 ```
 
+V2 applies config changes live and reloads plugins on save.
+
 Config file: `%USERPROFILE%\.config\opencode\opencode.jsonc` on Windows or `~/.config/opencode/opencode.jsonc` on macOS/Linux.
 
 Inside config values OpenCode also substitutes `{env:USERPROFILE}` (Windows) and `{env:HOME}` (macOS/Linux) — config-string syntax, not shell syntax.
 
 ## First use
 
-Open a session after the restart. Its title follows the session lifecycle:
+Open a session. Its title follows the session lifecycle:
 
 - Parent sessions read `active: text`, `parked: text` or `closed: text`.
 - Child sessions read the lowercased text alone, with no state prefix.
@@ -37,7 +39,7 @@ Open a session after the restart. Its title follows the session lifecycle:
 - Closed is final: an archived session is never reopened by a late idle.
 - A tool call is never invented: a record without a string title is left alone.
 
-Verify it after the restart: open a new session and its title reads `active: <text>`; park the session and the prefix changes to `parked: <text>`. The session metadata carries the same state as `oc-title: { state, at }`.
+Verify it: open a new session and its title reads `active: <text>`; park the session and the prefix changes to `parked: <text>`. The session metadata carries the same state as `oc-title: { state, at }`.
 
 ## Scope refresh
 
