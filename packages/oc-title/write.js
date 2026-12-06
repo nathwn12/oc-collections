@@ -1,6 +1,6 @@
 // The only ctx-touching module: serialized, guarded title writes.
 
-import { normalizeTitle, stateOf, bodyOf, stampPrefix, STATES } from "./title.js";
+import { normalizeTitle, stateOf, bodyOf, stampPrefix, stateMarkerOf, STATES } from "./title.js";
 import { isChild, isArchived, deriveState } from "./state.js";
 
 export const counters = { events: 0, writes: 0, skips: 0, failures: 0 }; // Shared health counters.
@@ -55,26 +55,34 @@ export function createWriter(ctx, { options = {}, trace = () => {} } = {}) {
     return undefined;
   }
 
-  async function apply(id, state, seq) { // Perform one guarded write inside the chain.
-    const last = applied.get(id);
-    if (typeof seq === "number" && typeof last === "number" && seq < last) return skip(id, "stale seq " + seq);
-    if (typeof seq === "number") remember(id, seq);
+  async function apply(id, state, seq, type) { // Perform one guarded write inside the chain.
     try {
       const rec = await readRecord(id);
       if (!rec) return skip(id, "no matching record");
       if (typeof rec.title !== "string") return skip(id, "no title");
+      const old = rec.metadata && typeof rec.metadata === "object" ? rec.metadata : {};
+      const meta = old["oc-title"] && typeof old["oc-title"] === "object" ? old["oc-title"] : undefined;
+      // B5: the watermark lives in metadata, so a new writer inherits it on read.
+      // The in-memory map is only this writer's fast path.
+      const persisted = meta && typeof meta.seq === "number" ? meta.seq : undefined;
+      const last = applied.get(id);
+      const watermark = typeof persisted === "number"
+        ? (typeof last === "number" ? Math.max(persisted, last) : persisted)
+        : last;
+      if (typeof seq === "number" && typeof watermark === "number" && seq < watermark) return skip(id, "stale seq " + seq);
       // A closed title is final for every event, mapped or unmapped: the
       // lifecycle map may not reopen a session the title has already closed.
       // Children carry bare titles, so closed must also be read from the
       // oc-title metadata state and from the archived flag - the same three
       // signals applyRefresh uses to keep a closed session final.
-      const closed = stateOf(rec.title) === "closed" || rec.metadata?.["oc-title"]?.state === "closed" || isArchived(rec);
+      // B2: a whole-title state word is a marker, never body text.
+      const marker = stateMarkerOf(rec.title);
+      const closed = marker === "closed" || stateOf(rec.title) === "closed" || meta?.state === "closed" || isArchived(rec);
       // A session the plugin has never stamped gets one pass from whatever event
       // reaches it, so a missed session.created repairs itself. A catch-up may
       // confirm a closed title, never reopen it.
       let target = state;
       if (target == null) {
-        const meta = rec.metadata && typeof rec.metadata === "object" ? rec.metadata["oc-title"] : undefined;
         if (meta && meta.state) return skip(id, "already stamped");
         target = closed ? "closed" : deriveState(rec);
         trace("catch-up " + id + ": derived " + target);
@@ -83,15 +91,27 @@ export function createWriter(ctx, { options = {}, trace = () => {} } = {}) {
       }
       const child = isChild(rec);
       const effective = isArchived(rec) ? "closed" : target;
-      const old = rec.metadata && typeof rec.metadata === "object" ? rec.metadata : {};
-      const stamped = !!(old["oc-title"] && typeof old["oc-title"] === "object");
+      const stamped = !!meta;
+      // B4: a repeated created event is not a new lifecycle state.
+      // A sweep stamp derives parked from timestamps; it is not a lifecycle
+      // state, so a first created event may still activate that session.
+      if (type === "session.created" && stamped && meta.state === "parked" && meta.via !== "sweep" && effective === "active") {
+        return skip(id, "created does not reactivate");
+      }
       if (stamped && bodyOf(rec.title) !== bodyOf(rec.title).toLowerCase()) return skip(id, "manual rename");
-      if (stamped && !child && stateOf(rec.title) === effective && old["oc-title"].state === effective) return skip(id, "unchanged");
-      const next = stamped && !child ? stampPrefix(rec.title, effective) : normalizeTitle(rec.title, child ? null : effective, options);
-      const metadata = { ...old, "oc-title": { state: effective, at: Date.now() } };
+      if (stamped && !child && stateOf(rec.title) === effective && meta.state === effective) return skip(id, "unchanged");
+      // B2: keep a state marker byte-for-byte and record its state in metadata.
+      const next = marker
+        ? rec.title
+        : stamped && !child
+          ? stampPrefix(rec.title, effective)
+          : normalizeTitle(rec.title, child ? null : effective, options);
+      const metadata = { ...old, "oc-title": { state: effective, at: Date.now(), ...(typeof seq === "number" && { seq }), ...(type && { via: type }) } };
       const titleChanged = rec.title !== next;
-      if (!titleChanged && old["oc-title"]?.state === effective) return skip(id, "unchanged");
+      if (!titleChanged && meta?.state === effective) return skip(id, "unchanged");
       await ctx.session.update({ sessionID: id, metadata, ...(titleChanged && { title: next }) });
+      // B6: only a resolved host update consumes the seq; a failure stays retryable.
+      if (typeof seq === "number") remember(id, seq);
       counters.writes++;
       trace("write " + id + ": " + (titleChanged ? next : "metadata"));
       return titleChanged ? "wrote" : "metadata";
@@ -113,8 +133,8 @@ export function createWriter(ctx, { options = {}, trace = () => {} } = {}) {
     return chained;
   }
 
-  function enqueue(id, state, seq) { // A lifecycle event write.
-    return enqueueRun(id, () => apply(id, state, seq));
+  function enqueue(id, state, seq, type) { // A lifecycle event write.
+    return enqueueRun(id, () => apply(id, state, seq, type));
   }
 
   async function applyRefresh(id, scope, signal) { // Rewrite only the scope of an existing auto title.
