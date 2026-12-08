@@ -34,13 +34,13 @@ const BOARD_FILE = path.join(os.tmpdir(), 'oc-talk-opt-in-board.yaml');
 
 const DESCRIPTIONS = {
   talk_send:
-    'Deliver one text message into another session by `session` (id `ses_...` or unambiguous title substring; never `session_id`), as synthetic session input: it schedules the peer, appears in its inbox as a synthetic note, and never renders as a TUI user turn. ' +
-    'The text carries an envelope with your session id, title and reply target so the peer can answer with talk_send, and metadata.ocTalk carries the same fields for tools; a positive `wait` polls until the peer idles and returns only messages newer than this send, not a fixed delay. ' +
-    'Never guesses: an unknown or ambiguous title returns the candidate list as data, and only `delivery: "steer"` is accepted because queue delivery was removed.',
+    'Send one text message into the live chat under this access matrix: parent→own child, parent→other parent, and child→own parent are allowed; all other pairs are refused. ' +
+    'Subagents must address only their parent: a child never contacts other sessions directly; it asks its parent to relay. ' +
+    'Discover the flat tools `talk_send` and `talk_inbox`; delivery is `steer` into the live chat.',
   talk_inbox:
-    'Read one session\'s messages as id, role, text, tools and time, newest first, default 20; peer mail arrives as synthetic notes carrying the `[oc-talk] from` envelope, and `session` (never `session_id`) defaults to the session that called this tool. ' +
-    '`since` keeps only what is newer, `type` filters, `wait` seconds blocks until the session idles again before reading, and an opaque `cursor` from a previous read is reused rather than reconstructed. ' +
-    'Reads only: it never sends, wakes, or steers another session, and an unknown title returns candidates instead of a guess.',
+    'Read one session\'s messages under this access matrix: parent→own child, parent→other parent, and child→own parent are allowed; all other pairs are refused. ' +
+    'Subagents may read only their parent session and must name it explicitly, because the default target applies to parent callers only. ' +
+    'A child never contacts other sessions directly and asks its parent to relay; the flat tools are `talk_send` and `talk_inbox`.',
   talk_board:
     'Read the nstack board at <repo>/.nstack/board.yaml as rows of session, state, ticket, seam and since; the file\'s `heartbeat` and `leaseUntil` are internal lease fields outside this row contract. ' +
     'A missing file returns an empty list and a clear message instead of an error. ' +
@@ -88,6 +88,30 @@ test('the V2 definition registers exactly the four talk tools when boardFile is 
     assert.equal(tool.options.codemode, false);
     assert.equal(tool.description, DESCRIPTIONS[tool.name], 'routing description drifted: ' + tool.name);
   }
+  const send = added.find((tool) => tool.name === 'talk_send');
+  const inbox = added.find((tool) => tool.name === 'talk_inbox');
+  for (const description of [send.description, inbox.description]) {
+    assert.match(description, /parent→own child/);
+    assert.match(description, /parent→other parent/);
+    assert.match(description, /child→own parent/);
+    assert.match(description, /all other pairs are refused/);
+    assert.match(description, /talk_send.*talk_inbox/);
+    assert.match(description, /child never contacts other sessions directly/);
+  }
+  assert.match(send.description, /Subagents must address only their parent/);
+  assert.match(inbox.description, /Subagents may read only their parent session/);
+  assert.match(send.input.properties.session.description, /child may address only its own parent/);
+  assert.match(inbox.input.properties.session.description, /child may read only its own parent/);
+  assert.match(inbox.description, /default target applies to parent callers only/);
+  assert.match(inbox.input.properties.session.description, /default target applies to parent callers only/);
+});
+
+test('the README states the read rule, the parent-only default, and the relay rule', () => {
+  const readme = fs.readFileSync(path.join(import.meta.dirname, '..', 'README.md'), 'utf8');
+  assert.doesNotMatch(readme, /read any session/i, 'the inbox rule must match the access matrix');
+  assert.match(readme, /a child reads only its own parent/);
+  assert.match(readme, /defaults to the calling session for a parent caller; a child must name its parent explicitly/);
+  assert.match(readme, /A child never contacts other sessions directly: it asks its parent to relay/);
 });
 
 test('a default install registers only two tools and leaks no board convention', async () => {
@@ -144,7 +168,7 @@ test('an ambiguous title returns candidates instead of guessing', async () => {
   ]);
 
   const one = await resolveTarget('smoke', scan);
-  assert.deepEqual(one, { ok: true, id: 'ses_solo', title: 'smoke tests' });
+  assert.deepEqual(one, { ok: true, id: 'ses_solo', title: 'smoke tests', parentID: '' });
 
   // Case-sensitive by contract: a differently-cased title is a miss, not a guess.
   const cased = await resolveTarget('Build lane', scan);
@@ -194,7 +218,7 @@ test('an id-shaped target resolves by direct GET, never a search', async () => {
     return { ok: true, session: { id, title: 'active work' } };
   };
 
-  assert.deepEqual(await resolveTarget('ses_a', countedScan, getter), { ok: true, id: 'ses_a', title: 'active work' });
+  assert.deepEqual(await resolveTarget('ses_a', countedScan, getter), { ok: true, id: 'ses_a', title: 'active work', parentID: '' });
   assert.equal(asked, 'ses_a', 'the id must reach the direct getter verbatim');
   assert.equal(scans, 0, 'an id must never trigger a title search');
 
@@ -229,12 +253,12 @@ test('a truncated search refuses instead of resolving a single match', async () 
     return { ok: true, sessions: SESSIONS, truncated: true, pages: 20 };
   };
   const viaId = await resolveTarget('ses_solo', counted, async (id) => ({ ok: true, session: { id } }));
-  assert.deepEqual(viaId, { ok: true, id: 'ses_solo', title: '' });
+  assert.deepEqual(viaId, { ok: true, id: 'ses_solo', title: '', parentID: '' });
   assert.equal(scans, 0);
 
   // A complete scan still resolves one hit; a capped scan that found nothing
   // resolves nothing either, and still reports itself as partial.
-  assert.deepEqual(await resolveTarget('smoke', scan), { ok: true, id: 'ses_solo', title: 'smoke tests' });
+  assert.deepEqual(await resolveTarget('smoke', scan), { ok: true, id: 'ses_solo', title: 'smoke tests', parentID: '' });
   const none = await resolveTarget('no such session', capped);
   assert.equal(none.error, 'session_not_found');
   assert.equal(none.truncated, true);
@@ -259,6 +283,11 @@ test('the transport is the only file that carries the credential or loopback add
 // A recording backend: every call is captured and each verb answers with the
 // smallest payload its caller needs, so a whole tool execute runs offline with
 // no peer and no network.
+function sessionResponse(args, title = 'active work') {
+  const id = String(args.find((arg) => String(arg).startsWith('sessionID=')) || '').slice('sessionID='.length);
+  return { ok: true, json: { data: { id, title } } };
+}
+
 function recorder(session = { id: 'ses_a', title: 'active work', location: { directory: '/work/a' } }) {
   const calls = [];
   const run = async (args) => {
@@ -314,6 +343,218 @@ function envel(text, id = 'ses_caller', title = 'active work') {
 
 const CALLER = { sessionID: 'ses_caller', signal: undefined };
 
+// The wire shape the service sends: a primary session has no parentID key, and
+// a child carries the id of its parent.
+const ROLE_SESSIONS = {
+  ses_parent: { id: 'ses_parent', title: 'lead parent' },
+  ses_child: { id: 'ses_child', title: 'child', parentID: 'ses_parent' },
+  ses_sibling: { id: 'ses_sibling', title: 'sibling', parentID: 'ses_parent' },
+  ses_other_parent: { id: 'ses_other_parent', title: 'other parent' },
+  ses_child_other: { id: 'ses_child_other', title: 'other child', parentID: 'ses_other_parent' },
+};
+
+function roleRunner(calls, options = {}) {
+  return async (args) => {
+    calls.push(args);
+    const [verb, target] = args;
+    if (verb === 'session.get') {
+      const id = String(args.find((arg) => String(arg).startsWith('sessionID=')) || '').slice('sessionID='.length);
+      if (id === options.failedCaller) return { ok: false, code: 'backend_error', detail: 'lookup failed' };
+      const session = ROLE_SESSIONS[id];
+      if (!session) return { ok: false, code: 'session_not_found', detail: 'not found' };
+      const data = { ...session };
+      if (id === options.unusableParentID) data.parentID = 7;
+      if (id === options.malformedParentID) data.parentID = 'not-a-session';
+      return { ok: true, json: { data } };
+    }
+    if (verb === 'session.list') return { ok: true, json: { data: Object.values(ROLE_SESSIONS) } };
+    if (verb === 'post' && String(target).endsWith('/synthetic')) {
+      return { ok: true, json: { data: { id: 'msg_sent', sessionID: String(target).split('/')[3] } } };
+    }
+    if (verb === 'session.message.list') {
+      return { ok: true, json: { data: [{ id: 'msg_read', type: 'assistant', text: 'message' }], cursor: {} } };
+    }
+    return { ok: true, json: { data: {} } };
+  };
+}
+
+async function roleTool(name, options) {
+  const mod = await load();
+  const calls = [];
+  mod.setApiRunner(roleRunner(calls, options));
+  const { ctx, added } = host();
+  await mod.default.setup(ctx);
+  return { tool: added.find((tool) => tool.name === name), calls };
+}
+
+function roleContext(sessionID) {
+  return { sessionID, signal: undefined };
+}
+
+function assertNoMessageIO(calls, expectedCount) {
+  assert.equal(calls.length, expectedCount, 'only session lookups may run before authorization');
+  assert.equal(calls.filter((args) => args[0] === 'post').length, 0, 'refusal must not post');
+  assert.equal(calls.filter((args) => args[0] === 'session.message.list').length, 0, 'refusal must not read messages');
+}
+
+test('talk_send enforces the seven parent and child relationships', async () => {
+  const cases = [
+    { caller: 'ses_parent', target: 'ses_child', allowed: true },
+    { caller: 'ses_parent', target: 'ses_other_parent', allowed: true },
+    { caller: 'ses_child', target: 'ses_parent', allowed: true },
+    { caller: 'ses_child', target: 'ses_sibling', allowed: false },
+    { caller: 'ses_child', target: 'ses_other_parent', allowed: false },
+    { caller: 'ses_parent', target: 'ses_child_other', allowed: false },
+    { caller: 'ses_child', target: 'ses_child_other', allowed: false },
+  ];
+  for (const item of cases) {
+    const { tool, calls } = await roleTool('talk_send');
+    const out = JSON.parse((await tool.execute({ session: item.target, text: 'message' }, roleContext(item.caller))).content);
+    if (item.allowed) {
+      assert.equal(out.error, undefined, JSON.stringify(item));
+      assert.equal(calls.length, 3, 'two lookups and one post');
+      assert.equal(calls.filter((args) => args[0] === 'post').length, 1);
+      assert.equal(calls.filter((args) => args[0] === 'session.message.list').length, 0);
+    } else {
+      assert.deepEqual(out, {
+        error: 'forbidden',
+        reason: 'caller role cannot access target role',
+        caller: item.caller,
+        target: item.target,
+      });
+      assertNoMessageIO(calls, 2);
+    }
+  }
+});
+
+test('talk_inbox enforces the same seven relationships before reading', async () => {
+  const cases = [
+    { caller: 'ses_parent', target: 'ses_child', allowed: true },
+    { caller: 'ses_parent', target: 'ses_other_parent', allowed: true },
+    { caller: 'ses_child', target: 'ses_parent', allowed: true },
+    { caller: 'ses_child', target: 'ses_sibling', allowed: false },
+    { caller: 'ses_child', target: 'ses_other_parent', allowed: false },
+    { caller: 'ses_parent', target: 'ses_child_other', allowed: false },
+    { caller: 'ses_child', target: 'ses_child_other', allowed: false },
+  ];
+  for (const item of cases) {
+    const { tool, calls } = await roleTool('talk_inbox');
+    const out = JSON.parse((await tool.execute({ session: item.target }, roleContext(item.caller))).content);
+    if (item.allowed) {
+      assert.equal(out.error, undefined, JSON.stringify(item));
+      assert.equal(calls.length, 3, 'two lookups and one message read');
+      assert.equal(calls.filter((args) => args[0] === 'session.message.list').length, 1);
+      assert.equal(calls.filter((args) => args[0] === 'post').length, 0);
+    } else {
+      assert.deepEqual(out, {
+        error: 'forbidden',
+        reason: 'caller role cannot access target role',
+        caller: item.caller,
+        target: item.target,
+      });
+      assertNoMessageIO(calls, 2);
+    }
+  }
+});
+
+test('talk_send fails closed when the caller lookup fails or the caller parentID is unusable', async () => {
+  for (const options of [{ failedCaller: 'ses_parent' }, { unusableParentID: 'ses_parent' }, { malformedParentID: 'ses_parent' }]) {
+    const { tool, calls } = await roleTool('talk_send', options);
+    const out = JSON.parse((await tool.execute({ session: 'ses_child', text: 'message' }, roleContext('ses_parent'))).content);
+    assert.deepEqual(out, {
+      error: 'forbidden',
+      reason: 'caller session role could not be verified',
+      caller: 'ses_parent',
+      target: 'ses_child',
+    });
+    assertNoMessageIO(calls, 2);
+  }
+});
+
+test('talk_inbox fails closed when the caller lookup fails or the caller parentID is unusable', async () => {
+  for (const options of [{ failedCaller: 'ses_parent' }, { unusableParentID: 'ses_parent' }, { malformedParentID: 'ses_parent' }]) {
+    const { tool, calls } = await roleTool('talk_inbox', options);
+    const out = JSON.parse((await tool.execute({ session: 'ses_child' }, roleContext('ses_parent'))).content);
+    assert.deepEqual(out, {
+      error: 'forbidden',
+      reason: 'caller session role could not be verified',
+      caller: 'ses_parent',
+      target: 'ses_child',
+    });
+    assertNoMessageIO(calls, 2);
+  }
+});
+
+test('both tools fail closed when the target parentID is a non-string or a malformed value', async () => {
+  const unusable = [{ unusableParentID: 'ses_child' }, { malformedParentID: 'ses_child' }];
+  for (const name of ['talk_send', 'talk_inbox']) {
+    for (const options of unusable) {
+      const { tool, calls } = await roleTool(name, options);
+      const input = name === 'talk_send' ? { session: 'ses_child', text: 'message' } : { session: 'ses_child' };
+      const out = JSON.parse((await tool.execute(input, roleContext('ses_parent'))).content);
+      assert.deepEqual(out, {
+        error: 'forbidden',
+        reason: 'target session role could not be verified',
+        caller: 'ses_parent',
+        target: 'ses_child',
+      });
+      assertNoMessageIO(calls, 2);
+    }
+  }
+});
+
+test('both tools report a missing target as session_not_found and touch no messages', async () => {
+  for (const name of ['talk_send', 'talk_inbox']) {
+    const { tool, calls } = await roleTool(name);
+    const input = name === 'talk_send' ? { session: 'ses_gone', text: 'message' } : { session: 'ses_gone' };
+    const out = JSON.parse((await tool.execute(input, roleContext('ses_parent'))).content);
+    assert.equal(out.error, 'session_not_found');
+    assertNoMessageIO(calls, 1);
+  }
+});
+
+test('a primary with no parentID key reaches another primary, and a child reaches exactly its parent', async () => {
+  // The fixtures keep the wire shape: no primary carries a parentID key.
+  for (const id of ['ses_parent', 'ses_other_parent']) {
+    assert.equal(Object.prototype.hasOwnProperty.call(ROLE_SESSIONS[id], 'parentID'), false, id + ' must omit parentID');
+  }
+  assert.equal(ROLE_SESSIONS.ses_child.parentID, 'ses_parent');
+
+  for (const name of ['talk_send', 'talk_inbox']) {
+    const { tool, calls } = await roleTool(name);
+    const input = name === 'talk_send' ? { session: 'ses_other_parent', text: 'message' } : { session: 'ses_other_parent' };
+    const out = JSON.parse((await tool.execute(input, roleContext('ses_parent'))).content);
+    assert.equal(out.error, undefined, name + ': ' + JSON.stringify(out));
+    assert.equal(calls.length, 3, name + ': two lookups and one message call');
+  }
+
+  // A child names its parent by id and by title, and each path resolves to that parent only.
+  for (const session of ['ses_parent', 'lead parent']) {
+    const { tool, calls } = await roleTool('talk_send');
+    const out = JSON.parse((await tool.execute({ session, text: 'message' }, roleContext('ses_child'))).content);
+    assert.equal(out.error, undefined, session + ': ' + JSON.stringify(out));
+    assert.equal(out.sessionID, 'ses_parent');
+    assert.equal(calls.filter((args) => args[0] === 'post').length, 1);
+  }
+  const sibling = await roleTool('talk_send');
+  const refused = JSON.parse((await sibling.tool.execute({ session: 'sibling', text: 'message' }, roleContext('ses_child'))).content);
+  assert.equal(refused.error, 'forbidden');
+  assert.equal(refused.target, 'ses_sibling');
+  assertNoMessageIO(sibling.calls, 2);
+});
+
+test('talk_inbox refuses a child that omits session, because the default target is the child itself', async () => {
+  const { tool, calls } = await roleTool('talk_inbox');
+  const out = JSON.parse((await tool.execute({}, roleContext('ses_child'))).content);
+  assert.deepEqual(out, {
+    error: 'forbidden',
+    reason: 'caller role cannot access target role',
+    caller: 'ses_child',
+    target: 'ses_child',
+  });
+  assertNoMessageIO(calls, 2);
+});
+
 // Capture the timer a blocking tool sets for its wait deadline. Identifying it
 // by its callback source avoids counting the other timers the wait path sets.
 async function withWaitTimerSpy(fn) {
@@ -344,7 +585,7 @@ function failingListBackend(throwOnList) {
   let lists = 0;
   return async (args) => {
     const verb = args[0];
-    if (verb === 'session.get') return { ok: true, json: { data: { id: 'ses_a', title: 'active work' } } };
+    if (verb === 'session.get') return sessionResponse(args);
     if (verb === 'post') return { ok: true, json: { data: { id: 'msg_own', sessionID: 'ses_a' } } };
     if (verb === 'session.message.list') {
       lists++;
@@ -401,7 +642,7 @@ async function waitingTool() {
   mod.setApiRunner(async (args) => {
     calls.push(args);
     const [verb, target] = args;
-    if (verb === 'session.get') return { ok: true, json: { data: { id: 'ses_a', title: 'active work' } } };
+    if (verb === 'session.get') return sessionResponse(args);
     if (verb === 'post' && String(target).endsWith('/synthetic')) {
       posted = true;
       return { ok: true, json: { data: { id: 'msg_sent', sessionID: 'ses_a' } } };
@@ -506,21 +747,19 @@ test('the synthetic metadata carries the ocTalk reply fields and the package ver
   assert.equal(out.replyTo, 'ses_caller');
 });
 
-test('a caller with no session id keeps the bare text and reports from: null', async () => {
-  const pkg = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'package.json'), 'utf8'));
+test('a caller with no session id is refused before a send', async () => {
   const { tool, calls } = await toolWith('talk_send');
   const out = JSON.parse((await tool.execute({ session: 'ses_a', text: 'bare handoff' }, {})).content);
-  assert.equal(out.error, undefined, 'a missing caller must not break the send');
-  assert.equal(out.from, null);
-  assert.equal(out.replyTo, null);
-  const body = syntheticBody(calls);
-  assert.equal(body.text, 'bare handoff', 'compatibility: no envelope without a caller');
-  assert.deepEqual(body.metadata.ocTalk, { from: null, replyTo: null, version: pkg.version });
-  assert.equal(body.description, 'oc-talk');
-  assert.equal(calls.filter((a) => a[0] === 'session.get').length, 1, 'only the target is looked up');
+  assert.deepEqual(out, {
+    error: 'forbidden',
+    reason: 'caller session role could not be verified',
+    caller: '',
+    target: 'ses_a',
+  });
+  assertNoMessageIO(calls, 1);
 });
 
-test('a caller lookup backend_unavailable keeps caller identity and reply target', async () => {
+test('a failed caller lookup is refused before a send', async () => {
   const mod = await load();
   const calls = [];
   mod.setApiRunner(async (args) => {
@@ -540,12 +779,13 @@ test('a caller lookup backend_unavailable keeps caller identity and reply target
   await mod.default.setup(ctx);
   const tool = added.find((t) => t.name === 'talk_send');
   const out = JSON.parse((await tool.execute({ session: 'ses_a', text: 'hello' }, CALLER)).content);
-  assert.equal(out.error, undefined, JSON.stringify(out));
-  assert.equal(out.replyTo, 'ses_caller');
-  assert.deepEqual(out.from, { sessionID: 'ses_caller', title: '' });
-  const body = syntheticBody(calls);
-  assert.match(body.text, /^\[oc-talk\] from ses_caller ".*"\n/);
-  assert.ok(body.text.startsWith('[oc-talk] from ses_caller "'), 'envelope should carry caller id: ' + body.text);
+  assert.deepEqual(out, {
+    error: 'forbidden',
+    reason: 'caller session role could not be verified',
+    caller: 'ses_caller',
+    target: 'ses_a',
+  });
+  assertNoMessageIO(calls, 2);
 });
 
 test('an incoming envelope is not wrapped a second time', async () => {
@@ -564,7 +804,7 @@ async function replyTool(history) {
   let posted = false;
   mod.setApiRunner(async (args) => {
     const [verb, target] = args;
-    if (verb === 'session.get') return { ok: true, json: { data: { id: 'ses_a', title: 'active work' } } };
+    if (verb === 'session.get') return sessionResponse(args);
     if (verb === 'post' && String(target).endsWith('/synthetic')) {
       posted = true;
       return { ok: true, json: { data: { id: 'msg_own', sessionID: 'ses_a', type: 'synthetic' } } };
@@ -644,7 +884,7 @@ test('talk_inbox reads synthetic peer mail with its envelope', async () => {
   const envelope = envel('please review the parser', 'ses_peer', 'parser lane');
   mod.setApiRunner(async (args) => {
     const [verb] = args;
-    if (verb === 'session.get') return { ok: true, json: { data: { id: 'ses_caller', title: 'dispatcher' } } };
+    if (verb === 'session.get') return sessionResponse(args, 'dispatcher');
     if (verb === 'session.message.list') {
       return { ok: true, json: { data: [{ id: 'msg_mail', type: 'synthetic', time: { created: 900 }, text: envelope }], cursor: {} } };
     }
@@ -823,7 +1063,7 @@ test('talk_send is fire-and-forget by default and reports timedOut only when ask
   mod.setApiRunner(async (args) => {
     calls.push(args);
     const [verb] = args;
-    if (verb === 'session.get') return { ok: true, json: { data: { id: 'ses_a', title: 'active work' } } };
+    if (verb === 'session.get') return sessionResponse(args);
     if (verb === 'post') {
       posted = true;
       return { ok: true, json: { data: { id: 'msg_sent', sessionID: 'ses_a' } } };
@@ -844,7 +1084,7 @@ test('a turn boundary that predates the send never counts as completion', async 
   const mod = await load();
   mod.setApiRunner(async (args) => {
     const [verb, target] = args;
-    if (verb === 'session.get') return { ok: true, json: { data: { id: 'ses_a', title: 'active work' } } };
+    if (verb === 'session.get') return sessionResponse(args);
     if (verb === 'post' && String(target).endsWith('/synthetic')) {
       return { ok: true, json: { data: { id: 'msg_sent', sessionID: 'ses_a' } } };
     }
@@ -864,7 +1104,7 @@ test('a peer that never reaches a turn boundary reports timedOut:true, never suc
   const mod = await load();
   mod.setApiRunner(async (args) => {
     const [verb, target] = args;
-    if (verb === 'session.get') return { ok: true, json: { data: { id: 'ses_busy', title: 'active busy' } } };
+    if (verb === 'session.get') return sessionResponse(args, 'active busy');
     if (verb === 'post' && String(target).endsWith('/synthetic')) {
       return { ok: true, json: { data: { id: 'msg_q', sessionID: 'ses_busy' } } };
     }
@@ -884,7 +1124,7 @@ test('a delivered send reports final reply-read failures without erasing deliver
   let posted = false;
   mod.setApiRunner(async (args) => {
     const [verb, target] = args;
-    if (verb === 'session.get') return { ok: true, json: { data: { id: 'ses_a', title: 'active work' } } };
+    if (verb === 'session.get') return sessionResponse(args);
     if (verb === 'post' && String(target).endsWith('/synthetic')) {
       posted = true;
       return { ok: true, json: { data: { id: 'msg_sent', sessionID: 'ses_a' } } };
@@ -956,7 +1196,7 @@ test('talk_send cancellation during the pre-send baseline prevents admission', a
   const calls = [];
   mod.setApiRunner(async (args, opts) => {
     calls.push(args);
-    if (args[0] === 'session.get') return { ok: true, json: { data: { id: 'ses_a', title: 'active work' } } };
+    if (args[0] === 'session.get') return sessionResponse(args);
     return new Promise((resolve) => setTimeout(
       () => resolve({ ok: true, json: { data: [{ id: 'old', type: 'idle' }] } }),
       opts?.signal ? 60 : 0,
@@ -1008,7 +1248,7 @@ test('talk_inbox passes cancellation through wait and bounds its final read by t
   let reads = 0;
   mod.setApiRunner(async (args, opts) => {
     calls.push({ args, opts });
-    if (args[0] === 'session.get') return { ok: true, json: { data: { id: 'ses_a', title: 'active work' } } };
+    if (args[0] === 'session.get') return sessionResponse(args);
     if (args.includes('limit=1')) {
       reads++;
       return { ok: true, json: { data: [{ id: reads === 1 ? 'old' : 'busy', type: 'user' }] } };
@@ -1035,7 +1275,7 @@ test('talk_inbox final read cannot outlive the wait deadline', async () => {
   let newestReads = 0;
   let finalSignal;
   mod.setApiRunner(async (args, opts) => {
-    if (args[0] === 'session.get') return { ok: true, json: { data: { id: 'ses_a', title: 'active work' } } };
+    if (args[0] === 'session.get') return sessionResponse(args);
     if (args.includes('limit=1')) {
       newestReads++;
       return { ok: true, json: { data: [{ id: newestReads === 1 ? 'old' : 'fresh-idle', type: 'idle' }] } };
@@ -1120,9 +1360,15 @@ test('talk_inbox defaults to the calling session and extracts text, tools and ro
 });
 
 test('talk_inbox requires a session when the host exposes no calling session', async () => {
-  const { tool } = await toolWith('talk_inbox');
+  const { tool, calls } = await toolWith('talk_inbox');
   const out = JSON.parse((await tool.execute({})).content);
-  assert.deepEqual(out, { error: 'bad_request', reason: 'session must be a session id or title substring' });
+  assert.deepEqual(out, {
+    error: 'forbidden',
+    reason: 'caller session role could not be verified',
+    caller: '',
+    target: '',
+  });
+  assert.equal(calls.length, 0, 'missing caller is refused before a backend lookup');
 });
 
 test('talk_inbox filters with since, forwards type and pages with a cursor', async () => {
