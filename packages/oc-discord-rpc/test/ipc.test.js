@@ -483,3 +483,43 @@ test('a throwing logger or clock never escapes a public call', async () => {
   await settle();
   assert.doesNotThrow(() => brokenClock.client.setActivity({ details: 'x' }));
 });
+
+test('an oversized frame destroys the socket, drops buffered bytes and backs off', async () => {
+  const h = harness();
+  h.client.start();
+  await settle();
+  const socket = h.sockets[0];
+  socket.receive(encodeFrame(OP.FRAME, { evt: 'READY' }));
+  await settle();
+  assert.equal(h.client.state().status, 'ready');
+  const header = Buffer.alloc(8);
+  header.writeUInt32LE(OP.FRAME, 0);
+  header.writeUInt32LE(1048577, 4);
+  socket.receive(header);
+  await settle();
+  assert.equal(socket.destroyed, true);
+  assert.equal(h.client.state().status, 'backoff');
+  assert.match(h.client.state().lastError.message, /1048577/);
+  assert.deepEqual(h.timers.delays(), [1000]);
+  socket.receive(Buffer.alloc(8192, 0x61));
+  socket.receive(encodeFrame(OP.FRAME, { evt: 'READY' }));
+  await settle();
+  assert.equal(h.client.state().status, 'backoff');
+  assert.equal(h.sockets.length, 1);
+  assert.equal(socket.frames().length, 1);
+  h.timers.fireAll();
+  await settle();
+  assert.equal(h.client.state().status, 'connecting');
+  assert.equal(h.sockets.length, 2);
+});
+
+test('decoder drops buffered bytes when it refuses an oversized header', () => {
+  const decoder = createDecoder();
+  const header = Buffer.alloc(8);
+  header.writeUInt32LE(OP.FRAME, 0);
+  header.writeUInt32LE(1048577, 4);
+  assert.throws(() => decoder.push(Buffer.concat([header, Buffer.from('junk')])), /1048577/);
+  const out = decoder.push(encodeFrame(OP.FRAME, { evt: 'READY' }));
+  assert.equal(out.length, 1);
+  assert.deepEqual(out[0].json, { evt: 'READY' });
+});

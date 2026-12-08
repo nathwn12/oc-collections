@@ -5,7 +5,6 @@ import { afterEach, beforeEach, expect, mock, setSystemTime, test } from "bun:te
 import { testRender } from "@opentui/solid";
 import flightDeck from "../src/tui/index.js";
 import { copyFeedback } from "../src/tui/clipboard.js";
-import { sparkline } from "../src/tui/stats.js";
 
 // The render tests mount the real JSX, so the copy path reaches the real host
 // clipboard unless it is stood in for. This seam replaces ONLY the host
@@ -747,8 +746,10 @@ test("the spark row renders as many samples as sparkWidth asks for", async () =>
 
   const { sidebar } = railClaims(claims);
   const frame = await frameOf(sidebar!.render, 40, 6);
-  // The newest 16 samples, scaled against the largest of them.
-  const expected = sparkline(Array.from({ length: 16 }, (_, index) => index + 5));
+  // The newest 16 samples are 5..20, scaled against the largest (20) onto
+  // eight levels (floor(value / 20 * 7)): 5->1, 6-8->2, 9-11->3, 12-14->4,
+  // 15-17->5, 18-19->6, 20->7. Hand-computed, never derived from the SUT.
+  const expected = "▂▃▃▃▄▄▄▅▅▅▆▆▆▇▇█";
   // The whole row, label included: asserting only the shape would also pass if
   // the row silently fell back to a shorter window, because the tail of the
   // longer shape is the shorter shape.

@@ -78,7 +78,10 @@ export function createDecoder() {
         const length = buffered.readUInt32LE(at + 4);
         // A bad length is refused before any allocation: a corrupt header must
         // never be able to make us reserve arbitrary memory.
-        if (length > MAX_PAYLOAD) throw new Error('frame payload length ' + length + ' exceeds the 1 MiB limit');
+        if (length > MAX_PAYLOAD) {
+          buffered = Buffer.alloc(0);
+          throw new Error('frame payload length ' + length + ' exceeds the 1 MiB limit');
+        }
         const total = HEADER_BYTES + length;
         if (buffered.length - at < total) break;
         const raw = buffered.toString('utf8', at + HEADER_BYTES, at + total);
@@ -403,7 +406,7 @@ export function createClient({
           if (done) break;
           handleFrame(frame, socket, fail);
         }
-      } catch (err) { noteError(err); }
+      } catch (err) { fail(err); }
     }
     function onError(err) { fail(err || new Error('socket error')); }
     function onClose() { fail(new Error('socket closed')); }

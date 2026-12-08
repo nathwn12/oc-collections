@@ -4,6 +4,7 @@
   "description": "Persistent interactive terminals for agents: spawn once, then write and read across calls.",
   "license": "MIT",
   "author": "nathwn12",
+  "bugs": "https://github.com/nathwn12/oc-collections/issues",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/nathwn12/oc-collections.git",
@@ -20,7 +21,7 @@
   "scripts": {
     "prepublishOnly": "node ../../scripts/check-version-cell.mjs .",
     "test": "node --test \"test/**/*.test.js\"",
-    "check": "node --check bin/janua.js && node --check bin/janua-cli.js && node --check lib/ansi.js && node --check lib/cli.js && node --check lib/errors.js && node --check lib/ring.js && node --check lib/server.js && node --check lib/sessions.js && node --check lib/upgrade.js && node ../../scripts/mcp-conformance.mjs --node bin/janua-cli.js"
+    "check": "node --check bin/janua.js && node --check bin/janua-cli.js && node --check lib/ansi.js && node --check lib/cli.js && node --check lib/errors.js && node --check lib/match-runtime.js && node --check lib/match-worker.js && node --check lib/ring.js && node --check lib/server.js && node --check lib/sessions.js && node --check lib/upgrade.js && node ../../scripts/mcp-conformance.mjs --node bin/janua-cli.js"
   },
   "files": [
     "bin/",

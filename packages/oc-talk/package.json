@@ -1,7 +1,7 @@
 {
   "name": "oc-talk",
   "version": "0.7.5",
-  "description": "Two-way cross-session messaging for OpenCode: send an addressed note and read the reply.",
+  "description": "Two-way cross-session messaging for OpenCode: send an addressed synthetic note to a live session and read the reply.",
   "keywords": [
     "opencode",
     "opencode-plugin",
@@ -11,7 +11,8 @@
     "agent-messaging",
     "multi-agent",
     "coordination",
-    "cross-session"
+    "cross-session",
+    "plugin"
   ],
   "license": "MIT",
   "author": "nathwn12",
@@ -38,7 +39,7 @@
     "CHANGELOG.md"
   ],
   "engines": {
-    "node": ">=22"
+    "node": "^22.23.4 || ^24.22.1 || >=26.12.1"
   },
   "scripts": {
     "check": "node --check src/transport.mjs && node --check src/index.js && node --test \"test/**/*.test.js\"",

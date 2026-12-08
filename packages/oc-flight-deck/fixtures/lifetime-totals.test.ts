@@ -30,6 +30,7 @@ describe("the lifetime totals ledger", () => {
   test("a first write creates the file and is readable", () => {
     const ledger = createLifetimeTotals({ path });
     ledger.record("root", 1.75);
+    ledger.dispose();
     expect(existsSync(path)).toBe(true);
     expect(ledger.read("root")).toBe(1.75);
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ root: 1.75 });
@@ -44,11 +45,14 @@ describe("the lifetime totals ledger", () => {
     ledger.record("root", Number.NaN);
     ledger.record("root", -5);
     expect(ledger.read("root")).toBe(2.5);
+    ledger.dispose();
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ root: 2.5 });
   });
 
   test("a fresh instance reads the same file and keeps the high-water", () => {
-    createLifetimeTotals({ path }).record("root", 3.25);
+    const first = createLifetimeTotals({ path });
+    first.record("root", 3.25);
+    first.dispose();
     const fresh = createLifetimeTotals({ path });
     expect(fresh.read("root")).toBe(3.25);
     // A live figure that shrank after host pruning cannot lower the row.
@@ -60,11 +64,13 @@ describe("the lifetime totals ledger", () => {
     const first = createLifetimeTotals({ path });
     first.record("a", 1);
     first.record("b", 2);
+    first.dispose();
     const second = createLifetimeTotals({ path });
     second.record("c", 3);
     expect(second.read("a")).toBe(1);
     expect(second.read("b")).toBe(2);
     expect(second.read("c")).toBe(3);
+    second.dispose();
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ a: 1, b: 2, c: 3 });
   });
 
@@ -77,6 +83,7 @@ describe("the lifetime totals ledger", () => {
     expect(ledger.read("root")).toBeUndefined();
     expect(() => ledger.record("root", 4.5)).not.toThrow();
     expect(ledger.read("root")).toBe(4.5);
+    ledger.dispose();
   });
 
   test("an unwritable target never throws", () => {
@@ -86,6 +93,8 @@ describe("the lifetime totals ledger", () => {
     const ledger = createLifetimeTotals({ path: blocked });
     expect(() => ledger.record("root", 9)).not.toThrow();
     // The in-process high-water still holds even without persistence.
+    expect(ledger.read("root")).toBe(9);
+    expect(() => ledger.dispose()).not.toThrow();
     expect(ledger.read("root")).toBe(9);
   });
 
@@ -107,6 +116,7 @@ describe("the lifetime totals ledger", () => {
     expect(ledger.read("r7")).toBe(10);
     // Lossless: every evicted root still reads from the on-disk ledger.
     for (const id of evicted) expect(ledger.read(id)).toBe(10);
+    ledger.dispose();
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(
       Object.fromEntries(ids.map((id) => [id, 10])),
     );
@@ -130,5 +140,103 @@ describe("the lifetime totals ledger", () => {
     expect(evicted.length).toBe(2);
     expect(evicted).not.toContain("old");
     expect(ledger.read("old")).toBe(5);
+    ledger.dispose();
+  });
+
+  test("100 rising records coalesce into one write, flushed by dispose", () => {
+    let contents: string | undefined;
+    let writes = 0;
+    const io = {
+      stat: () => {
+        const held = contents;
+        return held === undefined ? undefined : { mtimeMs: writes, size: held.length };
+      },
+      read: () => {
+        if (contents === undefined) throw new Error("absent");
+        return contents;
+      },
+      write: (_file: string, next: string) => {
+        writes += 1;
+        contents = next;
+      },
+    };
+    const ledger = createLifetimeTotals({ path: join(directory, "totals.json"), io, flushIntervalMs: 60_000 });
+    for (let value = 1; value <= 100; value += 1) ledger.record("root", value);
+    // Trailing-edge coalesce: nothing reaches disk during the burst.
+    expect(writes).toBe(0);
+    expect(ledger.read("root")).toBe(100);
+    ledger.dispose();
+    expect(writes).toBe(1);
+    expect(JSON.parse(contents ?? "")).toEqual({ root: 100 });
+    // A second dispose has nothing pending and writes nothing.
+    ledger.dispose();
+    expect(writes).toBe(1);
+  });
+
+  test("reads after the first load serve memory with no further stat or file read", () => {
+    let contents: string | undefined = JSON.stringify({ root: 5 });
+    let stats = 0;
+    let reads = 0;
+    let writes = 0;
+    const io = {
+      stat: () => {
+        stats += 1;
+        const held = contents;
+        return held === undefined ? undefined : { mtimeMs: writes, size: held.length };
+      },
+      read: () => {
+        reads += 1;
+        if (contents === undefined) throw new Error("absent");
+        return contents;
+      },
+      write: (_file: string, next: string) => {
+        writes += 1;
+        contents = next;
+      },
+    };
+    const ledger = createLifetimeTotals({ path: join(directory, "totals.json"), io, flushIntervalMs: 60_000 });
+    expect(ledger.read("root")).toBe(5);
+    expect(stats).toBe(1);
+    expect(reads).toBe(1);
+    ledger.record("root", 6);
+    for (let index = 0; index < 20; index += 1) expect(ledger.read("root")).toBe(6);
+    ledger.record("root", 7);
+    expect(ledger.read("root")).toBe(7);
+    expect(stats).toBe(1);
+    expect(reads).toBe(1);
+    expect(writes).toBe(0);
+    ledger.dispose();
+    expect(writes).toBe(1);
+    expect(JSON.parse(contents ?? "")).toEqual({ root: 7 });
+  });
+
+  test("the coalesce interval flushes a burst once, without dispose", async () => {
+    let contents: string | undefined;
+    let writes = 0;
+    const io = {
+      stat: () => {
+        const held = contents;
+        return held === undefined ? undefined : { mtimeMs: writes, size: held.length };
+      },
+      read: () => {
+        if (contents === undefined) throw new Error("absent");
+        return contents;
+      },
+      write: (_file: string, next: string) => {
+        writes += 1;
+        contents = next;
+      },
+    };
+    const ledger = createLifetimeTotals({ path: join(directory, "totals.json"), io, flushIntervalMs: 10 });
+    for (let value = 1; value <= 100; value += 1) ledger.record("root", value);
+    expect(writes).toBe(0);
+    await new Promise((done) => setTimeout(done, 60));
+    expect(writes).toBe(1);
+    expect(JSON.parse(contents ?? "")).toEqual({ root: 100 });
+    ledger.record("root", 101);
+    await new Promise((done) => setTimeout(done, 60));
+    expect(writes).toBe(2);
+    ledger.dispose();
+    expect(writes).toBe(2);
   });
 });

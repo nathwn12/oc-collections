@@ -68,7 +68,7 @@ Four levels appear: `full`, `partial`, `unsupported`, and `mounted` (a plugin sh
 
 The file appends across loads and rolls over at 256 KiB, so the newest report survives whole. Control characters are escaped before they land on disk. A sink failure is warned about once and never breaks a mount.
 
-## Configuration
+## Configure it
 
 One file, `oc-bifrost.jsonc`, in the OpenCode config directory. The directory resolves as `$OPENCODE_CONFIG_DIR` when set, else `$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode` — the same root the host reports from `opencode debug paths`. An `options` key on the plugin entry wins key by key over the file.
 
@@ -151,6 +151,7 @@ After a restart, the check you care about is the mount report, not the exit stat
 
 - Source: <https://github.com/nathwn12/oc-collections/tree/main/packages/oc-bifrost>
 - Package: <https://www.npmjs.com/package/@nathwn12/oc-bifrost>
+- Third-party notices: <https://github.com/nathwn12/oc-collections/blob/main/packages/oc-bifrost/THIRD-PARTY-NOTICES.md>
 - Compatibility matrix: <https://github.com/nathwn12/oc-collections/blob/main/packages/oc-bifrost/src/compat-matrix.ts>
 - Setup guide: [INSTALL.md](../INSTALL.md)
 - Verification record: [PROOF.md](../PROOF.md)

@@ -185,9 +185,10 @@ export const ENTRY_MARKER = "// oc-bifrost: managed TUI entry"
 const MAX_ATTEMPTS = 3
 const FALLBACK_INDENT = "  "
 
-/** Test-only seam: fires after each read+merge, before the pre-write mtime check. */
+/** Test-only seam: fires after each read+merge (beforeWrite), and after the temp write (beforeRename). */
 export interface WireTuiSeam {
   beforeWrite?: () => void | Promise<void>
+  beforeRename?: () => void | Promise<void>
 }
 
 let testSeam: WireTuiSeam | null = null
@@ -723,9 +724,31 @@ async function readMergeWriteStable(
     if (next === null) return false // nothing to change
     validateSpliced(next, cliJsonPath)
     if (testSeam?.beforeWrite) await testSeam.beforeWrite()
+    // Atomic replace: a temp file in the SAME directory then a rename over the
+    // target, so an interrupt can never leave the user's global config
+    // truncated. The temp write is the long window, so the mtime/size
+    // stability recheck runs AFTER it, immediately before the rename: a
+    // writer that moved the file during that window is never renamed over.
+    const tmp = join(dirname(cliJsonPath), `.${basename(cliJsonPath)}.oc-bifrost-${process.pid}-${attempt}-${Date.now()}.tmp`)
+    try {
+      await writeFile(tmp, next, "utf8")
+    } catch (e) {
+      await unlink(tmp).catch(() => {})
+      refuse(cliJsonPath, `cannot write the file: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    try {
+      if (testSeam?.beforeRename) await testSeam.beforeRename()
+    } catch (e) {
+      await unlink(tmp).catch(() => {})
+      throw e
+    }
     const after = await stat(cliJsonPath).catch(() => null)
-    if (after === null) refuse(cliJsonPath, "the file disappeared between read and write")
+    if (after === null) {
+      await unlink(tmp).catch(() => {})
+      refuse(cliJsonPath, "the file disappeared between read and write")
+    }
     if (before.mtimeMs !== after.mtimeMs || before.size !== after.size) {
+      await unlink(tmp).catch(() => {})
       if (attempt === MAX_ATTEMPTS) {
         refuse(
           cliJsonPath,
@@ -734,12 +757,7 @@ async function readMergeWriteStable(
       }
       continue
     }
-    // Atomic replace: a temp file in the SAME directory then a rename over the
-    // target, so an interrupt can never leave the user's global config
-    // truncated. The mtime/size race check above still gates the rename.
-    const tmp = join(dirname(cliJsonPath), `.${basename(cliJsonPath)}.oc-bifrost-${process.pid}-${attempt}-${Date.now()}.tmp`)
     try {
-      await writeFile(tmp, next, "utf8")
       await rename(tmp, cliJsonPath)
     } catch (e) {
       await unlink(tmp).catch(() => {})

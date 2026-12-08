@@ -210,6 +210,10 @@ cannot be addressed again afterwards. The MCP server is where a session outlives
 
 ---
 
+## Configure it
+
+No config file. `JANUA_HOME`, `JANUA_MAX_SESSIONS` and `JANUA_MAX_BUFFER_BYTES` change the defaults. The README Configure it table lists each default and effect.
+
 ## Upgrade
 
 `janua upgrade` replaces the command layer without replacing a running one:
@@ -280,3 +284,20 @@ attempt refuses and says to delete the lock once you have confirmed no `janua up
   it and losing its state.
 - Kill what you started. A session lives until it exits or the server does.
 - 32 sessions is the default cap; `too_many_sessions` means kill one first.
+
+## Troubleshooting
+
+No separate troubleshooting applies. The Rules of thumb above cover the common failures.
+
+## Limitations
+
+The operative limits are the session cap and buffer limits in Rules of thumb above.
+
+## Links
+
+- [npm](https://www.npmjs.com/package/@nathwn12/janua)
+- [Package source](https://github.com/nathwn12/oc-collections/tree/main/packages/janua)
+- [Guide](https://github.com/nathwn12/oc-collections/blob/main/packages/janua/docs/GUIDE.md)
+- [Issues](https://github.com/nathwn12/oc-collections/issues)
+- [Releases](https://github.com/nathwn12/oc-collections/releases)
+- [MIT licence](https://github.com/nathwn12/oc-collections/blob/main/LICENSE)

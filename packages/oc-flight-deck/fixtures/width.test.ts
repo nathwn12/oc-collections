@@ -4,7 +4,7 @@ import { CAUTION_GLYPH, WATCH_GLYPH, cautionMark } from "../src/tui/caution.js";
 import { DEFAULT_CONFIG } from "../src/tui/config.js";
 import { normalizeGoUsage } from "../src/tui/go-usage.js";
 import { railLines, sidebarLines } from "../src/tui/presentation.js";
-import { sparkline, statLine, STAT_FIELDS, type StatSource } from "../src/tui/stats.js";
+import { statLine, STAT_FIELDS, type StatSource } from "../src/tui/stats.js";
 
 // A rail that wraps is not a rail. The sidebar is roughly 30-40 columns, and the
 // host does the layout — the plugin cannot ask how wide it is, so every row has
@@ -123,17 +123,51 @@ describe("the rail fits", () => {
 
   test("the spark row is as wide as sparkWidth asks for, and still fits", () => {
     const source = { ...FULL, spark: Array.from({ length: 32 }, (_, index) => index + 1) };
-    for (const sparkWidth of [2, 12, 16, 24]) {
+    // Literal shapes, hand-computed: the newest `sparkWidth` samples of
+    // 1..32 scaled to their max (32) onto eight levels (floor(v / 32 * 7)).
+    // Widths 2..24 keep label (10 cells) + shape inside the 38-cell budget.
+    const cases: ReadonlyArray<readonly [number, string]> = [
+      [2, "▇█"],
+      [12, "▅▅▆▆▆▆▆▇▇▇▇█"],
+      [16, "▄▄▅▅▅▅▆▆▆▆▆▇▇▇▇█"],
+      [24, "▂▃▃▃▃▄▄▄▄▄▅▅▅▅▆▆▆▆▆▇▇▇▇█"],
+    ];
+    for (const [sparkWidth, shape] of cases) {
       const config = {
         ...DEFAULT_CONFIG,
         sidebar: { ...DEFAULT_CONFIG.sidebar, rows: ["spark"] },
         layout: { ...DEFAULT_CONFIG.layout, sparkWidth },
       };
       const [row] = sidebarLines(config, source).slice(config.sidebar.lines.length);
-      // The newest `sparkWidth` samples of 1..32, drawn as a shape.
-      const expected = sparkline(Array.from({ length: sparkWidth }, (_, index) => index + 32 - sparkWidth + 1));
-      expect(row).toBe(`spark     ${expected}`);
+      expect(shape.length).toBe(sparkWidth);
+      expect(row).toBe(`spark     ${shape}`);
       expect(row!.length).toBeLessThanOrEqual(BUDGET);
+    }
+  });
+
+  test("the spark row clamps below its minimum width and saturates past the sample count", () => {
+    const source = { ...FULL, spark: Array.from({ length: 32 }, (_, index) => index + 1) };
+    // Hand-computed 1..32 scaled to max 32: 1-4->0, 5-9->1, 10-13->2, 14-18->3,
+    // 19-22->4, 23-27->5, 28-31->6, 32->7.
+    const fullShape = "▁▁▁▁▂▂▂▂▂▃▃▃▃▄▄▄▄▄▅▅▅▅▆▆▆▆▆▇▇▇▇█";
+    expect(fullShape.length).toBe(32);
+    // Width 1 clamps to the 2-sample minimum (31-32); width 32 is the whole
+    // source; width 64 (the config maximum) cannot exceed the 32 samples, so
+    // it draws the same full shape. The 32/64 rows are 42 cells: past the rail
+    // budget by construction, so only the shape is pinned here, not the budget.
+    const cases: ReadonlyArray<readonly [number, string]> = [
+      [1, "▇█"],
+      [32, fullShape],
+      [64, fullShape],
+    ];
+    for (const [sparkWidth, shape] of cases) {
+      const config = {
+        ...DEFAULT_CONFIG,
+        sidebar: { ...DEFAULT_CONFIG.sidebar, rows: ["spark"] },
+        layout: { ...DEFAULT_CONFIG.layout, sparkWidth },
+      };
+      const [row] = sidebarLines(config, source).slice(config.sidebar.lines.length);
+      expect(row).toBe(`spark     ${shape}`);
     }
   });
 

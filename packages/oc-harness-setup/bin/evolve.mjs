@@ -177,9 +177,12 @@ function amendRouter(text, id, phrase) {
  * @param {(p: string) => string} deps.readText throws when missing
  * @param {(p: string, text: string) => void} deps.writeText atomic write
  * @param {(line: string) => void} deps.log
+ * @param {(writes: Array<{path: string, text: string, original: string|null, amend: boolean}>) => void} [deps.recordWrites]
+ *        Optional journal seam, called once after every write lands and
+ *        before the doctor runs. A throw rolls the writes back and fails.
  * @returns {(options: object) => Promise<number>}
  */
-export function createEvolve({ pkgRoot, configDir, runDoctor, readText, writeText, log }) {
+export function createEvolve({ pkgRoot, configDir, runDoctor, readText, writeText, log, recordWrites }) {
   const emit = typeof log === 'function' ? log : () => {};
   const abs = (...parts) => path.join(configDir, ...parts);
   const tryRead = (p) => {
@@ -289,13 +292,8 @@ export function createEvolve({ pkgRoot, configDir, runDoctor, readText, writeTex
       ...amendments.map((a) => ({ path: a.path, text: a.text, amend: true })),
     ];
     const written = [];
-    try {
-      for (const step of plan) {
-        writeText(step.path, step.text);
-        written.push(step);
-      }
-    } catch (error) {
-      for (const step of written.reverse()) {
+    const rollback = () => {
+      for (const step of [...written].reverse()) {
         try {
           const original = originals.get(step.path);
           if (original === null) rmSync(step.path, { force: true });
@@ -304,7 +302,29 @@ export function createEvolve({ pkgRoot, configDir, runDoctor, readText, writeTex
           emit(`evolve: rollback failed for ${step.path}: ${rollbackError.message}`);
         }
       }
+    };
+    try {
+      for (const step of plan) {
+        writeText(step.path, step.text);
+        written.push(step);
+      }
+    } catch (error) {
+      rollback();
       return fail(emit, `write failed: ${error.message}`);
+    }
+
+    if (typeof recordWrites === 'function') {
+      try {
+        recordWrites(plan.map((step) => ({
+          path: step.path,
+          text: step.text,
+          original: originals.get(step.path),
+          amend: step.amend,
+        })));
+      } catch (error) {
+        rollback();
+        return fail(emit, `journal failed: ${error.message}`);
+      }
     }
 
     try {

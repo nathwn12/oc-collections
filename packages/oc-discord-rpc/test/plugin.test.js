@@ -1685,3 +1685,51 @@ test('event.subscribe receives only the session types the card consumes', async 
   assert.ok(options.signal instanceof AbortSignal);
   await cleanup();
 });
+
+test('rejecting epoch storage set, injected write and remove are traced, not swallowed', async () => {
+  const now = 1795869962203;
+  const traces = [];
+  const trace = (message) => traces.push(message);
+  const storage = {
+    get: async () => ({ openedAt: now - 100, hostPid: 9, updatedAt: now - 100 }),
+    set: () => { throw new Error('sync write failed'); },
+    remove: async () => { throw new Error('rejected remove'); },
+  };
+  const resolved = await resolveOpenedAtWithStorage({ now: () => now, uptime: () => 1, pid: 9, storage, trace });
+  assert.equal(resolved, now - 100);
+  await tick();
+  assert.ok(traces.some((m) => m.includes('sync write failed')), traces.join(' | '));
+
+  traces.length = 0;
+  let setCalls = 0;
+  const migrating = {
+    get: async () => null,
+    set: async () => { setCalls++; if (setCalls === 1) throw new Error('rejected seed'); },
+  };
+  const raw = { openedAt: now - 3000, hostPid: 4242, updatedAt: now - 3000 };
+  const migrated = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 30, pid: 4242, storage: migrating, trace,
+    read: () => raw,
+  });
+  assert.equal(migrated, raw.openedAt);
+  await tick();
+  assert.ok(traces.some((m) => m.includes('rejected seed')), traces.join(' | '));
+
+  traces.length = 0;
+  const getOnly = { get: async () => ({ openedAt: now - 100, hostPid: 9, updatedAt: now - 100 }) };
+  const injected = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 1, pid: 9, storage: getOnly, trace,
+    write: async () => { throw new Error('rejected injected write'); },
+  });
+  assert.equal(injected, now - 100);
+  await tick();
+  assert.ok(traces.some((m) => m.includes('rejected injected write')), traces.join(' | '));
+
+  traces.length = 0;
+  const removed = await resolveOpenedAtWithStorage({
+    now: () => Number.NaN, uptime: () => 1, pid: 9, storage, trace,
+  });
+  assert.equal(Number.isFinite(removed), false);
+  await tick();
+  assert.ok(traces.some((m) => m.includes('rejected remove')), traces.join(' | '));
+});

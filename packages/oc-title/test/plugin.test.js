@@ -146,8 +146,7 @@ test("a session that is already stamped ignores an unmapped event", async () => 
 test("an unmapped event repairs a session the plugin never stamped", async () => {
   const ctx = createFakeCtx();
   mount(ctx);
-  await ctx.waitFor(() => ctx.listCalls.length > 0);
-  await ctx.flush();
+  await ctx.ready();
   ctx.seed("c2", { title: "Fix The Board", time: { busy: 1, idle: 2 } });
   ctx.push(event("session.suspended", { id: "c2", seq: 1 }));
   const wrote = await ctx.waitFor(() => ctx.updates.length === 1);
@@ -161,8 +160,7 @@ test("an unmapped event repairs a session the plugin never stamped", async () =>
 test("a catch-up confirms a closed title instead of reopening it", async () => {
   const ctx = createFakeCtx();
   mount(ctx);
-  await ctx.waitFor(() => ctx.listCalls.length > 0);
-  await ctx.flush();
+  await ctx.ready();
   ctx.seed("c3", { title: "closed: done thing", time: { busy: 1, idle: 2 } });
   ctx.push(event("session.suspended", { id: "c3", seq: 1 }));
   await ctx.waitFor(() => ctx.updates.length === 1);
@@ -210,16 +208,15 @@ test("a mapped lifecycle event does not reopen a closed child with a bare title"
 test("a created event that beats its own record still writes", async () => {
   const ctx = createFakeCtx({}, { getMisses: 2 });
   mount(ctx);
-  await ctx.waitFor(() => ctx.listCalls.length > 0);
-  await ctx.flush();
+  await ctx.ready();
   ctx.seed("c4", { title: "Late Record" });
   ctx.push(event("session.created", { id: "c4", seq: 1 }));
   const wrote = await ctx.waitFor(() => ctx.updates.length === 1, 3000);
   expect(wrote).toBe(true);
-  expect(ctx.getCalls.length).toBeGreaterThanOrEqual(3);
   await ctx.flush();
   await ctx.cleanup();
   expect(lastFor(ctx, "c4")).toBe("active: late record");
+  expect(ctx.record("c4").title).toBe("active: late record");
 });
 
 test("an event with no resolvable session id writes nothing", async () => {

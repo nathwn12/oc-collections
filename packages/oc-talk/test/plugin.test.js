@@ -106,7 +106,7 @@ test('a default install registers only two tools and leaks no board convention',
 
 // The eleven lifecycle and conversation verbs are gone, not hidden behind a flag:
 // an absent tool must fail here before a host can offer it again.
-test('the deleted verbs are absent from the surface and from the source', async () => {
+test('the deleted verbs are absent from the surface, and no removal capability is exposed', async () => {
   const mod = await load();
   const { ctx, added } = host({ boardFile: BOARD_FILE });
   await mod.default.setup(ctx);
@@ -117,12 +117,25 @@ test('the deleted verbs are absent from the surface and from the source', async 
   for (const name of banned) {
     assert.ok(!names.includes(name), name + ' must not be registered');
   }
-  const src = fs.readFileSync(ENTRY, 'utf8');
-  for (const name of banned) {
-    assert.ok(!src.includes(name), name + ' must not survive in the source');
-  }
+  // No removal capability is reachable: no registered tool and no module export
+  // is a delete/remove verb. This is the observable form of the old source-text
+  // sweep for the word "delete": a comment containing that word breaks nothing,
+  // and an exported delete helper does, so the surface is what is asserted.
+  assert.ok(!names.some((n) => /delete|remove/i.test(n)), 'no registered tool may remove anything: ' + names.join(', '));
+  const exportNames = Object.keys(mod);
+  assert.ok(!exportNames.some((n) => /delete|remove/i.test(n)), 'no exported removal capability: ' + exportNames.join(', '));
   // No V1 `server` member: dead weight in V2 that would read as a live path.
   assert.equal(mod.default.server, undefined);
+});
+
+test('packaging: shipped artifact contract — the shipped entry names no deleted session_* lifecycle verb', () => {
+  // src/index.js is the shipped entry byte for byte (package.json main plus the
+  // src/ files entry), so a deleted verb name in it ships to every consumer as
+  // a dormant token. The runtime half — no such tool registers — is the surface
+  // test above; this guards only the shipped token, narrowed to the exact names.
+  const banned = ['await', 'list', 'send', 'read', 'close', 'open', 'kick', 'park', 'kill', 'ask', 'wait', 'reply', 'thread', 'broadcast'].map((v) => 'session_' + v);
+  const src = fs.readFileSync(ENTRY, 'utf8');
+  assert.doesNotMatch(src, new RegExp(banned.join('|')), 'deleted lifecycle verb names must not ship in the entry: ' + banned.join(', '));
 });
 
 test('the default export is a V2 definition: id plus setup, no V1 server', async () => {
@@ -240,20 +253,21 @@ test('a truncated search refuses instead of resolving a single match', async () 
   assert.equal(none.truncated, true);
 });
 
-test('the transport is the only file that carries the credential or loopback address', () => {
+test('packaging: shipped artifact contract — only transport.mjs carries service.json/127.0.0.1 and no credential literal ships', () => {
+  // Both files ship byte for byte in src/, so these tokens are shipped content:
+  // a credential or loopback token in the entry reaches every consumer, and no
+  // runtime behaviour can distinguish a literal credential copied into the
+  // entry from one correctly read by the transport at call time. The removal
+  // sweep that lived here is proved as surface behaviour above instead.
   const src = fs.readFileSync(ENTRY, 'utf8');
-  assert.doesNotMatch(src, /password|service\.json|127\.0\.0\.1/, 'the plugin entry stays credential-free');
-  // No removal capability in any spelling: this surface has no delete verb. The
-  // one exclusion is bookkeeping on this module's own registration map.
-  const surface = src.replaceAll('registrations.delete(key)', '');
-  assert.doesNotMatch(surface, /delete/i);
+  assert.doesNotMatch(src, /password|service\.json|127\.0\.0\.1/, 'the shipped entry stays credential-free');
 
   // The transport reads the state file at call time: no literal credential, no
   // wildcard bind advertised to a caller.
   const transport = fs.readFileSync(TRANSPORT, 'utf8');
-  assert.match(transport, /service\.json/);
-  assert.match(transport, /127\.0\.0\.1/);
-  assert.doesNotMatch(transport, /password:\s*['"][^'"]+['"]/, 'no password literal in the transport');
+  assert.match(transport, /service\.json/, 'the shipped transport names the state file it reads at call time');
+  assert.match(transport, /127\.0\.0\.1/, 'the shipped transport names the loopback address it dials');
+  assert.doesNotMatch(transport, /password:\s*['"][^'"]+['"]/, 'no password literal ships in the transport');
 });
 
 // A recording backend: every call is captured and each verb answers with the

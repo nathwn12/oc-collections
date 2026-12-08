@@ -111,7 +111,7 @@ describe("resource bounds", () => {
     expect(tracker.rate("s", ["s"])).toBe(40);
   });
 
-  test("the ledger reads the file once until its mtime changes, and record reads at most once", () => {
+  test("the ledger loads once, serves reads from memory, and merges external raises on flush", () => {
     const directory = mkdtempSync(join(tmpdir(), "fd-ledger-cache-"));
     const path = join(directory, "totals.json");
     writeFileSync(path, JSON.stringify({ root: 1 }));
@@ -134,16 +134,26 @@ describe("resource bounds", () => {
       const ledger = createLifetimeTotals(options);
       for (let index = 0; index < 10; index += 1) expect(ledger.read("root")).toBe(1);
       expect(reads).toBe(1);
+      expect(stats).toBe(1);
       ledger.record("root", 2);
+      // No stat or file read on the record/render path: the raise is in memory.
+      expect(ledger.read("root")).toBe(2);
       expect(reads).toBe(1);
-      // A changed mtime invalidates the cached parse: another process can raise
-      // the file, and we must see its figure rather than hold a stale one.
+      expect(stats).toBe(1);
+      // Another process raises the file. Reads still serve memory; seeing an
+      // external raise on every render would cost a stat per render.
       writeFileSync(path, JSON.stringify({ root: 3 }));
       const later = new Date(Date.now() + 10_000);
       utimesSync(path, later, later);
-      expect(ledger.read("root")).toBe(3);
+      expect(ledger.read("root")).toBe(2);
+      expect(stats).toBe(1);
+      // The flush merges the disk map by maximum before writing, so the
+      // external raise is preserved, never lowered or dropped.
+      ledger.dispose();
       expect(reads).toBe(2);
-      expect(stats).toBe(12);
+      expect(stats).toBe(2);
+      expect(ledger.read("root")).toBe(3);
+      expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ root: 3 });
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }

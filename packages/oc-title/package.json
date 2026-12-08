@@ -1,7 +1,7 @@
 {
   "name": "oc-title",
   "version": "0.2.3",
-  "description": "Session titles carry their state: active, parked or closed.",
+  "description": "Sets an OpenCode session title from the session's lifecycle, so the list reads as a board.",
   "keywords": [
     "opencode",
     "opencode-plugin",
@@ -9,7 +9,8 @@
     "ai-agent",
     "ai-coding-agent",
     "session-title",
-    "session-state"
+    "session-state",
+    "plugin"
   ],
   "license": "MIT",
   "author": "nathwn12",
@@ -43,6 +44,7 @@
     "title.js",
     "write.js",
     "README.md",
+    "LICENSE",
     "CHANGELOG.md",
     "assets"
   ],
@@ -50,6 +52,7 @@
     "test": "bun test ."
   },
   "engines": {
+    "node": "^22.23.4 || ^24.22.1 || >=26.12.1",
     "bun": ">=1.0.0"
   }
 }

@@ -20,6 +20,7 @@ import { readdirSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, extname, join } from 'node:path';
 import { OutputRing } from './ring.js';
+import { MatchRuntime, overlapTail } from './match-runtime.js';
 import { stripAnsi, escapeSequenceEnd, incompleteEscapeStart } from './ansi.js';
 import {
   ERROR_CODES,
@@ -61,10 +62,6 @@ export const MAX_RUN_BYTES = 1024 * 1024;
 // instead of after one long blocking read.
 export const RUN_SLICE_MS = 250;
 const RUN_READ_CHUNK = MAX_RUN_BYTES;
-// How much of the already-read text a match pattern is tested against. The
-// pattern must be able to span chunk boundaries; a match needing more context
-// than this is beyond what any prompt or marker would ask for.
-const RUN_SCAN_WINDOW = 1024 * 1024;
 
 export const MAX_NAME_CHARS = 64;
 export const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -317,14 +314,6 @@ function takeUtf8Prefix(text, maxBytes) {
   return buffer.subarray(0, end).toString('utf8');
 }
 
-// Keep a bounded tail of the run's output for pattern matching, so a very
-// chatty command cannot grow the matcher's memory without limit.
-function appendScanWindow(scan, text) {
-  if (text === '') return scan;
-  const next = scan + text;
-  return next.length > RUN_SCAN_WINDOW ? next.slice(-RUN_SCAN_WINDOW) : next;
-}
-
 // A resize dimension: an omitted one keeps the size in force, so a caller that
 // only widens a TUI does not have to restate its height. Anything given must be
 // the same 1..1000 integer pty_spawn's schema accepts.
@@ -533,6 +522,7 @@ export class SessionManager {
   #maxSessions;
   #maxBufferBytes;
   #killTree;
+  #matchRuntime;
 
   constructor(options = {}) {
     this.#maxSessions = options.maxSessions ?? envInt('JANUA_MAX_SESSIONS', DEFAULT_MAX_SESSIONS);
@@ -540,6 +530,10 @@ export class SessionManager {
       ?? envInt('JANUA_MAX_BUFFER_BYTES', DEFAULT_MAX_BUFFER_BYTES);
     this.#killTree = options.killTree
       ?? ((pid) => taskkillTree(pid, options.taskkill ?? {}));
+    this.#matchRuntime = new MatchRuntime({
+      workerFactory: options.matchWorkerFactory,
+      timeoutMs: options.matchTimeoutMs,
+    });
   }
 
   get maxSessions() {
@@ -712,7 +706,11 @@ export class SessionManager {
       let dataBytes = 0;
       let truncated = false;
       let dropped = 0;
-      let scan = '';
+      // A slice tests only its new text plus the tail of the slice before it.
+      // Testing the whole window again on every slice is what let a near-match
+      // pattern hold the event loop: each 250ms tick rescanned up to 1 MiB.
+      const overlapChars = pattern === null ? 0 : Math.max(0, pattern.source.length - 1);
+      let tail = '';
       let matched = false;
       let timedOut = false;
 
@@ -730,7 +728,6 @@ export class SessionManager {
         if (reply.truncated) truncated = true;
 
         if (reply.data !== '') {
-          if (pattern !== null) scan = appendScanWindow(scan, reply.data);
           const produced = Buffer.byteLength(reply.data, 'utf8');
           if (dataBytes < maxBytes) {
             const room = maxBytes - dataBytes;
@@ -743,9 +740,13 @@ export class SessionManager {
           }
         }
 
-        if (pattern !== null && pattern.test(scan)) {
-          matched = true;
-          break;
+        if (pattern !== null && reply.data !== '') {
+          const candidate = tail + reply.data;
+          if (await this.#matchRuntime.test(pattern.source, candidate)) {
+            matched = true;
+            break;
+          }
+          tail = overlapTail(candidate, overlapChars);
         }
         if (reply.exited) {
           // The child is gone: take whatever is still buffered past the
@@ -1115,13 +1116,16 @@ export class SessionManager {
 
       const reply = this.#readReply(session, requested, maxBytes, raw);
       const atDeadline = Date.now() >= deadline;
+      const matched = pattern === null
+        ? true
+        : await this.#matchRuntime.test(pattern.source, reply.data);
       const result = {
         data: reply.data,
         cursor: reply.cursor,
         exited: session.exited,
         exitCode: session.exitCode,
         dropped: reply.dropped,
-        matched: pattern === null ? true : pattern.test(reply.data),
+        matched,
         incomplete: reply.incomplete === true,
         truncated: reply.truncated === true,
       };

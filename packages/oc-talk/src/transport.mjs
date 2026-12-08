@@ -110,9 +110,11 @@ function attempt(method, pathname, opts) {
   }
   return new Promise((resolve) => {
     let settled = false;
+    let timer = null;
     const finish = (value) => {
       if (settled) return;
       settled = true;
+      if (timer) clearTimeout(timer);
       // A once-only listener is removed only when it fires. A request that
       // settles normally would leave it on a caller signal that often outlives
       // this call, so take it off explicitly on every path.
@@ -127,6 +129,18 @@ function attempt(method, pathname, opts) {
         const chunks = [];
         let received = 0;
         let oversized = false;
+        let ended = false;
+        const failIncomplete = (detail) => {
+          if (ended) return;
+          finish({ ok: false, code: 'backend_error', detail });
+        };
+        res.on('aborted', () => failIncomplete('response aborted by the server'));
+        res.on('error', (err) =>
+          failIncomplete('response error: ' + String((err && err.message) || err).slice(-200)),
+        );
+        res.on('close', () => {
+          if (!ended && !res.complete) failIncomplete('response closed before the body completed');
+        });
         res.on('data', (c) => {
           if (oversized) return;
           received += c.length;
@@ -138,6 +152,7 @@ function attempt(method, pathname, opts) {
           chunks.push(c);
         });
         res.on('end', () => {
+          ended = true;
           if (oversized) return;
           const text = Buffer.concat(chunks).toString('utf8');
           let json = null;
@@ -164,7 +179,7 @@ function attempt(method, pathname, opts) {
         });
       },
     );
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
       req.destroy();
       finish({ ok: false, code: 'timeout', detail: 'service call exceeded ' + REQUEST_TIMEOUT_MS + 'ms' });
     }, REQUEST_TIMEOUT_MS);
@@ -181,11 +196,9 @@ function attempt(method, pathname, opts) {
       }
     }
     req.on('error', (err) => {
-      clearTimeout(timer);
       const code = err && (err.code === 'ECONNREFUSED' || err.code === 'ENOENT') ? 'backend_unavailable' : 'backend_error';
       finish({ ok: false, code, detail: String((err && err.message) || err).slice(-200) });
     });
-    req.on('close', () => clearTimeout(timer));
     if (payload) req.write(payload);
     req.end();
   });

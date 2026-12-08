@@ -10,7 +10,8 @@
  *
  * Every fixture run copies the real scripts/harness-doctor.mjs into a
  * scratch config dir and drives it with a hermetic fake `opencode` on PATH.
- * The real-tree check grades the installed config dir as-is. No network,
+ * The shipped-tree check grades the committed fixture tree under
+ * test/fixtures/doctor-tree/ as-is, driven by the same fake. No network,
  * no services, no credentials, no writes outside a temp base.
  */
 import assert from 'node:assert/strict';
@@ -209,13 +210,33 @@ test('real doctor fails an orphan playbook', { skip: WIN_SKIP, timeout: 120000 }
   }
 });
 
-// The real shipped tree must pass this law against the installed config dir.
-test('real shipped tree passes the playbook law', { skip: WIN_SKIP, timeout: 120000 }, () => {
-  const root = path.join(process.env.USERPROFILE ?? '', '.config', 'opencode');
-  const r = spawnSync(process.execPath, [path.join(PKG_ROOT, 'scripts', 'harness-doctor.mjs'), '-ConfigDir', root], {
-    encoding: 'utf8',
-  });
-  const out = `${r.stdout || ''}\n${r.stderr || ''}`;
-  assert.ok(out.includes(`[PASS] ${LAW} - `), `the installed tree must pass the playbook law:\n${out}`);
-  assert.ok(!out.includes(`[FAIL] ${LAW} - `), `the installed tree must not fail the playbook law:\n${out}`);
+// The committed fixture tree is the shipped skeleton in miniature: it must
+// grade fully clean against the real doctor. Hermetic by construction --
+// the tree lives in this repo and the fake opencode answers every
+// delegated law, so no machine state outside the repo can redden it.
+test('repo fixture tree passes the playbook law', { skip: WIN_SKIP, timeout: 120000 }, () => {
+  const root = path.join(PKG_ROOT, 'test', 'fixtures', 'doctor-tree');
+  const base = mkdtempSync(path.join(os.tmpdir(), 'oc-doctor-fixture-'));
+  try {
+    const fakeBin = path.join(base, 'fakebin');
+    mkdirSync(fakeBin, { recursive: true });
+    writeV2FakeOpencode(fakeBin);
+    const r = spawnSync(process.execPath, [path.join(PKG_ROOT, 'scripts', 'harness-doctor.mjs'), '-ConfigDir', root], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: fakePath(fakeBin),
+        FAKE_CONFIG: root,
+        FAKE_PLUGINS: 'bladebro-plugin',
+        FAKE_MCP_JSON: JSON.stringify(['NAME                 STATUS', '○ bladebro  disabled']),
+      },
+    });
+    const out = `${r.stdout || ''}\n${r.stderr || ''}`;
+    assert.equal(r.status, 0, `the fixture tree must grade clean:\n${out}`);
+    assert.ok(out.includes(`[PASS] ${LAW} - `), `the fixture tree must pass the playbook law:\n${out}`);
+    assert.ok(!out.includes(`[FAIL] ${LAW} - `), `the fixture tree must not fail the playbook law:\n${out}`);
+    assert.ok(!out.includes('[FAIL]'), `no law may fail on the fixture tree:\n${out}`);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
 });

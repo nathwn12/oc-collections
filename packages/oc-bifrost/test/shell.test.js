@@ -115,6 +115,25 @@ test("shell: command text carrying shell syntax is refused by name", () => {
   assert.throws(() => $`echo %TEMP%`, /%TEMP%/)
 })
 
+test("shell: a signal-killed child rejects naming the signal, never resolves as success", async () => {
+  const $ = createShell()
+  // Off Windows a self-SIGTERM dies by signal (close code null, signal set),
+  // which `code ?? 0` used to resolve as success. On Windows Node emulates a
+  // self-SIGTERM as exit 1 with no signal, so the signal assertions apply only
+  // where the platform reports one; the rejection itself must hold everywhere.
+  const onSignalPlatform = process.platform !== "win32"
+  await assert.rejects(
+    async () => {
+      await $`node -e "process.kill(process.pid, 'SIGTERM')"`.quiet()
+    },
+    onSignalPlatform ? /signal SIGTERM/ : /Command failed \(exit 1\)/,
+    "signal death must reject, never resolve as exit 0",
+  )
+  const result = await $`node -e "process.kill(process.pid, 'SIGTERM')"`.quiet().nothrow()
+  assert.notEqual(result.exitCode, 0, "nothrow must still surface a nonzero exit for signal death")
+  if (onSignalPlatform) assert.equal(result.signal, "SIGTERM")
+})
+
 test("shell: literal text that a shell would NOT have changed is still accepted", async () => {
   const $ = createShell()
   // `%h` is not an expansion (no closing `%`), `$` at word end is literal data,

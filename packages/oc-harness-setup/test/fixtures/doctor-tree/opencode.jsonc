@@ -1,0 +1,104 @@
+{
+  "default_agent": "orchestrator",
+  "permissions": [
+    {
+      "action": "skill",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*Format-Volume*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*Clear-Disk*",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*secrets*",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "*secrets*",
+      "effect": "deny"
+    },
+    {
+      "action": "external_directory",
+      "resource": "*secrets*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*secrets*",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*.env*",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "*.env*",
+      "effect": "deny"
+    },
+    {
+      "action": "external_directory",
+      "resource": "*.env*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*.env*",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*service.json*",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "*service.json*",
+      "effect": "deny"
+    },
+    {
+      "action": "external_directory",
+      "resource": "*service.json*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*service.json*",
+      "effect": "deny"
+    },
+    {
+      "action": "skill",
+      "resource": "playbook",
+      "effect": "allow"
+    }
+  ],
+  "mcp": {
+    "servers": {
+      "bladebro": {
+        "type": "local",
+        "command": [
+          "node",
+          "x"
+        ]
+      }
+    }
+  },
+  "plugins": [
+    {
+      "package": "bladebro-plugin",
+      "options": {
+        "strict": true
+      }
+    }
+  ]
+}

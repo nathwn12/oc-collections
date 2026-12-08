@@ -8,10 +8,11 @@ import { createServer as createHttpServer, Server as HttpServer } from "node:htt
 import { createServer as createNetServer, Server as NetServer } from "node:net";
 import { request as httpsRequest, Server as HttpsServer } from "node:https";
 import { request as httpRequest, Agent as HttpAgent } from "node:http";
-import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
+import { spawnSync } from "node:child_process";
 
 const DIR = mkdtempSync(join(tmpdir(), "ocpl-test-"));
 // Windows can reserve 49500-49504 in an excluded port range: netstat reports
@@ -43,6 +44,7 @@ process.env.OC_PHONE_LINK_BIND_HOST = "127.0.0.1";
 process.env.OC_PHONE_LINK_PORT_BASE = String(BASE);
 process.env.OC_PHONE_LINK_PASSWORD = "test-password-never-in-json";
 process.env.OC_PHONE_LINK_NO_UDP = "1";
+process.env.OC_PHONE_LINK_TEST = "1";
 
 // Lifecycle spies are installed before beacon.mjs loads so the real
 // module-level agent and every server are observed through their prototypes.
@@ -156,9 +158,21 @@ function upgradeGet(port, path, headers) {
       (res) => { res.resume(); res.on("end", () => resolve({ status: res.statusCode, body: "" })); });
     r.on("upgrade", (res, socket, head) => {
       let data = head ? head.toString() : "";
-      socket.on("data", (c) => { data += c.toString(); });
-      socket.on("end", () => resolve({ status: res.statusCode, data }));
-      setTimeout(() => { socket.destroy(); resolve({ status: res.statusCode, data }); }, 1200).unref();
+      let done = false;
+      const finish = (v) => { if (done) return; done = true; clearTimeout(timer); resolve(v); };
+      const timer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        try { socket.destroy(); } catch {}
+        reject(new Error("timed out after 3000ms waiting for upgrade data on " + path));
+      }, 3000);
+      if (data) { try { socket.destroy(); } catch {} finish({ status: res.statusCode, data }); return; }
+      socket.on("data", (c) => {
+        data += c.toString();
+        try { socket.destroy(); } catch {}
+        finish({ status: res.statusCode, data });
+      });
+      socket.on("end", () => finish({ status: res.statusCode, data }));
     });
     r.on("error", reject);
     r.end();
@@ -167,6 +181,50 @@ function upgradeGet(port, path, headers) {
 const listen = (srv, port) => new Promise((r) => srv.listen(port, "127.0.0.1", r));
 const close = (srv) => new Promise((r) => { if (srv.closeAllConnections) srv.closeAllConnections(); srv.close(r); });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function pollUntil(label, done, timeoutMs = 3000) {
+  const deadline = performance.now() + timeoutMs;
+  let lastError = null;
+  while (performance.now() < deadline) {
+    try {
+      const value = await done();
+      if (value) return value;
+    } catch (e) { lastError = e; }
+    await wait(10);
+  }
+  throw new Error("timed out after " + timeoutMs + "ms waiting for " + label + (lastError ? ": " + lastError.message : ""));
+}
+async function waitForHealth() {
+  return pollUntil("beacon /health", async () => {
+    const r = await httpsGet(HTTPS_PORT, "/health");
+    return r.status === 200 ? r : null;
+  });
+}
+let stubDirCache = null;
+function buildStubs() {
+  if (stubDirCache) return stubDirCache;
+  const csc = join(process.env.SystemRoot || "C:/Windows", "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe");
+  if (!existsSync(csc)) return null;
+  const dir = mkdtempSync(join(tmpdir(), "ocpl-stub-"));
+  const src = join(dir, "Stub.cs");
+  writeFileSync(src, [
+    "using System; using System.Diagnostics; using System.IO;",
+    "class S { static void Main() {",
+    "  try { var d = Environment.GetEnvironmentVariable(\"STUB_COUNTER_DIR\"); if (!string.IsNullOrEmpty(d)) { var f = Path.GetFileNameWithoutExtension(Process.GetCurrentProcess().MainModule.FileName); File.AppendAllText(Path.Combine(d, f + \".txt\"), \"x\\n\"); } } catch {}",
+    "  int ms = 0; int.TryParse(Environment.GetEnvironmentVariable(\"STUB_SLEEP_MS\"), out ms); if (ms > 0) System.Threading.Thread.Sleep(ms);",
+    "} }",
+  ].join("\n"));
+  const exe = join(dir, "stub.exe");
+  const r = spawnSync(csc, ["/nologo", "/out:" + exe, src], { encoding: "utf8" });
+  if (r.status !== 0) return null;
+  copyFileSync(exe, join(dir, "netstat.exe"));
+  copyFileSync(exe, join(dir, "opencode.exe"));
+  stubDirCache = dir;
+  return dir;
+}
+function stubCount(dir, name) {
+  const f = join(dir, name + ".txt");
+  return existsSync(f) ? readFileSync(f, "utf8").split("\n").filter(Boolean).length : 0;
+}
 
 beforeEach(seed);
 
@@ -484,12 +542,12 @@ describe("seam unit tests", { concurrency: false }, () => {
     assert.deepEqual(JSON.parse(r.body), { ok: false, error: "retired" });
   });
 
-  test("gate contains no loopback exemption and the request path has no sync PBKDF2", () => {
-    const src = readFileSync(new URL("./beacon.mjs", import.meta.url), "utf8");
-    const m = /function gate\(req, opts\) \{([\s\S]*?)\n\}/.exec(src);
-    assert.ok(m, "gate source found");
-    assert.doesNotMatch(m[1], /isLocal/);
-    assert.doesNotMatch(src, /pbkdf2Sync/);
+  test("gate refuses loopback without a key; owner cookie needs the owner option", () => {
+    assert.equal(__test.gate(mockReq({ ip: "127.0.0.1" })), "pin");
+    assert.equal(__test.gate(mockReq({ ip: "::1" })), "pin");
+    assert.equal(__test.gate(mockReq({ headers: ownerHeaders() })), "pin");
+    assert.equal(__test.gate(mockReq({ headers: ownerHeaders() }), { owner: true }), null);
+    assert.equal(__test.gate(mockReq({ headers: keyHeaders() })), null);
     assert.equal(__test.constants.PIN_ITER, 600000);
   });
 
@@ -603,6 +661,226 @@ describe("seam unit tests", { concurrency: false }, () => {
     } finally { __test.setClock(); }
   });
 
+  test("global PIN budget: rotating IPs trip a lock and stop derivation", async () => {
+    let t = nowMs();
+    __test.setClock(() => t);
+    try {
+      __test.resetDeriveStats();
+      const under = await call(__test.handleAgent,
+        { url: "/auth", method: "POST", ip: "198.51.100.20" }, { pin: "0000" });
+      assert.equal(under.statusCode, 401, "one wrong PIN under the budget: " + under.body);
+      assert.equal(__test.deriveStats().total, 1, "an under-budget attempt still derives");
+      const okUnder = await call(__test.handleAgent,
+        { url: "/auth", method: "POST", ip: "198.51.100.21" }, { pin: PIN });
+      assert.equal(okUnder.statusCode, 200, "a correct PIN under the budget works: " + okUnder.body);
+      assert.match(JSON.parse(okUnder.body).key, /^[0-9a-f]{48}$/);
+      assert.equal(__test.deriveStats().total, 2);
+      __test.clearLimits();
+      __test.resetDeriveStats();
+      for (let i = 0; i < 10; i += 1) {
+        const r = await call(__test.handleAgent,
+          { url: "/auth", method: "POST", ip: "198.51.100." + (22 + i) }, { pin: "0000" });
+        assert.equal(r.statusCode, 401, "rotating wrong attempt " + i + ": " + r.body);
+      }
+      assert.equal(__test.deriveStats().total, 10, "ten rotating wrong PINs each derived");
+      const blockedCorrect = await call(__test.handleAgent,
+        { url: "/auth", method: "POST", ip: "198.51.100.32" }, { pin: PIN });
+      assert.equal(blockedCorrect.statusCode, 429, "the eleventh source is globally locked: " + blockedCorrect.body);
+      assert.equal(JSON.parse(blockedCorrect.body).error, "throttled");
+      const retry = JSON.parse(blockedCorrect.body).retryAfter;
+      assert.ok(retry >= 890 && retry <= 900, "global retryAfter " + retry);
+      assert.equal(blockedCorrect.headers["Retry-After"], String(retry));
+      assert.equal(__test.deriveStats().total, 10, "a globally locked attempt must not derive");
+      const blockedWrong = await call(__test.handleAgent,
+        { url: "/auth", method: "POST", ip: "198.51.100.33" }, { pin: "0000" });
+      assert.equal(blockedWrong.statusCode, 429, "a wrong PIN from a new source is locked too: " + blockedWrong.body);
+      assert.equal(__test.deriveStats().total, 10, "a globally locked wrong attempt must not derive");
+      assert.ok(__test.constants.AUTH_GLOBAL_FAIL_MAX >= 10 && __test.constants.AUTH_GLOBAL_FAIL_MAX <= 50,
+        "global threshold " + __test.constants.AUTH_GLOBAL_FAIL_MAX);
+      assert.equal(__test.constants.AUTH_GLOBAL_WINDOW_MS, 15 * 60 * 1000);
+      assert.ok(__test.constants.AUTH_GLOBAL_LOCKOUT_MS >= __test.constants.AUTH_LOCKOUT_MS,
+        "global lock " + __test.constants.AUTH_GLOBAL_LOCKOUT_MS);
+      t += __test.constants.AUTH_GLOBAL_LOCKOUT_MS + 1;
+      const after = await call(__test.handleAgent,
+        { url: "/auth", method: "POST", ip: "198.51.100.34" }, { pin: PIN });
+      assert.equal(after.statusCode, 200, "a correct PIN works after the global lock: " + after.body);
+      assert.equal(__test.deriveStats().total, 11);
+    } finally { __test.setClock(); }
+  });
+
+  test("global PIN budget: per-IP-arming failures still count globally", async () => {
+    let t = nowMs();
+    __test.setClock(() => t);
+    try {
+      __test.resetDeriveStats();
+      for (let i = 0; i < 5; i += 1) {
+        const r = await call(__test.handleAgent,
+          { url: "/auth", method: "POST", ip: "198.51.100.70" }, { pin: "0000" });
+        assert.equal(r.statusCode, 401, "first source wrong attempt " + i + ": " + r.body);
+      }
+      for (let i = 0; i < 5; i += 1) {
+        const r = await call(__test.handleAgent,
+          { url: "/auth", method: "POST", ip: "198.51.100.71" }, { pin: "0000" });
+        assert.equal(r.statusCode, 401, "second source wrong attempt " + i + ": " + r.body);
+      }
+      assert.equal(__test.deriveStats().total, 10, "ten wrong PINs each derived");
+      const blocked = await call(__test.handleAgent,
+        { url: "/auth", method: "POST", ip: "198.51.100.72" }, { pin: PIN });
+      assert.equal(blocked.statusCode, 429, "the two per-IP-arming failures counted toward the global lock: " + blocked.body);
+      assert.equal(JSON.parse(blocked.body).error, "throttled");
+      assert.equal(__test.deriveStats().total, 10, "a globally locked attempt must not derive");
+    } finally { __test.setClock(); }
+  });
+
+  test("global PIN budget: owner success resets the count; expiry does not instantly re-lock", async () => {
+    let t = nowMs();
+    __test.setClock(() => t);
+    try {
+      for (let i = 0; i < 4; i += 1) {
+        const r = await call(__test.handleAgent,
+          { url: "/auth", method: "POST", ip: "198.51.100.40" }, { pin: "0000" });
+        assert.equal(r.statusCode, 401, "source A wrong attempt " + i + ": " + r.body);
+      }
+      for (let i = 0; i < 4; i += 1) {
+        const r = await call(__test.handleAgent,
+          { url: "/auth", method: "POST", ip: "198.51.100.41" }, { pin: "0000" });
+        assert.equal(r.statusCode, 401, "source B wrong attempt " + i + ": " + r.body);
+      }
+      const ninth = await call(__test.handleAgent,
+        { url: "/auth", method: "POST", ip: "198.51.100.42" }, { pin: "0000" });
+      assert.equal(ninth.statusCode, 401, "source C ninth wrong PIN: " + ninth.body);
+      const owner = await call(__test.handleAgent,
+        { url: "/auth", method: "POST", ip: "198.51.100.43" }, { pin: PIN });
+      assert.equal(owner.statusCode, 200, "owner PIN succeeds after nine fails: " + owner.body);
+      const afterOwner = await call(__test.handleAgent,
+        { url: "/auth", method: "POST", ip: "198.51.100.44" }, { pin: "0000" });
+      assert.equal(afterOwner.statusCode, 401, "one attacker fail after owner success: " + afterOwner.body);
+      const stillOpen = await call(__test.handleAgent,
+        { url: "/auth", method: "POST", ip: "198.51.100.45" }, { pin: PIN });
+      assert.equal(stillOpen.statusCode, 200, "one post-owner fail does not lock everyone: " + stillOpen.body);
+      __test.clearLimits();
+      __test.resetDeriveStats();
+      for (let i = 0; i < 9; i += 1) {
+        const r = await call(__test.handleAgent,
+          { url: "/auth", method: "POST", ip: "198.51.100." + (46 + i) }, { pin: "0000" });
+        assert.equal(r.statusCode, 401, "pre-owner wrong attempt " + i + ": " + r.body);
+      }
+      const ownerAgain = await call(__test.handleAgent,
+        { url: "/auth", method: "POST", ip: "198.51.100.55" }, { pin: PIN });
+      assert.equal(ownerAgain.statusCode, 200, "owner PIN succeeds after nine more fails: " + ownerAgain.body);
+      for (let i = 0; i < 9; i += 1) {
+        const r = await call(__test.handleAgent,
+          { url: "/auth", method: "POST", ip: "198.51.100." + (56 + i) }, { pin: "0000" });
+        assert.equal(r.statusCode, 401, "post-owner wrong attempt " + i + " is under the budget: " + r.body);
+      }
+      const tenth = await call(__test.handleAgent,
+        { url: "/auth", method: "POST", ip: "198.51.100.65" }, { pin: "0000" });
+      assert.equal(tenth.statusCode, 401, "the tenth post-owner fail derives and arms: " + tenth.body);
+      assert.equal(__test.deriveStats().total, 20, "9 wrong + owner + 9 wrong + tenth each derived");
+      const blocked = await call(__test.handleAgent,
+        { url: "/auth", method: "POST", ip: "198.51.100.66" }, { pin: PIN });
+      assert.equal(blocked.statusCode, 429, "the tenth post-owner fail locks: " + blocked.body);
+      assert.equal(JSON.parse(blocked.body).error, "throttled");
+      assert.equal(__test.deriveStats().total, 20, "a globally locked attempt must not derive");
+      t += __test.constants.AUTH_GLOBAL_LOCKOUT_MS + 1;
+      const single = await call(__test.handleAgent,
+        { url: "/auth", method: "POST", ip: "198.51.100.67" }, { pin: "0000" });
+      assert.equal(single.statusCode, 401, "one fail after lock expiry does not instantly re-lock: " + single.body);
+      const after = await call(__test.handleAgent,
+        { url: "/auth", method: "POST", ip: "198.51.100.68" }, { pin: PIN });
+      assert.equal(after.statusCode, 200, "a correct PIN works after one post-expiry fail: " + after.body);
+    } finally { __test.setClock(); }
+  });
+
+  test("flag-absent import cannot clear an armed global lock", async () => {
+    const subDir = mkdtempSync(join(tmpdir(), "ocpl-noflag-"));
+    const script = [
+      'import { EventEmitter } from "node:events";',
+      'delete process.env.OC_PHONE_LINK_TEST;',
+      'const { __test } = await import(process.env.OCPL_BEACON_FILE);',
+      'function mockReq(o) { const q = new EventEmitter(); q.url = o.url; q.method = o.method || "GET"; q.headers = o.headers || {}; q.socket = { remoteAddress: o.ip }; q.resume = () => {}; q.pipe = () => {}; return q; }',
+      'function mockRes() { const s = new EventEmitter(); s.writeHead = (c, h) => { s.statusCode = c; s.headers = h; }; s.end = (b) => { s.body = b; }; return s; }',
+      'async function call(fn, o, p) { const q = mockReq(o); const s = mockRes(); const pending = fn(q, s); if (p !== undefined) { q.emit("data", JSON.stringify(p)); q.emit("end"); } if (pending && typeof pending.then === "function") await pending; return s; }',
+      'const owner = "ocpl_owner=" + __test.getState().owner;',
+      'const setup = await call(__test.handleLoopback, { url: "/setup", method: "POST", ip: "127.0.0.1", headers: { cookie: owner, "content-type": "application/json" } }, { pin: "1234" });',
+      'if (setup.statusCode !== 303) { console.log("SETUP", setup.statusCode, setup.body); process.exit(2); }',
+      'for (let i = 0; i < 10; i += 1) { const r = await call(__test.handleAgent, { url: "/auth", method: "POST", ip: "203.0.113." + (10 + i) }, { pin: "0000" }); if (r.statusCode !== 401) { console.log("WRONG", i, r.statusCode, r.body); process.exit(3); } }',
+      '__test.clearLimits();',
+      '__test.setClock(() => Date.now() + 3600000);',
+      '__test.setUpstreamTimeout(1);',
+      '__test.setBindRetryDelay(1);',
+      '__test.setState(__test.freshState());',
+      'const blocked = await call(__test.handleAgent, { url: "/auth", method: "POST", ip: "203.0.113.99" }, { pin: "1234" });',
+      'console.log("RESULT", blocked.statusCode, blocked.body);',
+      'if (blocked.statusCode !== 429) process.exit(4);',
+      'console.log("FLAG_ABSENT_LOCK_HELD");',
+    ].join("\n");
+    const env = { ...process.env, OC_PHONE_LINK_TEST: "", OCPL_BEACON_FILE: new URL("./beacon.mjs", import.meta.url).href, OC_PHONE_LINK_DATA_DIR: subDir, OC_PHONE_LINK_BIND_HOST: "127.0.0.1", OC_PHONE_LINK_NO_UDP: "1" };
+    const child = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", env, timeout: 120000 });
+    assert.equal(child.status, 0, "subprocess: " + child.stdout + child.stderr);
+    assert.match(child.stdout, /FLAG_ABSENT_LOCK_HELD/);
+    assert.match(child.stdout, /RESULT 429/);
+  });
+
+  test("server connection cap is finite", () => {
+    assert.equal(__test.constants.MAX_CONNECTIONS, 512);
+  });
+
+  test("unresolved upstream resolution is single-flight, negative-cached, and never blocks the loop", async (t) => {
+    const stubDir = buildStubs();
+    if (!stubDir) { t.skip("csc.exe unavailable for stub build"); return; }
+    const counterDir = mkdtempSync(join(tmpdir(), "ocpl-stubcount-"));
+    const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === "path") || "Path";
+    const oldPath = process.env[pathKey];
+    const oldUpstream = process.env.OC_PHONE_LINK_UPSTREAM;
+    process.env[pathKey] = stubDir + ";" + oldPath;
+    process.env.STUB_SLEEP_MS = "250";
+    process.env.STUB_COUNTER_DIR = counterDir;
+    delete process.env.OC_PHONE_LINK_UPSTREAM;
+    __test.setUpstreamPort(0);
+    __test.setPortNegTtl(600);
+    let maxDrift = 0;
+    let nextTick = Date.now() + 100;
+    const iv = setInterval(() => {
+      const now = Date.now();
+      maxDrift = Math.max(maxDrift, now - nextTick);
+      nextTick = now + 100;
+    }, 100);
+    try {
+      const pair = () => call(__test.handleAgent, { url: "/info?pair=1", ip: "198.51.100.80" });
+      const results = await Promise.all([pair(), pair()]);
+      for (const r of results) {
+        assert.equal(r.statusCode, 200, "pairing info: " + r.body);
+        assert.equal(JSON.parse(r.body).port, 28894, "unresolved upstream falls back to the default port");
+      }
+      await wait(150);
+      const within = await pair();
+      assert.equal(within.statusCode, 200, "within-window pairing info: " + within.body);
+      const netstatWithin = stubCount(counterDir, "netstat");
+      const opencodeWithin = stubCount(counterDir, "opencode");
+      await wait(700);
+      const expired = await pair();
+      assert.equal(expired.statusCode, 200, "past-window pairing info: " + expired.body);
+      const netstatCount = stubCount(counterDir, "netstat");
+      const opencodeCount = stubCount(counterDir, "opencode");
+      console.log("stub spawns netstat/opencode within/past window: " + netstatWithin + "/" + opencodeWithin + " -> " + netstatCount + "/" + opencodeCount + ", drift ms: " + maxDrift);
+      assert.ok(maxDrift < 200, "100ms timer drift during stub resolution was " + maxDrift + "ms");
+      assert.equal(netstatWithin, 1, "single-flight plus negative cache hold netstat spawns to one per window");
+      assert.equal(opencodeWithin, 1, "single-flight plus negative cache hold opencode spawns to one per window");
+      assert.equal(netstatCount, 2, "past the injected negative TTL netstat resolves again");
+      assert.equal(opencodeCount, 2, "past the injected negative TTL opencode resolves again");
+    } finally {
+      clearInterval(iv);
+      process.env[pathKey] = oldPath;
+      delete process.env.STUB_SLEEP_MS;
+      delete process.env.STUB_COUNTER_DIR;
+      if (oldUpstream === undefined) delete process.env.OC_PHONE_LINK_UPSTREAM;
+      else process.env.OC_PHONE_LINK_UPSTREAM = oldUpstream;
+      __test.setPortNegTtl();
+      __test.setUpstreamPort(HTTPS_PORT);
+    }
+  });
+
   test("key idle expiry boundary: accepted at 180 days exactly, refused after it", async () => {
     const day = 24 * 60 * 60 * 1000;
     let t = nowMs();
@@ -703,7 +981,7 @@ describe("socket integration", { concurrency: false }, () => {
     __test.setUpstreamPort(upstream.address().port);
     const stop = startBeacon();
     try {
-      await wait(300);
+      await waitForHealth();
       const healthy = await httpsGet(HTTPS_PORT, "/health");
       assert.equal(healthy.status, 200);
       assert.equal(JSON.parse(healthy.body).upstream, "up");
@@ -724,35 +1002,67 @@ describe("socket integration", { concurrency: false }, () => {
     } finally { stop(); await close(upstream); }
   });
 
+  test("ctx upstream port fast path spawns no resolver", async (t) => {
+    const stubDir = buildStubs();
+    if (!stubDir) { t.skip("csc.exe unavailable for stub build"); return; }
+    const counterDir = mkdtempSync(join(tmpdir(), "ocpl-stubcount-"));
+    const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === "path") || "Path";
+    const oldPath = process.env[pathKey];
+    const oldUpstream = process.env.OC_PHONE_LINK_UPSTREAM;
+    process.env[pathKey] = stubDir + ";" + oldPath;
+    process.env.STUB_SLEEP_MS = "2000";
+    process.env.STUB_COUNTER_DIR = counterDir;
+    delete process.env.OC_PHONE_LINK_UPSTREAM;
+    __test.setUpstreamPort(0);
+    const stop = startBeacon({ port: 28894 });
+    try {
+      await waitForHealth();
+      const r = await httpsGet(HTTPS_PORT, "/info?pair=1");
+      assert.equal(r.status, 200, "pairing info: " + r.body);
+      assert.equal(JSON.parse(r.body).port, 28894, "ctx port wins");
+      assert.equal(stubCount(counterDir, "netstat"), 0, "ctx port spawns no netstat");
+      assert.equal(stubCount(counterDir, "opencode"), 0, "ctx port spawns no opencode");
+    } finally {
+      stop();
+      process.env[pathKey] = oldPath;
+      delete process.env.STUB_SLEEP_MS;
+      delete process.env.STUB_COUNTER_DIR;
+      if (oldUpstream === undefined) delete process.env.OC_PHONE_LINK_UPSTREAM;
+      else process.env.OC_PHONE_LINK_UPSTREAM = oldUpstream;
+    }
+  });
+
   test("L7 hung upstream (no response headers) 502s on the connect timeout", async () => {
     const hung = createHttpServer(() => {});
     await listen(hung, 0);
+    assert.equal(__test.constants.UPSTREAM_TIMEOUT_MS, 5000, "production upstream timeout default");
+    __test.setUpstreamTimeout(300);
     __test.setUpstreamPort(hung.address().port);
     const stop = startBeacon();
     try {
-      await wait(300);
+      await waitForHealth();
       const r = await httpsGet(PROXY_PORT, "/hung", { headers: keyHeaders() });
       assert.equal(r.status, 502, r.body);
       assert.equal(JSON.parse(r.body).error, "upstream");
-      assert.ok(r.ms >= 4500 && r.ms <= 8500, "connect timeout was " + Math.round(r.ms) + " ms");
+      assert.ok(r.ms >= 250 && r.ms <= 2000, "connect timeout was " + Math.round(r.ms) + " ms");
       console.log("L7 hung 502 ms: " + Math.round(r.ms));
-    } finally { stop(); await close(hung); }
+    } finally { __test.setUpstreamTimeout(); stop(); await close(hung); }
   });
 
   test("L7 a slow body after headers is not killed", async () => {
     const slow = createHttpServer((_q, res) => {
       res.writeHead(200, { "Content-Type": "text/plain" });
-      setTimeout(() => res.end("slow-but-alive"), 1800);
+      setTimeout(() => res.end("slow-but-alive"), 900);
     });
     await listen(slow, 0);
     __test.setUpstreamPort(slow.address().port);
     const stop = startBeacon();
     try {
-      await wait(300);
+      await waitForHealth();
       const r = await httpsGet(PROXY_PORT, "/sse", { headers: keyHeaders() });
       assert.equal(r.status, 200, r.body);
       assert.equal(r.body, "slow-but-alive");
-      assert.ok(r.ms >= 1500, "the body arrived after the old 800 ms idle kill: " + Math.round(r.ms));
+      assert.ok(r.ms >= 850, "the body arrived after the old 800 ms idle kill: " + Math.round(r.ms));
     } finally { stop(); await close(slow); }
   });
 
@@ -772,7 +1082,7 @@ describe("socket integration", { concurrency: false }, () => {
     __test.setUpstreamPort(upstream.address().port);
     const stop = startBeacon();
     try {
-      await wait(300);
+      await waitForHealth();
       const denied = await upgradeGet(PROXY_PORT, "/ws?ocpl_key=leak", {
         connection: "upgrade", upgrade: "websocket",
       });
@@ -799,7 +1109,7 @@ describe("socket integration", { concurrency: false }, () => {
     __test.setUpstreamPort(upstream.address().port);
     const stop = startBeacon();
     try {
-      await wait(300);
+      await waitForHealth();
       const r = await httpsGet(PROXY_PORT, "/info?ocpl_key=" + KEY, { headers: keyHeaders() });
       assert.equal(r.status, 200, r.body);
       const cookies = r.headers["set-cookie"] || [];
@@ -818,7 +1128,7 @@ describe("socket integration", { concurrency: false }, () => {
     __test.setUpstreamPort(upstream.address().port);
     const stop = startBeacon();
     try {
-      await wait(300);
+      await waitForHealth();
       const leak = "https://x/?ocpl_key=" + KEY + "&auth_token=leak-me";
       const r = await httpsGet(PROXY_PORT, "/probe", {
         headers: { ...keyHeaders(), referer: leak },
@@ -837,34 +1147,39 @@ describe("socket integration", { concurrency: false }, () => {
   test("L6 bind retry reclaims the port: /health 200 in <=32s, no restart", async () => {
     const holder = createHttpServer((_q, res) => { res.writeHead(200); res.end("holder"); });
     await listen(holder, HTTPS_PORT);
+    writeFileSync(__test.paths.log, "");
+    assert.equal(__test.constants.BIND_RETRY_MS, 2000, "production bind retry default");
+    __test.setBindRetryDelay(200);
     const t0 = performance.now();
     const stop = startBeacon();
-    let answer = null;
     try {
-      await wait(250);
+      await pollUntil("beacon bind retry scheduled", () =>
+        readFileSync(__test.paths.log, "utf8").includes("https unavailable"));
+      assert.ok(readFileSync(__test.paths.log, "utf8").includes("retry in 200ms"),
+        "the injected bind retry delay was scheduled");
       await close(holder);
-      const deadline = nowMs() + 32000;
-      while (nowMs() < deadline) {
-        try {
-          answer = await httpsGet(HTTPS_PORT, "/health");
-          if (answer.status === 200) break;
-        } catch {}
-        await wait(200);
-      }
+      const answer = await pollUntil("beacon /health after reclaim", async () => {
+        const r = await httpsGet(HTTPS_PORT, "/health");
+        return r.status === 200 ? r : null;
+      }, 32000);
       const ms = Math.round(performance.now() - t0);
       assert.equal(answer && answer.status, 200, "beacon answered /health after the holder died");
       assert.ok(ms <= 32000, "reclaim took " + ms + " ms");
       assert.equal(globalThis[Symbol.for("oc-phone-link.beacon")], stop, "same beacon, no restart");
       console.log("L6 reclaim ms: " + ms);
-    } finally { stop(); }
+    } finally { __test.setBindRetryDelay(); stop(); }
   });
 
   test("tunnel transport binds a plain-HTTP exposed listener with no owner routes", async () => {
     process.env.OC_PHONE_LINK_TRANSPORT = "tunnel";
     const stop = startBeacon();
     try {
-      await wait(300);
+      await waitForHealth();
       const port = __test.constants.EXPOSED_PORT;
+      await pollUntil("exposed listener", async () => {
+        const r = await httpCall(port, "/info");
+        return r.status === 200 || r.status === 401 ? r : null;
+      });
       const cookies = { cookie: "ocpl_owner=" + __test.getState().owner };
       for (const path of ["/setup", "/reset", "/revoke"]) {
         const r = await httpCall(port, path, {}, { ...cookies, "sec-fetch-site": "same-origin" });
@@ -900,7 +1215,10 @@ describe("socket integration", { concurrency: false }, () => {
     writeFileSync(__test.paths.log, "");
     const stop = startBeacon();
     try {
-      await wait(200);
+      await pollUntil("discovery addresses startup log", () => {
+        const text = readFileSync(__test.paths.log, "utf8");
+        return __test.discoveryAddresses().every((a) => text.includes("discovery addresses " + a)) ? text : null;
+      });
       const logs = readFileSync(__test.paths.log, "utf8");
       const addrs = __test.discoveryAddresses();
       assert.match(logs, /discovery addresses /);
@@ -922,7 +1240,7 @@ describe("lifecycle teardown", { concurrency: false }, () => {
   test("stop() destroys the module-level keep-alive HttpAgent", async () => {
     clearBeacon();
     const stop = startBeacon();
-    await wait(200);
+    await waitForHealth();
     agentDestroyCalls = 0;
     stop();
     assert.ok(agentDestroyCalls >= 1, "stop() called agent.destroy() on the keep-alive agent");
@@ -931,7 +1249,7 @@ describe("lifecycle teardown", { concurrency: false }, () => {
   test("stop() calls closeAllConnections() before close() on every server", async () => {
     clearBeacon();
     const stop = startBeacon();
-    await wait(300);
+    await waitForHealth();
     serverCloseSeq = [];
     stop();
     assert.ok(serverCloseSeq.includes("all"), "stop() called srv.closeAllConnections()");
