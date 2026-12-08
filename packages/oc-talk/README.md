@@ -47,8 +47,15 @@ The message enters the peer as synthetic session input: it schedules the peer, i
 ## Tools
 
 - `talk_send` — deliver one message by `session` (id `ses_...` or unique title; never `session_id`). It admits `POST /api/session/{id}/synthetic`, reports `{id, sessionID, title, from, replyTo, delivered, delivery, deliveryReason}` — including the resolved `sessionID` — and accepts an optional `wait` that polls until that session idles, not a fixed delay, returning only messages newer than the send. Queue delivery was removed: `delivery: "steer"` is the only accepted value and `delivery: "queue"` is a typed `bad_request`. A leading `[steer]` or `STEER:` is stripped.
-- `talk_inbox` — read any session's messages as `{id, role, text, tools, time}`, newest first, default 20, including synthetic peer mail. `session` (never `session_id`) defaults to the calling session; `since` keeps only newer messages, `type` filters, `wait` blocks until the session idles again, and opaque `cursor` tokens from a previous read are reused rather than reconstructed. Unknown or ambiguous titles return the candidate list as data, never a guess.
-The messaging tools work across sessions, subagents and agents: a reply is a real synthetic message back to the sender. The optional board pair is documented below; it is not part of the default surface.
+- `talk_inbox` — read the messages of a session the caller may access, as `{id, role, text, tools, time}`, newest first, default 20, including synthetic peer mail: a parent reads its own child or another parent, and a child reads only its own parent. `session` (never `session_id`) defaults to the calling session for a parent caller; a child must name its parent explicitly. `since` keeps only newer messages, `type` filters, `wait` blocks until the session idles again, and opaque `cursor` tokens from a previous read are reused rather than reconstructed. Unknown or ambiguous titles return the candidate list as data, never a guess.
+The messaging tools enforce this access matrix:
+
+| Caller | Allowed targets |
+| --- | --- |
+| Parent | Its own child or any other parent |
+| Child (subagent) | Its own parent only |
+
+All other targets are refused, including siblings and another parent's child. A child never contacts other sessions directly: it asks its parent to relay. Discover the tools by their flat names: `talk_send` and `talk_inbox`. A reply is a real synthetic message back to the sender. The optional board pair is documented below; it is not part of the default surface.
 
 ## Replies, ACKs and terminal rows
 
