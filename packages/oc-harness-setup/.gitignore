@@ -19,3 +19,7 @@ cli.json
 **/credentials*
 **/opencode.db
 **/opencode.db-*
+
+# exception: the doctor fixture's state/ files are committed test data
+!test/fixtures/doctor-tree/state/
+!test/fixtures/doctor-tree/state/**

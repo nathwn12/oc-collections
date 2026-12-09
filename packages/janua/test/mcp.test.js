@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { januaEnv } from './janua-home.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const BIN = join(here, '..', 'bin', 'janua.js');
@@ -22,6 +23,7 @@ test('MCP handshake: tools/list, then spawn, read and kill over stdio', async (t
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [BIN, 'mcp'],
+    env: januaEnv(),
     stderr: 'pipe',
   });
   await client.connect(transport);
@@ -157,6 +159,7 @@ test('pty_write with waitMs and match returns the answer in the same call', asyn
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [BIN],
+    env: januaEnv(),
     stderr: 'pipe',
   });
   await client.connect(transport);
@@ -210,6 +213,7 @@ test('named sessions: list, read/write/kill by name, reuse, and takeover after e
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [BIN],
+    env: januaEnv(),
     stderr: 'pipe',
   });
   await client.connect(transport);

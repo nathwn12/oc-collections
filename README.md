@@ -14,30 +14,28 @@ The catalog is grouped **Plugin → MCP → CLI → Repo**. Each package row lin
 
 | Package | Kind | Version | What it does | Install |
 | --- | --- | --- | --- | --- |
-| oc-bifrost | plugin | `1.7.4` | Runs V1-era OpenCode plugins on OpenCode V2. [README](packages/oc-bifrost/README.md) · [npm](https://www.npmjs.com/package/@nathwn12/oc-bifrost) | Add `@nathwn12/oc-bifrost` to `plugins`. |
-| oc-discord-rpc | plugin | `0.4.4` | Publishes a Discord Rich Presence card with the app name, chosen model and a clock from when OpenCode opened. [README](packages/oc-discord-rpc/README.md) · [npm](https://www.npmjs.com/package/oc-discord-rpc) | Add `oc-discord-rpc` to `plugins`. |
-| oc-flight-deck | plugin | `0.25.4` | Live cost, token, cache and context telemetry in the sidebar. [README](packages/oc-flight-deck/README.md) · [npm](https://www.npmjs.com/package/oc-flight-deck) | Add `oc-flight-deck` to `plugins`. |
-| oc-phone-link | plugin | `2.4.2` | Drives OpenCode from an Android phone on the same Wi-Fi with an in-server beacon, pinned TLS and one PIN. [README](packages/oc-phone-link/README.md) · [npm](https://www.npmjs.com/package/oc-phone-link) | Add `oc-phone-link` to `plugins`. [Android APK](https://github.com/nathwn12/oc-collections/releases/tag/oc-phone-link%402.4.1). |
-| oc-plugin-view | plugin | `0.2.2` | Lists every loaded server plugin in the sidebar. [README](packages/oc-plugin-view/README.md) · [npm](https://www.npmjs.com/package/oc-plugin-view) | `opencode plugin add oc-plugin-view` |
-| oc-talk | plugin | `0.7.5` | Sends addressed synthetic notes between sessions and reads the replies. [README](packages/oc-talk/README.md) · [npm](https://www.npmjs.com/package/oc-talk) | Add `oc-talk` to `plugins`. |
-| oc-title | plugin | `0.2.3` | Carries session state in the title: active, parked or closed, with scope refresh. [README](packages/oc-title/README.md) · [npm](https://www.npmjs.com/package/oc-title) | Add `oc-title` to `plugins`. |
-| janua | MCP | `0.6.3` | Persistent interactive terminals: spawn a program, write to it, read live output, resize it, kill it. [README](packages/janua/README.md) · [npm](https://www.npmjs.com/package/@nathwn12/janua) | `npx @nathwn12/janua` |
-| oc-harness-setup | CLI | `1.0.2` | Installs a Windows OpenCode starter, behind a doctor gate. [README](packages/oc-harness-setup/README.md) · [npm](https://www.npmjs.com/package/oc-harness-setup) | `npx --yes oc-harness-setup setup` |
-| rea-shim | CLI | `0.4.2` | One-line MCP launcher for morluto/rea: resolves the pinned rea-agents with npx and serves it over stdio. [README](packages/rea-shim/README.md) · [npm](https://www.npmjs.com/package/rea-shim) | `npx -y rea-shim@latest` |
+| oc-bifrost | plugin | `1.7.4` | Run V1-era OpenCode plugins on V2: supported hooks bridge, the rest refuse out loud. [README](packages/oc-bifrost/README.md) · [npm](https://www.npmjs.com/package/@nathwn12/oc-bifrost) | Add `@nathwn12/oc-bifrost` to `plugins`. |
+| oc-discord-rpc | plugin | `0.4.4` | An OpenCode plugin that publishes a Discord Rich Presence card with the app name, the selected model's human name and a clock that runs from when OpenCode opened. [README](packages/oc-discord-rpc/README.md) · [npm](https://www.npmjs.com/package/oc-discord-rpc) | Add `oc-discord-rpc` to `plugins`. |
+| oc-flight-deck | plugin | `0.25.4` | Live cost, token, cache and context telemetry for every OpenCode session in your sidebar. [README](packages/oc-flight-deck/README.md) · [npm](https://www.npmjs.com/package/oc-flight-deck) | Add `oc-flight-deck` to `plugins`. |
+| oc-phone-link | plugin | `2.4.2` | Drive OpenCode from an Android phone on the same Wi-Fi: in-server beacon, pinned TLS, one PIN, no tray, no QR. [README](packages/oc-phone-link/README.md) · [npm](https://www.npmjs.com/package/oc-phone-link) | Add `oc-phone-link` to `plugins`. [Android APK](https://github.com/nathwn12/oc-collections/releases/tag/oc-phone-link-latest). |
+| oc-plugin-view | plugin | `0.2.2` | See every loaded OpenCode server plugin in the sidebar, without opening a dialog. [README](packages/oc-plugin-view/README.md) · [npm](https://www.npmjs.com/package/oc-plugin-view) | `opencode plugin add oc-plugin-view` |
+| oc-talk | plugin | `0.7.5` | Two-way cross-session messaging for OpenCode: send an addressed synthetic note to a live session and read the reply. [README](packages/oc-talk/README.md) · [npm](https://www.npmjs.com/package/oc-talk) | Add `oc-talk` to `plugins`. |
+| oc-title | plugin | `0.2.3` | Sets an OpenCode session title from the session's lifecycle, so the list reads as a board. [README](packages/oc-title/README.md) · [npm](https://www.npmjs.com/package/oc-title) | Add `oc-title` to `plugins`. |
+| janua | MCP | `0.6.3` | Persistent interactive terminals for agents: spawn once, then write and read across calls. [README](packages/janua/README.md) · [npm](https://www.npmjs.com/package/@nathwn12/janua) | `npx @nathwn12/janua` |
+| oc-harness-setup | CLI | `1.1.0` | A consent-first OpenCode starter for Windows with skills and a doctor gate in one command. [README](packages/oc-harness-setup/README.md) · [npm](https://www.npmjs.com/package/oc-harness-setup) | `npx --yes oc-harness-setup setup` |
+| rea-shim | CLI | `0.4.2` | Unofficial one-line MCP launcher for REA (morluto/rea). No upstream code and no install hook: the official pinned agent is resolved by npx at run time. [README](packages/rea-shim/README.md) · [npm](https://www.npmjs.com/package/rea-shim) | `npx -y rea-shim@latest` |
 | oc-collections | repo | — | This index and the npm-workspaces monorepo behind it. | — |
 
 An MCP goes into your client's server list, a plugin into `plugins` in your `opencode.jsonc`, and a CLI runs once.
 
-### Host board files
-
-`oc-talk`'s opt-in board writes `<dir>/.nstack/board.yaml` into the host repo. If you enable it, add `.nstack/` to that repo's `.gitignore`.
+`oc-talk`'s opt-in board writes `<dir>/.nstack/board.yaml` into the host repo. If you enable it, add `.nstack` to that repo's `.gitignore`.
 
 ## Requirements
 
 - Node 22 or newer. Each workspace's `package.json` declares its own engines range; read that source instead of a copied list.
 - OpenCode 2 for the plugins and the starter. Each package's install guide and manifest state its own host floor; read those sources rather than a copied table.
 - Windows 10 or 11 x64 for `oc-harness-setup`. `rea-shim` and `janua` run on Windows, Linux and macOS.
-- An MCP client for `janua`.
+- An MCP client for `janua` and `rea-shim`.
 
 ## Development
 
@@ -49,16 +47,15 @@ bun run check
 bun run pack:check
 ```
 
-`bun run check` runs the vocabulary and launcher guards, the index check and its self-test, the docs check and its self-test, then every workspace's own check. `bun run pack:check` adds a build and verifies each tarball.
+`bun run check` runs the vocabulary and launcher guards, the index check and its self-test, the docs check and its self-test, the host-deps check and its self-test, then every workspace's own check. `bun run pack:check` adds a build and verifies each tarball.
 
 ```text
 oc-collections/
 |-- packages/    one family package per directory
 |-- scripts/     index, docs, workspace and release checks
 |-- docs/        maintainer map, architecture, migrations and releases
-|-- assets/      shared footer signature
-|-- .github/     ci.yml and release.yml
-`-- Cargo.toml   a virtual workspace with no members
+|-- assets/      signature glyph asset
+`-- .github/     workflows, templates and dependabot config
 ```
 
 A merge to `main` is the release: `docs/RELEASE.md` derives each package's version from the commits since its tag, tags it, and publishes over OIDC with provenance. History lives in `CHANGELOG.md`, at the root for the index and beside each listed package for its release.
@@ -70,9 +67,9 @@ A merge to `main` is the release: `docs/RELEASE.md` derives each package's versi
 ## Links
 
 - [Issues](https://github.com/nathwn12/oc-collections/issues)
+- [Release lane](docs/RELEASE.md)
 - [Packages on npm](https://www.npmjs.com/~nathwn12)
 - [Maintainer map](docs/MAINTAINING.md)
-- [Release lane](docs/RELEASE.md)
 - [Migrations](docs/MIGRATIONS.md)
 - [Changelog](CHANGELOG.md)
 - [MIT licence](LICENSE)

@@ -129,12 +129,11 @@ jobs:
         with:
           node-version: 22
       - name: docs gate (report-only)
-        run: node docs-check.mjs --report
-      - name: link check (offline, report-only)
+        run: node scripts/docs-check.mjs --report
+      - name: link check (offline)
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
           args: --no-progress --offline '**/*.md'
-          fail: false
 
   # One leg per workspace, fanned out from the shared plan. A leg proves only
   # its own package (`--package`), with the content cache off: a gate that

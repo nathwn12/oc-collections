@@ -1,7 +1,7 @@
 {
   "name": "rea-shim",
   "version": "0.4.2",
-  "description": "Unofficial one-line MCP launcher for morluto/rea: resolves the official pinned rea-agents with npx at run time and serves it over stdio. Ships no upstream code.",
+  "description": "Unofficial one-line MCP launcher for REA. No upstream code or install hook: pinned agent resolved by npx at run time.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -40,5 +40,6 @@
     "launcher",
     "stdio"
   ],
-  "author": "nathwn12"
+  "author": "nathwn12",
+  "bugs": "https://github.com/nathwn12/oc-collections/issues"
 }

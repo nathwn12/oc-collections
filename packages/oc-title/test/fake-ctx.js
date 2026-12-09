@@ -202,6 +202,10 @@ export function createFakeCtx(options = {}, settings = {}) {
       // Settle writes only; subscriptions stay live so events can still be pushed.
       await settle();
     },
+    async ready() {
+      await ctx.waitFor(() => subscriptions.length > 0);
+      await settle();
+    },
     async cleanup() {
       if (attachedCleanup && !cleanupStarted) {
         cleanupStarted = true;

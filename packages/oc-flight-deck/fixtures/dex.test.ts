@@ -13,6 +13,14 @@ const limits = { rateLimitsByLimitId: { codex: { limitId: "codex",
 const account = { type: "chatgpt", planType: "plus" };
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
+async function waitFor(check: () => boolean, label: string, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() >= deadline) throw new Error("timed out after " + timeoutMs + "ms waiting for " + label);
+    await sleep(5);
+  }
+}
+
 describe("Codex limits", () => {
   test.skipIf(process.env.FLIGHT_DECK_LIVE_CODEX !== "1")("reads real Codex quota through its private owned server", async () => {
     const result = await readCodex();
@@ -75,7 +83,7 @@ describe("Codex limits", () => {
       expect(() => process.kill(pid, 0)).toThrow();
       const controller = new AbortController();
       const pending = readCodex(controller.signal, { command: process.execPath, args, timeoutMs: 2000 });
-      await sleep(100);
+      await waitFor(() => { try { const p = Number(readFileSync(pidFile, "utf8")); return Number.isFinite(p) && p > 0 && p !== pid; } catch { return false; } }, "second proxy pid file");
       controller.abort();
       expect(await pending).toBeUndefined();
       const secondPid = Number(readFileSync(pidFile, "utf8"));
@@ -99,9 +107,9 @@ describe("Codex limits", () => {
         return new Promise(resolve => signal.addEventListener("abort", () => { aborted = true; resolve(undefined); }));
       },
     });
-    await sleep(5);
+    await waitFor(() => bridge?.value?.windows.length === 2, "first quota read to land");
     expect(bridge?.value?.windows.length).toBe(2);
-    await sleep(20);
+    await waitFor(() => calls >= 2, "second quota read to start");
     bridge?.dispose();
     expect(aborted).toBe(true);
     expect(bridge?.value).toBeUndefined();

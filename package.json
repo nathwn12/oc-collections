@@ -2,6 +2,9 @@
   "name": "oc-collections",
   "version": "0.2.6",
   "packageManager": "bun@1.4.4",
+  "engines": {
+    "node": "^22.23.4 || ^24.22.1 || >=26.12.1"
+  },
   "private": true,
   "description": "The nathwn12 oc-* family index, and the npm-workspaces monorepo where the family's packages are developed.",
   "license": "MIT",
@@ -17,6 +20,7 @@
     "check": "node scripts/check-vocabulary.mjs && node scripts/check-launchers.mjs && pwsh -NoProfile -File scripts/check-index.ps1 --structural && pwsh -NoProfile -File scripts/check-index.selftest.ps1 && node scripts/check-docs.mjs && node scripts/check-docs.selftest.mjs && node scripts/check-host-deps.mjs && node scripts/check-host-deps.mjs --selftest && node scripts/workspace-run.mjs check",
     "build": "node scripts/workspace-run.mjs build",
     "test": "node scripts/workspace-run.mjs test",
+    "test:scripts": "node scripts/mcp-conformance.mjs --node packages/janua/bin/janua-cli.js && node scripts/check-launcher.selftest.mjs && node --test scripts/check-version-cell.test.mjs scripts/preflight.test.mjs scripts/release-target.test.mjs scripts/set-version.test.mjs scripts/workspace-plan.test.mjs",
     "pack:check": "bun run check && bun run build && node scripts/pack-check.mjs",
     "cleanroom": "node scripts/cleanroom.mjs",
     "cleanroom:check": "node scripts/cleanroom.mjs --check",

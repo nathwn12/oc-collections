@@ -220,8 +220,9 @@ export default Plugin.define({
     // Proactive, before any mount: a stranded V1 file in a discovery directory
     // is rejected by the host before this bridge ever runs. Warn while the
     // user can still move it.
-    const stranded = scanStrandedV1({ directory })
-    if (stranded.length > 0) {
+    const scan = scanStrandedV1({ directory })
+    const stranded = scan.files
+    if (stranded.length > 0 || scan.skippedOversized.length > 0) {
       const scanReporter = createReporter("scan", {
         strict: options.strict,
         verbose: options.verbose,
@@ -232,6 +233,11 @@ export default Plugin.define({
       for (const file of stranded.slice(0, MAX)) scanReporter.warn(strandedWarning(file))
       if (stranded.length > MAX) {
         scanReporter.warn(`...and ${stranded.length - MAX} more stranded V1 file(s) in plugin discovery directories`)
+      }
+      if (scan.skippedOversized.length > 0) {
+        scanReporter.warn(
+          `${scan.skippedOversized.length} oversized file(s) in plugin discovery directories were skipped by the 1 MiB scan cap and not checked for stranded V1 shape`,
+        )
       }
     }
 

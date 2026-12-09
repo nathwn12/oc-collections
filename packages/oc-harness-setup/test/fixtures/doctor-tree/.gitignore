@@ -1,0 +1,2 @@
+# Fixture config dir: the doctor grades .gitignore presence only.
+# state/ is committed fixture data here, so nothing is excluded.

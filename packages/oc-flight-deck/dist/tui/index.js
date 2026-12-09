@@ -2376,48 +2376,83 @@ function createLifetimeTotals(options = {}) {
   };
   const maxRoots = Math.max(1, options.maxRoots ?? 256);
   const onEvict = options.onEvict;
-  let cached;
-  const storedValues = () => {
-    let stamp;
-    try {
-      stamp = io.stat(path);
-    } catch {
-      return {};
-    }
-    if (stamp === undefined)
-      return {};
-    if (cached !== undefined && cached.mtimeMs === stamp.mtimeMs && cached.size === stamp.size) {
-      return cached.values;
-    }
+  const flushIntervalMs = options.flushIntervalMs === undefined ? 1000 : Math.max(0, options.flushIntervalMs);
+  const stored = new Map;
+  let loaded = false;
+  const parseStored = () => {
+    const values = new Map;
     try {
       const parsed = JSON.parse(io.read(path));
-      const values = {};
       if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
         for (const [id, value] of Object.entries(parsed)) {
           if (typeof value === "number" && Number.isFinite(value) && value > 0)
-            values[id] = value;
+            values.set(id, value);
         }
       }
-      cached = {
-        mtimeMs: stamp.mtimeMs,
-        size: stamp.size,
-        values
-      };
-      return values;
+    } catch {}
+    return values;
+  };
+  const load = () => {
+    if (loaded)
+      return;
+    loaded = true;
+    try {
+      if (io.stat(path) === undefined)
+        return;
     } catch {
-      return {};
+      return;
+    }
+    for (const [id, value] of parseStored())
+      stored.set(id, value);
+  };
+  const mergeFromDisk = () => {
+    try {
+      if (io.stat(path) === undefined)
+        return;
+    } catch {
+      return;
+    }
+    for (const [id, value] of parseStored()) {
+      if (value > (stored.get(id) ?? 0))
+        stored.set(id, value);
     }
   };
-  const writeAll = (values) => {
-    try {
-      mkdirSync2(dirname(path), {
-        recursive: true
-      });
-      const temporary = `${path}.${process.pid}.tmp`;
-      writeFileSync2(temporary, JSON.stringify(values));
-      renameSync(temporary, path);
-    } catch {}
+  const writeAll = (contents) => {
+    if (io.write !== undefined) {
+      io.write(path, contents);
+      return;
+    }
+    mkdirSync2(dirname(path), {
+      recursive: true
+    });
+    const temporary = `${path}.${process.pid}.tmp`;
+    writeFileSync2(temporary, contents);
+    renameSync(temporary, path);
   };
+  let dirty = false;
+  let disposed = false;
+  let timer;
+  function schedule() {
+    if (disposed || timer !== undefined || !Number.isFinite(flushIntervalMs))
+      return;
+    timer = setTimeout(flush, flushIntervalMs);
+    timer.unref?.();
+  }
+  function flush() {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    if (!dirty)
+      return;
+    try {
+      mergeFromDisk();
+      writeAll(JSON.stringify(Object.fromEntries(stored)));
+    } catch {
+      return;
+    }
+    dirty = false;
+  }
   const touch = (id) => {
     const value = held.get(id);
     if (value === undefined)
@@ -2441,26 +2476,33 @@ function createLifetimeTotals(options = {}) {
   };
   return {
     read(id) {
-      const stored = storedValues()[id];
+      load();
       const memory = held.get(id);
+      const disk = stored.get(id);
       touch(id);
       capToRecent(id);
-      if (stored === undefined && memory === undefined)
+      if (disk === undefined && memory === undefined)
         return;
-      return Math.max(stored ?? 0, memory ?? 0);
+      return Math.max(disk ?? 0, memory ?? 0);
     },
     record(id, value) {
       if (!Number.isFinite(value) || value <= 0)
         return;
-      const values = storedValues();
-      const previous = Math.max(held.get(id) ?? 0, values[id] ?? 0);
+      load();
+      const previous = Math.max(held.get(id) ?? 0, stored.get(id) ?? 0);
       touch(id);
       if (value > previous) {
         held.set(id, value);
-        values[id] = value;
-        writeAll(values);
+        stored.set(id, value);
+        dirty = true;
+        schedule();
       }
       capToRecent(id);
+    },
+    flush,
+    dispose() {
+      disposed = true;
+      flush();
     }
   };
 }
@@ -3895,6 +3937,7 @@ function goPanelLines(usage, nowMs, layout, frame, reason) {
 // src/tui/guard.ts
 var GUARD_KEY = "flight-deck.guard";
 var GUARD_POLL_MS = 1e4;
+var GUARD_TIMEOUT_MS = 5000;
 var GUARD_CONTRACT = {
   id: "harness-guard",
   methods: {
@@ -4070,24 +4113,51 @@ function startGuardBridge(host, deps, intervalMs = GUARD_POLL_MS) {
   let nextSeq = 0;
   let latestSeq = 0;
   let disposed = false;
+  let pendingPolls = 0;
   const stopTimer = () => {
     if (timer !== undefined)
       clearInterval(timer);
     timer = undefined;
   };
-  const poll = async (sessionID) => {
+  const requestedTimeout = deps?.timeoutMs;
+  const pollTimeoutMs = typeof requestedTimeout === "number" && Number.isFinite(requestedTimeout) && requestedTimeout > 0 ? requestedTimeout : GUARD_TIMEOUT_MS;
+  const poll = async (sessionID, force = false) => {
     if (disposed)
       return;
     if (sessionID === undefined || sessionID.length === 0)
       return;
-    const myGeneration = generation;
-    const mySeq = ++nextSeq;
-    latestSeq = mySeq;
-    const stillCurrent = () => myGeneration === generation && mySeq === latestSeq && !disposed;
-    let raw;
+    if (!force && pendingPolls > 0)
+      return;
+    pendingPolls += 1;
     try {
-      const statusFn = resolveStatusFn(host, deps);
-      if (statusFn === undefined) {
+      const myGeneration = generation;
+      const mySeq = ++nextSeq;
+      latestSeq = mySeq;
+      const stillCurrent = () => myGeneration === generation && mySeq === latestSeq && !disposed;
+      let raw;
+      try {
+        const statusFn = resolveStatusFn(host, deps);
+        if (statusFn === undefined) {
+          if (!stillCurrent())
+            return;
+          if (currentSessionID !== sessionID)
+            return;
+          if (!writeValue2(opened, null))
+            stopTimer();
+          return;
+        }
+        let timeoutTimer;
+        const timedOut = new Promise((_resolve, reject) => {
+          timeoutTimer = setTimeout(() => reject(new Error("guard status poll timed out")), pollTimeoutMs);
+        });
+        try {
+          raw = await Promise.race([statusFn({
+            sessionID
+          }), timedOut]);
+        } finally {
+          clearTimeout(timeoutTimer);
+        }
+      } catch {
         if (!stillCurrent())
           return;
         if (currentSessionID !== sessionID)
@@ -4096,30 +4166,21 @@ function startGuardBridge(host, deps, intervalMs = GUARD_POLL_MS) {
           stopTimer();
         return;
       }
-      raw = await statusFn({
-        sessionID
-      });
-    } catch {
       if (!stillCurrent())
         return;
       if (currentSessionID !== sessionID)
         return;
-      if (!writeValue2(opened, null))
+      let normalized;
+      try {
+        normalized = normalizeGuardStatus(raw) ?? null;
+      } catch {
+        normalized = null;
+      }
+      if (!writeValue2(opened, normalized))
         stopTimer();
-      return;
+    } finally {
+      pendingPolls -= 1;
     }
-    if (!stillCurrent())
-      return;
-    if (currentSessionID !== sessionID)
-      return;
-    let normalized;
-    try {
-      normalized = normalizeGuardStatus(raw) ?? null;
-    } catch {
-      normalized = null;
-    }
-    if (!writeValue2(opened, normalized))
-      stopTimer();
   };
   timer = setInterval(() => {
     const sessionID = currentSessionID;
@@ -4149,7 +4210,7 @@ function startGuardBridge(host, deps, intervalMs = GUARD_POLL_MS) {
           stopTimer();
           return;
         }
-        poll(next);
+        poll(next, true);
       } catch {}
     },
     dispose() {
@@ -4167,7 +4228,9 @@ import { isAbsolute as isAbsolute2, join as join6 } from "path";
 import { createInterface } from "readline";
 
 // src/tui/owned-process.ts
-import { join as join5 } from "path";
+import { createHash } from "crypto";
+import { tmpdir as tmpdir2 } from "os";
+import { dirname as dirname2, join as join5 } from "path";
 var supervisor = String.raw`
 using System;
 using System.ComponentModel;
@@ -4276,13 +4339,26 @@ public static class FlightDeckOwned {
   }
 }
 `;
+function ownedProcessCacheFile() {
+  const directory = process.env.OC_FLIGHT_DECK_OWNED_CACHE_DIR ?? join5(tmpdir2(), "oc-flight-deck-owned");
+  const hash = createHash("sha256").update(supervisor).digest("hex");
+  return join5(directory, hash + ".dll");
+}
 function ownedProcess(command, args, ownerPid = process.pid) {
   const encoded = (value) => Buffer.from(value).toString("base64");
   const decode = (value) => `[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded(value)}'))`;
-  const script = `$ErrorActionPreference='Stop'
-Add-Type -TypeDefinition @'
+  const cacheFile = ownedProcessCacheFile();
+  const cacheDirectory = dirname2(cacheFile);
+  const sourceDefinition = `$source = @'
 ${supervisor}
-'@
+'@`;
+  const load = ["$loaded = $false", "try {", "  if (Test-Path -LiteralPath $cacheFile) {", "    Add-Type -Path $cacheFile", "    $null = [FlightDeckOwned]", "    $loaded = $true", "  }", "} catch { $loaded = $false }", "if (-not $loaded) {", "  $tmpFile = $null", "  try {", "    [IO.Directory]::CreateDirectory($cacheDirectory) | Out-Null", "    $tmpFile = Join-Path $cacheDirectory ('.tmp-' + [Guid]::NewGuid().ToString('N') + '.dll')", "    Add-Type -TypeDefinition $source -OutputAssembly $tmpFile", "    try { [IO.File]::Move($tmpFile, $cacheFile); $tmpFile = $null } catch {", "      try { [IO.File]::Delete($cacheFile); [IO.File]::Move($tmpFile, $cacheFile); $tmpFile = $null } catch {}", "    }", "    if ($tmpFile -ne $null) {", "      try { Add-Type -Path $tmpFile; $null = [FlightDeckOwned]; $loaded = $true } catch { $loaded = $false }", "    }", "    if (-not $loaded -and (Test-Path -LiteralPath $cacheFile)) {", "      try { Add-Type -Path $cacheFile; $null = [FlightDeckOwned]; $loaded = $true } catch { $loaded = $false }", "    }", "  } catch { $loaded = $false }", "  try { if ($tmpFile -ne $null) { [IO.File]::Delete($tmpFile) } } catch {}", "}", "if (-not $loaded) {", "  Add-Type -TypeDefinition $source", "}"].join(`
+`);
+  const script = `$ErrorActionPreference='Stop'
+${sourceDefinition}
+$cacheDirectory=${decode(cacheDirectory)}
+$cacheFile=${decode(cacheFile)}
+${load}
 ` + `$command=${decode(command)}
 $argsList=${decode(JSON.stringify(args))}|ConvertFrom-Json
 ` + `exit [FlightDeckOwned]::Run($command,[string[]]$argsList,${ownerPid})`;
@@ -5724,6 +5800,7 @@ var tui_default = Plugin.define({
       bridge?.dispose();
       goBridge?.dispose();
       dexBridge?.dispose();
+      lifetimeTotals.dispose();
       for (const release of releases)
         release();
     };

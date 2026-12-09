@@ -6,6 +6,9 @@ import path from "node:path"
 import { resolveSpec } from "../dist/index.js"
 import { discover } from "../dist/discover.js"
 import {
+  REGISTRY_INSTALL_MAX_BUFFER,
+  REGISTRY_INSTALL_TIMEOUT_MS,
+  defaultRegistryInstall,
   isBareRegistrySpecifier,
   parseRegistrySpecifier,
   registryCacheId,
@@ -441,6 +444,42 @@ test("registry belt: a legitimate complex range still installs (no over-blocking
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
+
+test("defaultRegistryInstall: a sleeping npm install is cut off near the injected timeout and names the cause", async () => {
+  const root = tmpRoot()
+  const savedPath = process.env.PATH
+  const savedNpmExecpath = process.env.npm_execpath
+  try {
+    const shimDir = path.join(root, "bin")
+    fs.mkdirSync(shimDir, { recursive: true })
+    const marker = path.join(root, "npm-marker.txt")
+    const cli = path.join(shimDir, "npm-cli.js")
+    fs.writeFileSync(
+      cli,
+      `const fs = require("node:fs");\ntry { fs.writeFileSync(${JSON.stringify(marker)}, "invoked\\n"); } catch {}\nsetTimeout(() => {}, 10000);\n`,
+    )
+    assert.ok(REGISTRY_INSTALL_TIMEOUT_MS >= 60000 && REGISTRY_INSTALL_TIMEOUT_MS <= 300000, "default registry timeout must be between 60s and 300s")
+    assert.ok(REGISTRY_INSTALL_MAX_BUFFER > 1024 * 1024, "default registry maxBuffer must exceed the 1MiB node default")
+    process.env.npm_execpath = cli
+    process.env.PATH = shimDir
+    const dir = path.join(root, "cache")
+    const started = Date.now()
+    assert.throws(
+      () => defaultRegistryInstall(dir, "left-pad", { timeoutMs: 2000 }),
+      /npm \(`npm install --no-save --legacy-peer-deps` via npm-cli\.js\): timed out after 2000ms \(ETIMEDOUT\)/,
+    )
+    const elapsed = Date.now() - started
+    assert.equal(fs.existsSync(marker), true, "the fake npm must have been invoked")
+    assert.ok(elapsed >= 1500 && elapsed < 9000, `sleeping npm must be cut off near 2000ms, took ${elapsed}ms`)
+  } finally {
+    if (savedPath === undefined) delete process.env.PATH
+    else process.env.PATH = savedPath
+    if (savedNpmExecpath === undefined) delete process.env.npm_execpath
+    else process.env.npm_execpath = savedNpmExecpath
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
 
 /* ---- opt-in live integration: ONE real install of a tiny real package ---- */
 

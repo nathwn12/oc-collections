@@ -17,6 +17,28 @@ import { normalizeGoUsage } from "../src/tui/go-usage.js";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+async function waitFor(check: () => boolean, label: string, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() >= deadline) throw new Error("timed out after " + timeoutMs + "ms waiting for " + label);
+    await sleep(5);
+  }
+}
+
+async function flush(): Promise<void> {
+  await sleep(0);
+}
+
+async function waitIntervals(count: number, intervalMs = 5): Promise<void> {
+  let ticks = 0;
+  const timer = setInterval(() => { ticks += 1; }, intervalMs);
+  try {
+    await waitFor(() => ticks >= count, count + " witness intervals");
+  } finally {
+    clearInterval(timer);
+  }
+}
+
 const FLAT = {
   rollingUsage: 950,
   rollingLimit: 1_000,
@@ -158,7 +180,7 @@ describe("go bridge", () => {
       const bridge = startGoBridge(host, { key: () => missing, fetchJson: async () => { calls.push("fetch"); return FLAT; } }, 5);
       expect(bridge).toBeDefined();
       expect(seen.keys).toEqual([GO_KEY]);
-      await sleep(25);
+      await waitFor(() => seen.writes > 0, "no-key poll to write null");
       expect(calls).toEqual([]);
       expect(state.value).toBeNull();
       expect(bridge?.usage).toBeUndefined();
@@ -170,10 +192,10 @@ describe("go bridge", () => {
     let key: string | undefined;
     const { host, state } = fakeHost();
     const bridge = startGoBridge(host, { key: () => key, fetchJson: async () => FLAT }, 5);
-    await sleep(20);
+    await waitFor(() => bridge?.reason === "no-key", "no-key poll");
     expect(state.value).toBeNull();
     key = "late";
-    await sleep(25);
+    await waitFor(() => bridge?.usage?.windows.length === 3, "late-key poll to land");
     expect(bridge?.usage?.windows.length).toBe(3);
     bridge?.dispose();
   });
@@ -182,7 +204,7 @@ describe("go bridge", () => {
     const { host, state, seen } = fakeHost();
     const calls: string[] = [];
     const bridge = startGoBridge(host, countingDeps(() => FLAT, calls), 1_000);
-    await sleep(25);
+    await waitFor(() => bridge?.usage?.windows.length === 3, "first poll to land");
     expect(calls).toContain("key");
     expect(calls).toContain(GO_USAGE_URL);
     expect(bridge?.usage?.windows.map((w) => w.id)).toEqual(["5h", "1w", "1m"]);
@@ -197,7 +219,7 @@ describe("go bridge", () => {
     globalThis.fetch = (async () => ({ ok: false, status: 500, json: async () => ({}) })) as unknown as typeof fetch;
     try {
       const bridge = startGoBridge(host, { key: () => "k" }, 1_000);
-      await sleep(25);
+      await waitFor(() => bridge?.reason === "http", "non-OK poll to write null");
       expect(state.value).toBeNull();
       expect(bridge?.usage).toBeUndefined();
       bridge?.dispose();
@@ -213,7 +235,7 @@ describe("go bridge", () => {
       { key: () => "k", fetchJson: async () => { throw new Error("refused"); } },
       1_000,
     );
-    await sleep(25);
+    await waitFor(() => bridge?.reason === "http", "refused poll to write null");
     expect(state.value).toBeNull();
     expect(bridge?.usage).toBeUndefined();
     bridge?.dispose();
@@ -222,20 +244,20 @@ describe("go bridge", () => {
   test("writes null when the payload is unusable", async () => {
     const { host, state } = fakeHost("stale");
     const bridge = startGoBridge(host, { key: () => "k", fetchJson: async () => "nonsense" }, 1_000);
-    await sleep(25);
+    await waitFor(() => bridge?.reason === "parse", "unusable-payload poll to write null");
     expect(state.value).toBeNull();
     bridge?.dispose();
   });
 
   test("never throws when the key accessor throws", async () => {
-    const { host, state } = fakeHost();
+    const { host, state, seen } = fakeHost();
     const bridge = startGoBridge(
       host,
       { key: () => { throw new Error("no env"); }, fetchJson: async () => FLAT },
       1_000,
     );
     expect(bridge).toBeDefined();
-    await sleep(20);
+    await waitFor(() => seen.writes > 0, "throwing-key poll to write null");
     expect(state.value).toBeNull();
     expect(() => bridge?.usage).not.toThrow();
     bridge?.dispose();
@@ -245,12 +267,12 @@ describe("go bridge", () => {
     const { host } = fakeHost();
     const calls: string[] = [];
     const bridge = startGoBridge(host, countingDeps(() => FLAT, calls), 5);
-    await sleep(30);
+    await waitFor(() => calls.filter((call) => call === GO_USAGE_URL).length > 0, "a fetch to happen");
     const fetches = calls.filter((call) => call === GO_USAGE_URL).length;
     expect(fetches).toBeGreaterThan(0);
     bridge?.dispose();
     const frozen = calls.length;
-    await sleep(30);
+    await waitIntervals(4, 5);
     expect(calls.length).toBe(frozen);
     expect(() => bridge?.dispose()).not.toThrow();
   });
@@ -265,7 +287,7 @@ describe("go bridge", () => {
     expect(state.value).toBeNull();
     bridge?.dispose();
     release(FLAT);
-    await sleep(20);
+    await flush();
     expect(state.value).toBeNull();
     expect(bridge?.usage).toBeUndefined();
   });
@@ -273,16 +295,15 @@ describe("go bridge", () => {
   test("only the newest overlapping poll may write", async () => {
     const { host, state } = fakeHost();
     let calls = 0;
+    let releaseFirst!: (value: unknown) => void;
+    const firstGate = new Promise<unknown>((resolve) => { releaseFirst = resolve; });
     const bridge = startGoBridge(
       host,
       {
         key: () => "k",
         fetchJson: async () => {
           calls += 1;
-          if (calls === 1) {
-            await sleep(50);
-            return { rollingUsage: 999, rollingLimit: 1_000 };
-          }
+          if (calls === 1) return firstGate;
           return FLAT;
         },
       },
@@ -290,7 +311,9 @@ describe("go bridge", () => {
     );
     // The first poll is slow; timer polls overlap and finish first. The stale
     // near-limit payload must never overwrite the newer, healthier one.
-    await sleep(80);
+    await waitFor(() => bridge?.usage?.windows[0]?.ratio === 0.95, "newer overlapping poll to land");
+    releaseFirst({ rollingUsage: 999, rollingLimit: 1_000 });
+    await flush();
     expect(bridge?.usage?.windows[0]?.ratio).toBe(0.95);
     expect((state.value as { windows?: unknown[] } | null)?.windows?.length ?? 0).toBe(3);
     bridge?.dispose();
@@ -361,7 +384,7 @@ describe("go bridge", () => {
     const { host } = fakeHostWithStore(async () => [entry("opencode-go", true, keyValue("store-key"))]);
     const auth: string[] = [];
     const bridge = startGoBridge(host, authDeps(auth), 1_000);
-    await sleep(25);
+    await waitFor(() => auth.includes("Bearer store-key"), "store-key request");
     expect(auth).toContain("Bearer store-key");
     expect(bridge?.usage?.windows.length).toBe(3);
     bridge?.dispose();
@@ -374,7 +397,7 @@ describe("go bridge", () => {
     ]);
     const auth: string[] = [];
     const bridge = startGoBridge(host, authDeps(auth), 1_000);
-    await sleep(25);
+    await waitFor(() => auth.includes("Bearer active-key"), "active-key request");
     expect(auth).toContain("Bearer active-key");
     expect(auth).not.toContain("Bearer inactive-key");
     bridge?.dispose();
@@ -388,7 +411,7 @@ describe("go bridge", () => {
     ]);
     const auth: string[] = [];
     const bridge = startGoBridge(host, authDeps(auth), 1_000);
-    await sleep(25);
+    await waitFor(() => auth.includes("Bearer later-key") && state.value !== null, "later-key request");
     // The non-`key` value is skipped, not selected: the usable entry is used.
     expect(auth).toContain("Bearer later-key");
     expect(state.value).not.toBeNull();
@@ -398,10 +421,10 @@ describe("go bridge", () => {
   test("stores null and makes no request when the only credential is not a key", async () => {
     await withEnvKey(undefined, async () => {
       const oauth = { type: "oauth", access: "a", refresh: "r", expires: 1, methodID: "m" };
-      const { host, state } = fakeHostWithStore(async () => [entry("opencode-go", true, oauth)]);
+      const { host, state, seen } = fakeHostWithStore(async () => [entry("opencode-go", true, oauth)]);
       let fetches = 0;
       const bridge = startGoBridge(host, { fetchJson: async () => { fetches += 1; return FLAT; } }, 5);
-      await sleep(25);
+      await waitFor(() => seen.writes > 0, "non-key credential poll to write null");
       expect(fetches).toBe(0);
       expect(state.value).toBeNull();
       bridge?.dispose();
@@ -413,7 +436,7 @@ describe("go bridge", () => {
       const { host, state } = fakeHostWithStore(async () => [entry("someone-else", true, keyValue("other-key"))]);
       let fetches = 0;
       const bridge = startGoBridge(host, { fetchJson: async () => { fetches += 1; return FLAT; } }, 5);
-      await sleep(25);
+      await waitFor(() => bridge?.reason === "no-key", "store-no-matching-key poll");
       expect(fetches).toBe(0);
       expect(state.value).toBeNull();
       expect(bridge?.reason).toBe("no-key");
@@ -426,7 +449,7 @@ describe("go bridge", () => {
       const { host, state } = fakeHostWithStore(undefined);
       let fetches = 0;
       const bridge = startGoBridge(host, { fetchJson: async () => { fetches += 1; return FLAT; } }, 5);
-      await sleep(25);
+      await waitFor(() => bridge?.reason === "no-client", "no-client poll");
       expect(fetches).toBe(0);
       expect(state.value).toBeNull();
       expect(bridge?.reason).toBe("no-client");
@@ -441,7 +464,7 @@ describe("go bridge", () => {
       });
       let fetches = 0;
       const bridge = startGoBridge(host, { fetchJson: async () => { fetches += 1; return FLAT; } }, 5);
-      await sleep(25);
+      await waitFor(() => bridge?.reason === "no-client", "throwing-list poll");
       expect(fetches).toBe(0);
       expect(state.value).toBeNull();
       expect(bridge?.reason).toBe("no-client");
@@ -454,7 +477,7 @@ describe("go bridge", () => {
       const { host } = fakeHostWithStore(async () => [entry("opencode-go", true, keyValue("store-key"))]);
       const auth: string[] = [];
       const bridge = startGoBridge(host, authDeps(auth), 1_000);
-      await sleep(25);
+      await waitFor(() => auth.includes("Bearer store-key"), "store-key request over env");
       // The dummy env value is never read: the store key authenticates.
       expect(auth).toContain("Bearer store-key");
       expect(auth).not.toContain("Bearer env-dummy-key");
@@ -465,11 +488,11 @@ describe("go bridge", () => {
 
   test("stores null and makes no request when the store has no key", async () => {
     await withEnvKey(undefined, async () => {
-      const { host, state } = fakeHostWithStore(async () => []);
+      const { host, state, seen } = fakeHostWithStore(async () => []);
       let fetches = 0;
       const bridge = startGoBridge(host, { fetchJson: async () => { fetches += 1; return FLAT; } }, 5);
       expect(bridge).toBeDefined();
-      await sleep(25);
+      await waitFor(() => seen.writes > 0, "empty-store poll to write null");
       expect(fetches).toBe(0);
       expect(state.value).toBeNull();
       expect(bridge?.usage).toBeUndefined();
@@ -481,7 +504,7 @@ describe("go bridge", () => {
     const { host } = fakeHostWithStore(async () => [entry("opencode-go", true, keyValue("store-key"))]);
     const auth: string[] = [];
     const bridge = startGoBridge(host, { ...authDeps(auth), resolveKey: async () => "override-key" }, 1_000);
-    await sleep(25);
+    await waitFor(() => auth.includes("Bearer override-key"), "override-key request");
     expect(auth).toContain("Bearer override-key");
     expect(auth).not.toContain("Bearer store-key");
     bridge?.dispose();
@@ -492,7 +515,7 @@ describe("go bridge", () => {
       // No `client` at all: the lookup never had a chance.
       const absent = fakeHost();
       const absentBridge = startGoBridge(absent.host, { fetchJson: async () => FLAT }, 1_000);
-      await sleep(25);
+      await waitFor(() => absentBridge?.reason === "no-client", "absent-client poll");
       expect(absentBridge?.usage).toBeUndefined();
       expect(absentBridge?.reason).toBe("no-client");
       expect(absent.state.value).toBeNull();
@@ -503,14 +526,14 @@ describe("go bridge", () => {
         throw new Error("no store");
       });
       const thrownBridge = startGoBridge(thrown.host, { fetchJson: async () => FLAT }, 1_000);
-      await sleep(25);
+      await waitFor(() => thrownBridge?.reason === "no-client", "throwing-client poll");
       expect(thrownBridge?.reason).toBe("no-client");
       thrownBridge?.dispose();
 
       // A non-array answer is not a usable list either.
       const malformed = fakeHostWithStore(async () => "not-a-list");
       const malformedBridge = startGoBridge(malformed.host, { fetchJson: async () => FLAT }, 1_000);
-      await sleep(25);
+      await waitFor(() => malformedBridge?.reason === "no-client", "malformed-client poll");
       expect(malformedBridge?.reason).toBe("no-client");
       malformedBridge?.dispose();
     });
@@ -521,14 +544,14 @@ describe("go bridge", () => {
       // A different integration's credential is not ours.
       const other = fakeHostWithStore(async () => [entry("someone-else", true, keyValue("other-key"))]);
       const otherBridge = startGoBridge(other.host, { fetchJson: async () => FLAT }, 1_000);
-      await sleep(25);
+      await waitFor(() => otherBridge?.reason === "no-key", "other-integration poll");
       expect(otherBridge?.reason).toBe("no-key");
       otherBridge?.dispose();
 
       // An empty list is the same: the store answered, there was nothing in it.
       const empty = fakeHostWithStore(async () => []);
       const emptyBridge = startGoBridge(empty.host, { fetchJson: async () => FLAT }, 1_000);
-      await sleep(25);
+      await waitFor(() => emptyBridge?.reason === "no-key", "empty-store poll");
       expect(emptyBridge?.reason).toBe("no-key");
       emptyBridge?.dispose();
 
@@ -539,7 +562,7 @@ describe("go bridge", () => {
         { key: () => undefined, fetchJson: async () => FLAT },
         1_000,
       );
-      await sleep(20);
+      await waitFor(() => injectedBridge?.reason === "no-key", "injected-no-key poll");
       expect(injectedBridge?.reason).toBe("no-key");
       injectedBridge?.dispose();
     });
@@ -552,14 +575,14 @@ describe("go bridge", () => {
       { key: () => "k", fetchJson: async () => { throw new Error("refused"); } },
       1_000,
     );
-    await sleep(25);
+    await waitFor(() => httpBridge?.reason === "http", "http-failure poll");
     expect(httpBridge?.usage).toBeUndefined();
     expect(httpBridge?.reason).toBe("http");
     httpBridge?.dispose();
 
     const parse = fakeHost("stale");
     const parseBridge = startGoBridge(parse.host, { key: () => "k", fetchJson: async () => "nonsense" }, 1_000);
-    await sleep(25);
+    await waitFor(() => parseBridge?.reason === "parse", "parse-failure poll");
     expect(parseBridge?.usage).toBeUndefined();
     expect(parseBridge?.reason).toBe("parse");
     parseBridge?.dispose();
@@ -568,7 +591,7 @@ describe("go bridge", () => {
   test("clears the reason once a value lands", async () => {
     const { host } = fakeHost();
     const bridge = startGoBridge(host, { key: () => "k", fetchJson: async () => FLAT }, 1_000);
-    await sleep(25);
+    await waitFor(() => bridge?.usage?.windows.length === 3, "value to land");
     expect(bridge?.usage?.windows.length).toBe(3);
     expect(bridge?.reason).toBeUndefined();
     bridge?.dispose();
@@ -579,7 +602,7 @@ describe("go bridge", () => {
       const { host, state } = fakeHostWithStore(() => new Promise<unknown>(() => {}));
       const started = Date.now();
       const bridge = startGoBridge(host, { fetchJson: async () => FLAT, credentialTimeoutMs: 30 }, 1_000);
-      await sleep(90);
+      await waitFor(() => bridge?.reason === "timeout", "hung credential read to time out");
       // The read never settles, yet the poll finished and named the cause.
       expect(Date.now() - started).toBeLessThan(2_000);
       expect(bridge?.usage).toBeUndefined();
@@ -600,7 +623,7 @@ describe("go bridge", () => {
         const { host } = fakeHostWithStore(async () => shape.value);
         const auth: string[] = [];
         const bridge = startGoBridge(host, authDeps(auth), 1_000);
-        await sleep(25);
+        await waitFor(() => auth.includes("Bearer " + shape.key), "envelope-key request");
         expect(auth).toContain(`Bearer ${shape.key}`);
         bridge?.dispose();
       }
@@ -613,7 +636,7 @@ describe("go bridge", () => {
       const listed = fakeHostWithProvider({ list: () => [goProvider("provider-list-key")] });
       const listAuth: string[] = [];
       const listBridge = startGoBridge(listed.host, authDeps(listAuth), 1_000);
-      await sleep(25);
+      await waitFor(() => listAuth.includes("Bearer provider-list-key"), "provider-list request");
       expect(listAuth).toContain("Bearer provider-list-key");
       listBridge?.dispose();
 
@@ -623,7 +646,7 @@ describe("go bridge", () => {
       });
       const getAuth: string[] = [];
       const getBridge = startGoBridge(got.host, authDeps(getAuth), 1_000);
-      await sleep(25);
+      await waitFor(() => getAuth.includes("Bearer provider-get-key"), "provider-get request");
       expect(getAuth).toContain("Bearer provider-get-key");
       getBridge?.dispose();
     });
@@ -640,7 +663,7 @@ describe("go bridge", () => {
       };
       const auth: string[] = [];
       const bridge = startGoBridge(both, authDeps(auth), 1_000);
-      await sleep(25);
+      await waitFor(() => auth.includes("Bearer store-key"), "store-key request over provider");
       expect(auth).toContain("Bearer store-key");
       expect(auth).not.toContain("Bearer provider-key");
       bridge?.dispose();
@@ -653,7 +676,7 @@ describe("go bridge", () => {
       const { host: providerHost } = fakeHostWithProvider({ list: () => [goProvider("provider-key")] });
       const providerAuth: string[] = [];
       const providerBridge = startGoBridge(providerHost, authDeps(providerAuth), 1_000);
-      await sleep(25);
+      await waitFor(() => providerAuth.includes("Bearer provider-key"), "provider-key request");
       expect(providerAuth).toContain("Bearer provider-key");
       expect(providerAuth).not.toContain("Bearer env-key");
       providerBridge?.dispose();
@@ -666,7 +689,7 @@ describe("go bridge", () => {
         { fetchJson: async () => { fetches += 1; return FLAT; } },
         1_000,
       );
-      await sleep(25);
+      await waitFor(() => envBridge?.reason === "no-key", "provider-no-key poll");
       expect(fetches).toBe(0);
       expect(state.value).toBeNull();
       expect(envBridge?.reason).toBe("no-key");
@@ -689,7 +712,7 @@ describe("go bridge", () => {
       ]);
       const auth: string[] = [];
       const bridge = startGoBridge(host, authDeps(auth), 1_000);
-      await sleep(25);
+      await waitFor(() => auth.includes("Bearer numeric-active-key"), "numeric-active request");
       expect(auth).toContain("Bearer numeric-active-key");
       expect(auth).not.toContain("Bearer inactive-key");
       bridge?.dispose();
@@ -703,7 +726,7 @@ describe("go bridge", () => {
       ]);
       const auth: string[] = [];
       const bridge = startGoBridge(host, authDeps(auth), 1_000);
-      await sleep(25);
+      await waitFor(() => auth.includes("Bearer only-key"), "fallback-key request");
       expect(auth).toContain("Bearer only-key");
       bridge?.dispose();
     });
@@ -718,7 +741,7 @@ describe("go bridge", () => {
   test("writes one bounded observation line per poll and never the key", async () => {
     const { host } = fakeHostWithStore(async () => [entry("opencode-go", true, keyValue("secret-key-value"))]);
     const bridge = startGoBridge(host, authDeps([]), 1_000);
-    await sleep(25);
+    await waitFor(() => bridge?.usage?.windows.length === 3, "logged poll to land");
     bridge?.dispose();
 
     const path = join(tmpdir(), "opencode", "flight-deck-go.log");

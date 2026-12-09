@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { januaEnv } from './janua-home.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const BIN = join(here, '..', 'bin', 'janua.js');
@@ -13,6 +14,7 @@ function janua(args) {
   return spawnSync(process.execPath, [BIN, ...args], {
     encoding: 'utf8',
     timeout: 60000,
+    env: januaEnv(),
   });
 }
 

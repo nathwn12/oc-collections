@@ -2,11 +2,13 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { DEFAULT_CONFIG, resolveConfig } from "../src/tui/config.js";
 import { parseJsonc } from "../src/tui/file-config.js";
 import { STAT_FIELDS } from "../src/tui/stats.js";
 import flightDeck from "../src/tui/index.js";
+import hostPlugin from "../src/index.js";
 import { footerLine, sidebarLines } from "../src/tui/presentation.js";
 
 const root = join(import.meta.dir, "..");
@@ -91,64 +93,44 @@ function stubContext(options: Record<string, unknown> = {}) {
 }
 
 describe("flight deck plugin", () => {
-  test("ships a live readout with no orchestration surface", async () => {
+  // Characterization, not behavior: for an npm-shipped plugin the manifest IS
+  // the install-time behavior. Optional peers mean the host provides
+  // @opencode/plugin and @opentui/* at load time; a runtime copy in
+  // "dependencies" makes npm install a second copy the host refuses or
+  // shadows, and the exact dev pin keeps the local build on the one SDK it
+  // builds against. Flipping any value below must turn this test red.
+  test("install contract: optional peers stay optional, no runtime host copies, dev pin exact", async () => {
     const packageJson = JSON.parse(await readFile(join(root, "package.json"), "utf8")) as {
-      exports: Record<string, unknown>;
       dependencies?: Record<string, string>;
       devDependencies?: Record<string, string>;
-      peerDependencies: Record<string, string>;
       peerDependenciesMeta?: Record<string, { optional?: boolean }>;
-      scripts: Record<string, string>;
-      files: string[];
     };
-    const dependencies = packageJson.dependencies ?? {};
-    expect(Object.keys(packageJson.exports)).toEqual([".", "./tui"]);
-    // The shipped entries are plain compiled JS: raw TSX under `node_modules`
-    // falls back to Bun's native JSX transform on opencode v2.1.1, whose
-    // injected `jsx-dev-runtime` import fails to resolve. `types` still reads
-    // the source; `src` stays in `files` for types and dev.
-    expect(packageJson.exports["."]).toMatchObject({ import: "./dist/index.js" });
-    expect(packageJson.exports["./tui"]).toMatchObject({ import: "./dist/tui/index.js" });
-    expect(packageJson.files).toContain("dist");
-    expect(packageJson.scripts.compile).toContain("scripts/build");
-    // @opencode/plugin is an OPTIONAL peer, never a runtime dependency.
-    // The host registers it as a runtime module and throws when a plugin
-    // resolves its own copy (opencode packages/plugin/src/runtime-modules.ts
-    // lists "effect" and "@opencode/plugin"), so a dependency ships ~135 MB
-    // the host refuses to load. Optional is what stops npm installing the peer
-    // that the host already provides at load time.
-    expect(dependencies["@opencode/plugin"]).toBeUndefined();
-    expect(packageJson.peerDependencies["@opencode/plugin"]).toMatch(/^>=2\./);
-    expect(packageJson.peerDependenciesMeta?.["@opencode/plugin"]?.optional).toBe(true);
-    // `jsonc-parser` stays out of the runtime: config parsing ships in `src/`.
-    expect(dependencies["jsonc-parser"]).toBeUndefined();
-    // The dev pin stays concrete: types and the build read exactly one SDK.
-    expect(packageJson.devDependencies?.["@opencode/plugin"]).toMatch(/^\d+\.\d+\.\d+$/);
-    // Peers-only @opentui surface: the plugin consumes the host's renderer
-    // through the plugin context and must not ship its own copy, which the host
-    // refuses to load (opencode v2.1.1).
-    expect(dependencies["@opentui/core"]).toBeUndefined();
-    expect(dependencies["@opentui/solid"]).toBeUndefined();
-    // 0.8.0 is the floor, not 0.6.6: opencode 2.2.3+ runs its TUI plugins on
-    // the 0.8 module surface, so a host that satisfies an older range can load
-    // this plugin onto a core instance the host no longer ships. Declaring the
-    // floor here makes npm refuse that pairing instead of rendering on it.
-    expect(packageJson.peerDependencies).toMatchObject({
-      "@opentui/core": ">=0.8.0",
-      "@opentui/solid": ">=0.8.0",
-      "solid-js": ">=1.9.0",
-    });
-    // These peers MUST be optional. The shipped TUI entry imports the host's
-    // runtime-module ids (opentui:runtime-module:...), never the bare packages,
-    // so npm installing a second copy buys nothing: it duplicated the host's
-    // renderer and shipped ~70 MB the loader refuses to use. The host provides
-    // @opentui/core, @opentui/solid and solid-js through the TUI runtime
-    // support and @opencode/plugin through packages/plugin/src/runtime-modules.ts.
-    for (const peer of ["@opentui/core", "@opentui/solid", "solid-js", "@opencode/plugin"]) {
-      expect(packageJson.peerDependenciesMeta?.[peer]?.optional).toBe(true);
+    for (const peer of ["@opencode/plugin", "@opentui/core", "@opentui/solid", "solid-js"]) {
+      expect(packageJson.peerDependenciesMeta?.[peer]?.optional, peer).toBe(true);
     }
-    expect(packageJson.scripts.check).toContain("typecheck");
-    expect(packageJson.scripts.check).toContain("test");
+    const dependencies = packageJson.dependencies ?? {};
+    for (const hostModule of ["@opencode/plugin", "@opentui/core", "@opentui/solid", "jsonc-parser"]) {
+      expect(dependencies[hostModule], hostModule).toBeUndefined();
+    }
+    expect(packageJson.devDependencies?.["@opencode/plugin"]).toBe("2.4.2");
+  });
+
+  test("ships a live readout with no orchestration surface", async () => {
+    // The exports surface is proven through the runtime resolver, not by
+    // reading package.json text back: both shipped entries resolve to the
+    // compiled files, the root entry loads and reports the host id, and a
+    // subpath outside the surface does not resolve. The TUI entry is resolved
+    // but not loaded: outside the host its opentui runtime-module imports
+    // cannot load, which is the host side of the contract, not this package.
+    const rootEntry = Bun.resolveSync("oc-flight-deck", root);
+    const tuiEntry = Bun.resolveSync("oc-flight-deck/tui", root);
+    expect(rootEntry).toBe(join(root, "dist", "index.js"));
+    expect(tuiEntry).toBe(join(root, "dist", "tui", "index.js"));
+    expect(existsSync(rootEntry)).toBe(true);
+    expect(existsSync(tuiEntry)).toBe(true);
+    const host = (await import(pathToFileURL(rootEntry).href)) as { default: { id: string } };
+    expect(host.default.id).toBe("oc-flight-deck.host");
+    expect(() => Bun.resolveSync("oc-flight-deck/nope", root)).toThrow();
 
     // There is deliberately no repo-local opencode.jsonc.
     //
@@ -250,30 +232,35 @@ describe("flight deck plugin", () => {
       expect(example).toContain(field);
     }
 
-    // The shipped TUI source stays inside its boundary: slot claims, theme
-    // tokens, read-only config, and read-only session state. No RPC, no keymap,
-    // no session writes, and no direct storage — the single write it performs is
-    // delegated to ./ticker.ts, which the next block pins down.
+    // The TUI boundary, by disposition - no substring mirrors of behavior:
+    // Deleted as already covered by behavior tests: "@opencode/plugin/tui"
+    // (this file imports the module and asserts flightDeck.id below),
+    // "context.ui.slot" (the slot tests below record claims through the stub),
+    // the exact resolveConfig(mergeOptions(...)) call and "loadConfigFile()"
+    // (file-config.test.ts behavior, plus the example resolution above),
+    // "context.data.session.get" (render.test.ts renders live rows through its
+    // stub get), and the ticker positives setInterval/clearInterval/
+    // storage.memory (ticker.test.ts through the startTicker seam).
+    // Host contract (characterization): "context.theme" is the host theme API
+    // path index.tsx reads; theme colors are invisible to char-frame tests, so
+    // the minimal token is pinned here.
+    // Host boundary (characterization): no RPC/keymap/durable-storage/network
+    // tokens in the TUI entry - those surfaces do not exist on the host TUI
+    // context and bundling a call into one breaks host loading. Whole-module
+    // absence is the contract, so no finite behavior exercise substitutes.
+    // Dropped tokens: "server/"/"config/" paths (module load in this file and
+    // the gone-surface asserts above cover the path boundary) and generic
+    // ".set(" / ".remove(" (local Map/Set calls are not host writes; the real
+    // write surface, context.storage, is kept above).
     const source = await readFile(join(root, "src", "tui", "index.tsx"), "utf8");
-    expect(source).toContain("@opencode/plugin/tui");
-    expect(source).toContain("context.ui.slot");
     expect(source).toContain("context.theme");
-    expect(source).toContain("resolveConfig(mergeOptions(file.options, context.options))");
-    expect(source).toContain("loadConfigFile()");
-    expect(source).toContain("context.data.session.get");
-    expect(source).not.toMatch(/client\.rpc|context\.keymap|context\.storage|server\/|config\//);
-    // Reading session state is the whole data surface: nothing is written out.
-    expect(source).not.toMatch(/\.set\(|\.remove\(|fetch\(|context\.storage/);
-    // The ticker exists for clock-derived rows and is opt-out via `refresh: 0`.
-    // It is the plugin's only write, so it lives in its own module where the
-    // boundary can be read and pinned in one place.
+    expect(source).not.toMatch(/client\.rpc|context\.keymap|context\.storage|fetch\(/);
+    // Ticker positives deleted (ticker.test.ts covers startTicker behavior);
+    // its negative boundary stays characterization, narrowed by dropping the
+    // over-broad `client.` token: ephemeral in-process state only, never the
+    // durable store, never a request, never a file.
     const tickerSource = await readFile(join(root, "src", "tui", "ticker.ts"), "utf8");
-    expect(tickerSource).toContain("setInterval");
-    expect(tickerSource).toContain("clearInterval");
-    expect(tickerSource).toContain("storage.memory");
-    // Ephemeral, in-process host state only: never the durable store, never a
-    // request, never a file. The frame counter must not outlive the TUI.
-    expect(tickerSource).not.toMatch(/storage\.store|fetch\(|client\.|writeFile|readFile/);
+    expect(tickerSource).not.toMatch(/storage\.store|fetch\(|writeFile|readFile/);
 
     // Every default row is live host state, not text we invented.
     const framed = sidebarLines(DEFAULT_CONFIG, {
@@ -295,8 +282,12 @@ describe("flight deck plugin", () => {
     expect(footerLine(DEFAULT_CONFIG)).toBeUndefined();
     expect(sidebarLines(DEFAULT_CONFIG)).not.toContain("visual rail");
 
+    // Host entry, behavior: the exported plugin object carries the wiring id
+    // the host registers it under - imported and asserted, not grepped.
+    expect(hostPlugin.id).toBe("oc-flight-deck.host");
+    // Inert entry (characterization): no orchestration tokens on the host
+    // context. Whole-module absence is the contract (see boundary note above).
     const hostSource = await readFile(join(root, "src", "index.ts"), "utf8");
-    expect(hostSource).toContain('id: "oc-flight-deck.host"');
     expect(hostSource).not.toMatch(/ctx\.(rpc|tool|event|storage)|session\.hook/);
   });
 

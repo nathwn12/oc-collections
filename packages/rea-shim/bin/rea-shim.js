@@ -16,7 +16,7 @@
 // mcp.json shipped by morluto/rea.
 //
 
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -75,25 +75,76 @@ function runServer() {
   const descriptor = childDescriptor();
   log('starting upstream: ' + [displayCommand(descriptor)].concat(descriptor.args).join(' '));
   let failed = false;
+  let childExited = false;
+  let killedByUs = false;
+  let terminating = false;
+  let escalation = null;
   const child = spawn(descriptor.command, descriptor.args, {
     stdio: 'inherit',
     windowsHide: true,
     shell: false,
     detached: false,
   });
+  function markChildExited() {
+    childExited = true;
+    if (escalation) clearTimeout(escalation);
+  }
+  for (const stream of [child.stdin, child.stdout, child.stderr]) {
+    if (stream) stream.on('end', markChildExited);
+  }
+  function killChild(signal) {
+    if (childExited || !child.pid) return;
+    killedByUs = true;
+    if (process.platform === 'win32') {
+      try {
+        spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], {
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+      } catch {}
+      return;
+    }
+    try { child.kill(signal); } catch {}
+  }
+  function forwardSignal(signal) {
+    if (terminating || childExited) return;
+    terminating = true;
+    process.exitCode = 1;
+    killChild(signal);
+    escalation = setTimeout(() => {
+      if (!childExited) killChild('SIGKILL');
+    }, 2000);
+    escalation.unref();
+  }
+  process.on('SIGINT', () => forwardSignal('SIGINT'));
+  process.on('SIGTERM', () => forwardSignal('SIGTERM'));
+  process.on('exit', () => {
+    const believedAlive = !childExited && !killedByUs
+      && child.exitCode === null && child.signalCode === null;
+    if (believedAlive) killChild('SIGKILL');
+  });
   child.on('error', (error) => {
     failed = true;
+    markChildExited();
     log('cannot start child: ' + error.message);
     process.exitCode = 1;
   });
   child.on('exit', (code, signal) => {
+    markChildExited();
     if (failed) return;
+    if (terminating) {
+      process.exitCode = 1;
+      return;
+    }
     if (signal) {
       log('child terminated by signal ' + signal);
       process.exitCode = 1;
       return;
     }
     process.exitCode = code === null ? 1 : code;
+  });
+  child.on('close', () => {
+    markChildExited();
   });
   return child;
 }

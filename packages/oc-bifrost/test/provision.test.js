@@ -3,7 +3,12 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { missingDeps, provisionTree } from "../dist/provision.js"
+import {
+  NPM_INSTALL_MAX_BUFFER,
+  NPM_INSTALL_TIMEOUT_MS,
+  missingDeps,
+  provisionTree,
+} from "../dist/provision.js"
 
 /**
  * provision: - materialize a fetched tree's declared dependencies into its
@@ -395,6 +400,39 @@ test("provisionTree: a failing npm install refuses the package without throwing"
     assert.equal(fs.existsSync(marker), true, "npm must have been attempted")
     assert.deepEqual(report.actions, [])
     assert.deepEqual(report.refused, ["left-pad"])
+    assert.match(report.npmError ?? "", /npm install --no-save --legacy-peer-deps/)
+    assert.match(report.npmError ?? "", /exited 1/)
+    assert.doesNotMatch(report.npmError ?? "", /ETIMEDOUT/, "a plain exit failure must not be reported as a timeout")
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+
+test("provisionTree: a sleeping npm install is cut off near the injected timeout and refused with the timeout cause named", async () => {
+  const root = tmpRoot()
+  try {
+    const tree = path.join(root, "tree")
+    writeTree(tree, { packageJson: { name: "fixture", version: "1.0.0", dependencies: { "left-pad": "1.0.0" } } })
+    const shimDir = path.join(root, "bin")
+    fs.mkdirSync(shimDir, { recursive: true })
+    const marker = path.join(root, "npm-marker.txt")
+    const cli = path.join(shimDir, "npm-cli.js")
+    fs.writeFileSync(
+      cli,
+      `const fs = require("node:fs");\ntry { fs.writeFileSync(${JSON.stringify(marker)}, "invoked\\n"); } catch {}\nsetTimeout(() => {}, 10000);\n`,
+    )
+    assert.ok(NPM_INSTALL_TIMEOUT_MS >= 60000 && NPM_INSTALL_TIMEOUT_MS <= 300000, "default npm timeout must be between 60s and 300s")
+    assert.ok(NPM_INSTALL_MAX_BUFFER > 1024 * 1024, "default npm maxBuffer must exceed the 1MiB node default")
+    const started = Date.now()
+    const report = await withNpmCli(cli, () => provisionTree(tree, { npm: true, npmTimeoutMs: 2000 }))
+    const elapsed = Date.now() - started
+    assert.equal(fs.existsSync(marker), true, "the fake npm must have been invoked")
+    assert.ok(elapsed >= 1500 && elapsed < 9000, `sleeping npm must be cut off near 2000ms, took ${elapsed}ms`)
+    assert.deepEqual(report.actions, [])
+    assert.deepEqual(report.refused, ["left-pad"])
+    assert.match(report.npmError ?? "", /npm install --no-save --legacy-peer-deps/)
+    assert.match(report.npmError ?? "", /timed out after 2000ms \(ETIMEDOUT\)/)
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
   }

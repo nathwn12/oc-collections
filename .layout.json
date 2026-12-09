@@ -1,0 +1,8 @@
+{
+  "keep": [
+    {
+      "path": "docs-check.json",
+      "why": "The phase-1 checker resolves its scan root from this config file's directory: its AGENTS.md and README.md patterns are relative to it, and the checker is vendored verbatim and pinned by SHA-256. Moving the config under scripts/ would narrow the scan to scripts/ and silently disable the gate."
+    }
+  ]
+}

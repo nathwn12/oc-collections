@@ -737,6 +737,44 @@ test("wireTui: a writer that races on every attempt is refused loudly, naming th
 })
 
 
+test("wireTui: a concurrent rewrite during the temp-write window is re-read and preserved, never renamed over", async () => {
+  const root = tmpRoot()
+  try {
+    const tree = writeTree(root)
+    const cli = writeCli(root, '{\n  "verbosity": 2\n}\n')
+    let rewrites = 0
+    __setWireTuiSeamForTests({
+      beforeRename: () => {
+        rewrites++
+        if (rewrites === 1) {
+          fs.writeFileSync(cli, '{\n  "verbosity": 9\n}\n')
+          const st = fs.statSync(cli)
+          fs.utimesSync(cli, st.atime, new Date(st.mtimeMs + 5_000 + rewrites))
+        }
+      },
+    })
+    try {
+      const out = await wireTui(tree, cli)
+      assert.equal(rewrites, 2, "attempt 1 detects the change before rename, attempt 2 re-reads and merges cleanly")
+      const expected = [
+        "{",
+        `  "plugins": [`,
+        `    ${CREATED_KEY_MARKER}`,
+        `    "${out.entry}"`,
+        `  ],`,
+        '  "verbosity": 9',
+        "}",
+        "",
+      ].join("\n")
+      assert.equal(fs.readFileSync(cli, "utf8"), expected, "the concurrent writer during the temp-write window must survive the re-merge")
+    } finally {
+      __setWireTuiSeamForTests(null)
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test("unwireTui: round-trips a created key byte-for-byte (golden)", async () => {
   const root = tmpRoot()
   try {

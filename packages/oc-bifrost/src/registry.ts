@@ -96,6 +96,22 @@ export interface RegistryResolveResult {
   manager: RegistryManager
 }
 
+/** Default bound for one spawned registry install attempt. */
+export const REGISTRY_INSTALL_TIMEOUT_MS = 120_000
+
+/** Default output bound for one spawned registry install attempt. */
+export const REGISTRY_INSTALL_MAX_BUFFER = 10 * 1024 * 1024
+
+/** Bounds for the default spawned installer; tests inject a short timeout. */
+export interface DefaultRegistryInstallOptions {
+  timeoutMs?: number
+  maxBuffer?: number
+}
+
+function boundedPositiveNumber(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) && value > 0 ? value : fallback
+}
+
 /** Every refusal carries the package prefix, like the rest of src/. */
 function fail(message: string): never {
   throw new Error(`[oc-bifrost] ${message}`)
@@ -391,7 +407,13 @@ function npmCliEntry(): string | undefined {
  * `parseRegistrySpecifier` / `resolveRegistryPlugin` is the second layer, not
  * the first.
  */
-export function defaultRegistryInstall(dir: string, bare: string): string {
+export function defaultRegistryInstall(
+  dir: string,
+  bare: string,
+  opts: DefaultRegistryInstallOptions = {},
+): string {
+  const timeoutMs = boundedPositiveNumber(opts.timeoutMs, REGISTRY_INSTALL_TIMEOUT_MS)
+  const maxBuffer = boundedPositiveNumber(opts.maxBuffer, REGISTRY_INSTALL_MAX_BUFFER)
   fs.mkdirSync(dir, { recursive: true })
   // Seed manifest: a package manager only treats `dir` as a package root when
   // a package.json is present, so the cache directory carries one.
@@ -424,17 +446,27 @@ export function defaultRegistryInstall(dir: string, bare: string): string {
   }
   for (const attempt of attempts) {
     let status: number | null = null
+    let signal: string | null = null
     try {
       const result = spawnSync(attempt.command, attempt.args, {
         encoding: "utf8",
         windowsHide: true,
         cwd: dir,
         shell: false,
+        timeout: timeoutMs,
+        maxBuffer,
       })
       status = result.status
-      const spawnError = (result as { error?: Error }).error
+      signal = result.signal
+      const spawnError = result.error as NodeJS.ErrnoException | undefined
       if (spawnError !== undefined) {
-        failures.push(`${attempt.label}: ${safe(spawnError.message, 200)}`)
+        const cause =
+          spawnError.code === "ETIMEDOUT"
+            ? `timed out after ${timeoutMs}ms (ETIMEDOUT)`
+            : spawnError.code === "ENOBUFS"
+              ? `output exceeded maxBuffer of ${maxBuffer} bytes (ENOBUFS)`
+              : safe(spawnError.message, 200)
+        failures.push(`${attempt.label}: ${cause}`)
         continue
       }
     } catch (error) {
@@ -442,7 +474,7 @@ export function defaultRegistryInstall(dir: string, bare: string): string {
       continue
     }
     if (status === 0) return attempt.label
-    failures.push(`${attempt.label}: exited ${String(status)}`)
+    failures.push(`${attempt.label}: exited ${String(status)}${signal !== null ? ` (signal ${signal})` : ""}`)
   }
   fail(`could not install "${safe(bare)}" from the npm registry (${failures.join("; ")}). Nothing was mounted; delete the cache directory to retry`)
 }

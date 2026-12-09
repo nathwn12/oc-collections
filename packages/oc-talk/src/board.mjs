@@ -282,11 +282,12 @@ async function claim(file, decide) {
 function writeInner(target, rows, extra) {
   const temp = target + '.' + process.pid + '.' + Math.random().toString(36).slice(2) + '.tmp';
   let fd;
+  let fsyncFailed = false;
   try {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fd = fs.openSync(temp, 'w');
     fs.writeFileSync(fd, boardYaml(rows, extra), 'utf8');
-    try { fs.fsyncSync(fd); } catch {}
+    try { fs.fsyncSync(fd); } catch (err) { fsyncFailed = true; throw err; }
     fs.closeSync(fd);
     fd = undefined;
     fs.renameSync(temp, target);
@@ -294,7 +295,7 @@ function writeInner(target, rows, extra) {
   } catch (err) {
     try { if (fd !== undefined) fs.closeSync(fd); } catch {}
     try { fs.unlinkSync(temp); } catch {}
-    return { ok: false, error: 'board_unwritable', reason: 'cannot write ' + target + ': ' + String((err && err.code) || err) };
+    return { ok: false, error: 'board_unwritable', reason: 'cannot write ' + target + ': ' + (fsyncFailed ? 'fsync failed: ' : '') + String((err && err.code) || err) };
   }
 }
 

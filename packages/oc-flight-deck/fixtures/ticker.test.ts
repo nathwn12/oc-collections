@@ -9,6 +9,20 @@ import { startTicker, TICKER_KEY, type TickerHost } from "../src/tui/ticker.js";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+async function waitFor(check: () => boolean, label: string, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() >= deadline) throw new Error("timed out after " + timeoutMs + "ms waiting for " + label);
+    await sleep(5);
+  }
+}
+
+async function waitIntervals(count: number, intervalMs = 5): Promise<void> {
+  let ticks = 0;
+  const timer = setInterval(() => { ticks += 1; }, intervalMs);
+  try { await waitFor(() => ticks >= count, count + " witness intervals"); } finally { clearInterval(timer); }
+}
+
 /** A plain-object store: enough to pin wiring, disposal, and the degrade paths. */
 function fakeHost(initialFrame = 0) {
   const state = { frame: initialFrame };
@@ -77,7 +91,7 @@ describe("flight deck ticker", () => {
         reads += 1;
         lastSeen = ticker!.frame;
       });
-      await sleep(60);
+      await waitFor(() => reads >= 3 && lastSeen >= 2, "three reactive reads");
       dispose();
     });
 
@@ -95,10 +109,10 @@ describe("flight deck ticker", () => {
         reads += 1;
         void ticker?.frame;
       });
-      await sleep(40);
+      await waitFor(() => reads >= 3, "reactive reads before dispose");
       ticker?.dispose();
       const settled = reads;
-      await sleep(40);
+      await waitIntervals(4, 5);
       expect(reads).toBe(settled);
       dispose();
     });
@@ -112,14 +126,14 @@ describe("flight deck ticker", () => {
     expect(ticker?.frame).toBe(0);
     expect(seen.keys).toEqual([TICKER_KEY]);
 
-    await sleep(60);
+    await waitFor(() => (ticker?.frame ?? 0) > 0, "ticker frame to advance");
     const running = ticker!.frame;
     expect(running).toBeGreaterThan(0);
     expect(state.frame).toBe(running);
 
     ticker?.dispose();
     const frozen = ticker!.frame;
-    await sleep(40);
+    await waitIntervals(4, 5);
     // Disposal must actually stop the timer, not merely stop reporting.
     expect(ticker?.frame).toBe(frozen);
     expect(state.frame).toBe(frozen);
@@ -210,7 +224,8 @@ describe("flight deck ticker", () => {
 
     const ticker = startTicker(host, 5);
     expect(ticker).toBeDefined();
-    await sleep(60);
+    await waitFor(() => calls >= 1, "failing store tick");
+    await waitIntervals(4, 5);
 
     expect(calls).toBe(1);
     expect(ticker?.frame).toBe(0);
@@ -230,25 +245,20 @@ describe("flight deck ticker", () => {
     const idle = fakeHost();
     const idleTicker = startTicker(idle.host, 5, () => false);
     expect(idleTicker).toBeDefined();
-    await sleep(60);
+    await waitIntervals(6, 5);
     expect(idle.seen.writes).toBe(0);
     idleTicker?.dispose();
 
     const busy = fakeHost();
     const busyTicker = startTicker(busy.host, 5, () => true);
     expect(busyTicker).toBeDefined();
-    // The tick is 5 ms, so five writes arrive in about 25 ms on an idle host.
-    // A fixed 60 ms sleep raced the scheduler under load (four writes on the
-    // release runner). Wait for the fifth write with a deadline that still
-    // fails a ticker which has stopped ticking.
-    const deadline = Date.now() + 2000;
-    while (busy.seen.writes < 5 && Date.now() < deadline) await sleep(10);
+    await waitFor(() => busy.seen.writes >= 5, "five busy writes", 2_000);
     expect(busy.seen.writes).toBeGreaterThanOrEqual(5);
 
     // Disposal still stops the timer, not merely the reporting.
     busyTicker?.dispose();
     const frozen = busy.seen.writes;
-    await sleep(40);
+    await waitIntervals(4, 5);
     expect(busy.seen.writes).toBe(frozen);
   });
 });
