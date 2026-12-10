@@ -12,15 +12,15 @@ Do not publish, tag or release from an automated session. Publication is an owne
 
 ## Version checklist
 
-A release requires `packages/rea-shim/package.json` and a `CHANGELOG.md` entry on the same commit. Do not hand-edit the root index version cell: the runner writes the derived version into the manifest, the index cell and the lockfile in the release job, then restores every tracked file (`docs/RELEASE.md`). A manifest bump without the matching cell fails the structural index check, and the runner supplies both.
+A release requires `packages/rea-shim/package.json`, the root index version cell, the lockfile and a `CHANGELOG.md` entry in sync on the same commit. Commit the bumped version in `packages/rea-shim/package.json`, the root index cell and `bun.lock` together. `node scripts/check-version-cell.mjs packages/rea-shim` fails when the manifest and the cell disagree, and `prepublishOnly` runs that gate at publish time.
 
-The upstream pin is data in `bin/rea-shim.js`: the exact `rea-agents` version and the child command. Moving it requires the same primary-source readback used for `7.0.0` (npm registry plus the `mcp.json` shipped by morluto/rea) in the commit that changes it. There is no scheduled bump and no background updater.
+The upstream pin is data in `bin/rea-shim.js`: the exact `rea-agents` version and the child command. Moving it requires the same primary-source readback used for `7.0.0` (npm registry plus the `mcp.json` shipped by morluto/rea) in the commit that changes it. The weekly upstream-watch workflow (`.github/workflows/rea-upstream-watch.yml`) opens a pin-bump pull request when npm moves; it merges and publishes nothing, and there is no background updater.
 
 `repository.url` names `https://github.com/nathwn12/oc-collections` with `directory: packages/rea-shim`; provenance requires it. The manifest has no install-time lifecycle hook. Its development scripts are `test` and `check`; `prepublishOnly` runs `node ../../scripts/check-version-cell.mjs .` only at publish time as a version guard, never during an npx install. The `files` list ships `bin/`, the two docs and the assets.
 
 ## Version reconciliation
 
-The historical tag `rea-shim@0.2.4` carried a manifest declaring 0.2.3. The 0.3.0 release moved the manifest from that stale value under the 0.x breaking rule; the 0.4.0 cell was aligned when this was written. 2026-11-29: npm reports 0.4.1 (`npm view rea-shim version`) and the runner writes the derived cell only inside the release job before restoring the tree, so the committed cell is a source-manifest value, not a live registry claim. The owner resolves the live registry tag pair before tagging.
+The historical tag `rea-shim@0.2.4` carried a manifest declaring 0.2.3. The 0.3.0 release moved the manifest from that stale value under the 0.x breaking rule; the 0.4.0 cell was aligned when this was written. The committed manifest, root index cell and `bun.lock` now carry the same version, and `check-version-cell` gates any drift before publish. The owner resolves the live registry tag pair before tagging.
 
 ## Release evidence
 

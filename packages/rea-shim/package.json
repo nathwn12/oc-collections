@@ -1,6 +1,6 @@
 {
   "name": "rea-shim",
-  "version": "0.4.2",
+  "version": "0.5.3",
   "description": "Unofficial one-line MCP launcher for REA. No upstream code or install hook: pinned agent resolved by npx at run time.",
   "license": "MIT",
   "repository": {
@@ -35,6 +35,9 @@
     "ai-coding-agent",
     "mcp",
     "mcp-server",
+    "model-context-protocol",
+    "decompiler",
+    "binary-analysis",
     "reverse-engineering",
     "rea",
     "launcher",

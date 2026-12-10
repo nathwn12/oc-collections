@@ -7,8 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.13] - 2026-12-11
 
-- npm metadata alignment: README wording and keywords refreshed (cosmetic).
 ### Fixed
 
 - The lifetime ledger's in-process high-water map is bounded to 256 roots with least-recently-used eviction, protecting the root being drawn. Eviction is lossless: every mark is persisted when raised, so a dropped root still reads its high-water from the disk ledger. No row, label or figure changed.
@@ -18,12 +18,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `check:pack` gate (`scripts/check-pack.mjs`): packs with `npm pack --dry-run` and fails if the unpacked size reaches 1 MB or if runtime dependencies ship `@opencode/plugin` or `@opentui/*` host peers.
 - Clearer row names `spend` and `lifetime` are now the defaults. `cost` and `total` remain accepted aliases with their old labels and meaning; naming both an alias and its key renders once and reports the duplicate.
 - The `total` row is now a durable high-water mark: the highest family figure seen for a session root is kept under `~/.local/share/opencode/flight-deck/totals.json`, so restarts and host pruning cannot lower it. The current-model spend row is unchanged.
 
 ### Changed
 
+- npm metadata alignment: README wording and keywords refreshed (cosmetic).
+- Platform claims now match CI evidence: Windows and Linux are tested, macOS is not tested and no claim is made for it. Known limits are stated in the README and the guide.
 - Every numeric sidebar row now draws an honest zero instead of hiding or drawing a placeholder. The `tps` row sticks at `0 <label>` when nothing generates; observed TTFT rides only while a rate stands. The default `sidebar.placeholder` is now `0` for the text rows that still need one.
+
+### Reconciliation for 0.25.5-0.25.12
+
+Versions 0.25.5 through 0.25.12 were tagged between 2026-11-30 and 2026-12-04 and published to npm; the latest published version at the time of this entry is 0.25.12. The manifest in git at each of those tags still read 0.25.4, and no per-version changelog entries were recorded for them at release time. This file does not reconstruct per-version history for that gap; it records only that the tags and npm releases exist and that the manifest lagged them. The changes in those releases are in this repository's git history between the tags. From 0.25.13 on, the manifest version and this file move together.
 
 ## [0.25.4] - 2026-11-30
 

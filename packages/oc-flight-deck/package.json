@@ -1,6 +1,6 @@
 {
   "name": "oc-flight-deck",
-  "version": "0.25.4",
+  "version": "0.25.13",
   "description": "Live cost, token, cache and context telemetry for every OpenCode session in your sidebar.",
   "keywords": [
     "opencode",
@@ -60,6 +60,7 @@
     "compile": "bun scripts/build.ts",
     "check": "bun run typecheck && bun test",
     "check:dist": "bun run compile && git diff --exit-code -- dist",
+    "check:pack": "node scripts/check-pack.mjs",
     "prepublishOnly": "node ../../scripts/check-version-cell.mjs . && bun run check && bun run compile"
   },
   "publishConfig": {

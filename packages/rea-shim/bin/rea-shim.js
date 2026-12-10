@@ -6,8 +6,8 @@
 // It ships no upstream code and performs no install of its own. At run time it
 // resolves the official pinned rea-agents release with npx and hands stdio to
 // the child:
-//   Windows: cmd.exe /d /c npx -y rea-agents@7.0.0 mcp
-//   POSIX:   npx -y rea-agents@7.0.0 mcp
+//   Windows: cmd.exe /d /c npx -y rea-agents@7.1.0 mcp
+//   POSIX:   npx -y rea-agents@7.1.0 mcp
 // The child owns stdout, which carries JSON-RPC frames only. Every shim
 // diagnostic goes to stderr, and the child's exit status is forwarded. Native
 // analysis providers (Ghidra, Hopper, IDA, Kuna) are upstream's own concern;
@@ -24,7 +24,7 @@ const PKG = require('../package.json');
 
 const NAME = 'rea-shim';
 const UPSTREAM = 'rea-agents';
-const PIN = '7.0.0';
+const PIN = '7.1.0';
 const SPEC = UPSTREAM + '@' + PIN;
 
 function log(message) {

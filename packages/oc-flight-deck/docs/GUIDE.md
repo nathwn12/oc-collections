@@ -15,6 +15,13 @@ The plugin registers one sidebar rail and one ticker. On every tick it reads wha
 
 **Config precedence.** Host plugin options beat `flight-deck.jsonc`, which beats the defaults, merged key by key. A bad value restores its default and raises a one-time toast naming the key.
 
+## Known limits
+
+- **Cost is an estimate, not a bill.** Spend and lifetime use recorded charges where the host has them and catalog prices where it does not. A figure marked `>=` is a floor: host history is incomplete, so the true figure can be higher.
+- **Realtime speed is estimated.** The `rt` rate estimates tokens from streaming delta bytes because the host publishes real counts only at step end. The `avg` rate uses settled turns only.
+- **Elapsed depends on host spans.** Elapsed time is recomputed from the assistant-turn spans the host recorded for the session and its subagents. Spans the host did not record are not counted, so elapsed is active generation time, not wall clock.
+- **Platforms.** CI tests run on Windows and Linux. macOS is not tested, and no claim is made for it.
+
 ## Panels
 
 ### Codex account limits

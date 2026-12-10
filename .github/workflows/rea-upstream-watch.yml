@@ -1,0 +1,83 @@
+name: rea-upstream-watch
+
+# Weekly check: when npm rea-agents moves past the PIN in
+# packages/rea-shim/bin/rea-shim.js, open a pin-bump PR. This workflow
+# never merges, tags, publishes or edits docs. A human syncs the README
+# and GUIDE pin text and tool count from a smoke run before merging.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+
+      - name: Compare npm rea-agents against the shim PIN
+        id: check
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin="$(grep -oE "const PIN = '[0-9]+\.[0-9]+\.[0-9]+'" packages/rea-shim/bin/rea-shim.js | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)"
+          latest="$(npm view rea-agents version)"
+          echo "PIN=${pin} npm=${latest}"
+          echo "pin=${pin}" >> "$GITHUB_OUTPUT"
+          echo "latest=${latest}" >> "$GITHUB_OUTPUT"
+          newer=false
+          if [ "${latest}" != "${pin}" ]; then
+            first="$(printf '%s\n%s\n' "${pin}" "${latest}" | sort -V | head -n 1)"
+            if [ "${first}" = "${pin}" ]; then
+              newer=true
+            fi
+          fi
+          echo "newer=${newer}" >> "$GITHUB_OUTPUT"
+
+      - name: Open a pin-bump PR when upstream is newer
+        if: ${{ steps.check.outputs.newer == 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PIN: ${{ steps.check.outputs.pin }}
+          LATEST: ${{ steps.check.outputs.latest }}
+        run: |
+          set -euo pipefail
+          branch="rea-upstream/rea-agents-${LATEST}"
+          open="$(gh pr list --head "${branch}" --state open --json number --jq 'length')"
+          if [ "${open}" != "0" ]; then
+            echo "a PR for ${branch} is already open; nothing to do"
+            exit 0
+          fi
+          gh auth setup-git
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "${branch}"
+          escaped_pin="$(printf '%s' "${PIN}" | sed 's/\./\\./g')"
+          escaped_latest="$(printf '%s' "${LATEST}" | sed 's/\./\\./g')"
+          sed -i "s/const PIN = '${PIN}'/const PIN = '${LATEST}'/" packages/rea-shim/bin/rea-shim.js packages/rea-shim/test/handshake.test.js
+          sed -i "s/rea-agents@${PIN}/rea-agents@${LATEST}/g" packages/rea-shim/bin/rea-shim.js packages/rea-shim/test/package.test.js packages/rea-shim/test/handshake.test.js
+          sed -i "s/rea-agents@${escaped_pin} mcp/rea-agents@${escaped_latest} mcp/g" packages/rea-shim/test/handshake.test.js
+          node --check packages/rea-shim/bin/rea-shim.js
+          git add packages/rea-shim/bin/rea-shim.js packages/rea-shim/test/handshake.test.js packages/rea-shim/test/package.test.js
+          if git diff --cached --quiet; then
+            echo "pin bump produced no diff; nothing to do"
+            exit 0
+          fi
+          git commit -m "fix(rea-shim): bump rea-agents pin to ${LATEST}"
+          git push --force origin "${branch}"
+          gh pr create --base main --head "${branch}" --title "fix(rea-shim): bump rea-agents pin to ${LATEST}" --body "Weekly upstream watch: npm rea-agents is at ${LATEST}, past the ${PIN} pin in packages/rea-shim/bin/rea-shim.js. This PR bumps the PIN and the pin literals in the package tests only. Before merging, sync the README and GUIDE pin text and tool count from a real shim smoke run (node packages/rea-shim/bin/rea-shim.js --doctor plus a stdio initialize/tools-list handshake), and confirm the Node engines range against npm view rea-agents@${LATEST} engines."

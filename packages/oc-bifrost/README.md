@@ -3,7 +3,7 @@
 <p align="center"><strong>Run V1-era OpenCode plugins on V2: supported hooks bridge, the rest refuse out loud.</strong></p>
 <p align="center">
   <a href="https://www.npmjs.com/package/@nathwn12/oc-bifrost"><img src="https://img.shields.io/npm/v/@nathwn12%2Foc-bifrost" alt="npm version" /></a>
-  <img src="https://img.shields.io/badge/platform-windows--linux-2b3137" alt="Windows and Linux" />
+  <img src="https://img.shields.io/badge/platform-windows-2b3137" alt="Windows (CI verified)" />
   <a href="https://github.com/nathwn12/oc-collections/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT licence" /></a>
 </p>
 
@@ -48,10 +48,10 @@ A stranded-file scan warns when a V1 plugin file sits in a discovery directory t
 
 ## Requirements
 
-- Node 22 or newer.
+- Node `^22.23.4 || ^24.22.1 || >=26.12.1` (the manifest `engines` range).
 - OpenCode V2 with @opencode/plugin >=2.2.6 <3.
 - The npm registry must be reachable for the first fetch of a registry or GitHub plugin.
-- Any platform the host runs on.
+- Windows. CI runs this package check on `windows-latest`; other platforms are not CI-verified for this package.
 
 ## Status
 

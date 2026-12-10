@@ -111,6 +111,6 @@ test('--doctor reports the pinned child resolved through ComSpec', () => {
     assert.ok(result.stdout.includes('custom-cmd.exe'), 'doctor must name the ComSpec-resolved command: ' + result.stdout);
     assert.ok(result.stdout.includes('/d /c'), 'doctor must show the cmd.exe flags: ' + result.stdout);
   }
-  assert.ok(result.stdout.includes('npx -y rea-agents@7.0.0 mcp'), 'doctor must name the pinned child: ' + result.stdout);
+  assert.ok(result.stdout.includes('npx -y rea-agents@7.1.0 mcp'), 'doctor must name the pinned child: ' + result.stdout);
   assert.ok(result.stdout.includes('transport: stdio'), 'doctor must describe the transport: ' + result.stdout);
 });
