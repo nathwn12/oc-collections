@@ -21,11 +21,12 @@ const call = async (ctx, id, input) => {
   return handler[LIFECYCLE_METHOD](input, {
     signal: new AbortController().signal,
     error: (type, message, data) => ({ type, message, data }),
+    sessionID: id,
   });
 };
 
-test("stampPrefix replaces every leading prefix and leaves the body byte-for-byte", () => {
-  expect(stampPrefix("active: Sample Title  ", "closed")).toBe("closed: Sample Title  ");
+test("stampPrefix replaces every leading prefix and normalizes the body under the no-caps invariant", () => {
+  expect(stampPrefix("active: Sample Title  ", "closed")).toBe("closed: sample title");
   expect(stampPrefix("closed: active: x", "closed")).toBe("closed: x");
   expect(stampPrefix("sample", "parked")).toBe("parked: sample");
   expect(stampPrefix("sample", "bogus")).toBeNull();
@@ -62,11 +63,11 @@ test("an unstamped session is refused", async () => {
   await ctx.cleanup();
 });
 
-test("a manual rename keeps its body byte-for-byte under a prefix-only stamp", async () => {
+test("a manual rename is normalized under the no-caps invariant by a prefix stamp", async () => {
   const ctx = ctxFor("d", stamped("active: My Custom Name", "active", { metadata: { keep: "me" } }));
   const out = await call(ctx, "d", { session: "d", state: "closed" });
   expect(out.ok).toBe(true);
-  expect(ctx.record("d").title).toBe("closed: My Custom Name");
+  expect(ctx.record("d").title).toBe("closed: my custom name");
   expect(ctx.record("d").metadata["oc-title"].state).toBe("closed");
   expect(ctx.record("d").metadata.keep).toBe("me");
   await ctx.cleanup();
@@ -84,7 +85,7 @@ test("after a stamp, closed is final for lifecycle events and refresh", async ()
   await ctx.cleanup();
 });
 
-test("callerSessionID is a pure context-string reader, not a security control", () => {
+test("callerSessionID reads the caller identity the fail-closed checks require", () => {
   expect(callerSessionID({ sessionID: "s1" })).toBe("s1");
   expect(callerSessionID({ caller: { sessionID: "s2" } })).toBe("s2");
   expect(callerSessionID({ location: { session: { id: "s3" } } })).toBe("s3");

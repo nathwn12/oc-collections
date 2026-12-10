@@ -49,7 +49,6 @@ export const LifecycleRpc = defineRpc({
         no_record: sessionOnly,
         no_title: sessionOnly,
         not_stamped: sessionOnly,
-        manual_rename: sessionOnly,
         closed_is_final: sessionOnly,
         child_prefix: sessionOnly,
         failed: sessionOnly,
@@ -63,7 +62,7 @@ const ERROR_FOR = {
   "no record": "no_record",
   "no title": "no_title",
   "not stamped": "not_stamped",
-  "manual rename": "manual_rename",
+  "unknown state": "invalid_state",
   "closed is final": "closed_is_final",
   "child has no lifecycle prefix": "child_prefix",
   failed: "failed",
@@ -94,7 +93,7 @@ export function makeLifecycleHandler(writer) {
         : { type, message, data: { session: id } });
       if (!id) return fail("no_record", "no session id");
       const caller = callerSessionID(context);
-      if (caller && caller !== id) return fail("forbidden", "caller session does not match target session");
+      if (!caller || caller !== id) return fail("forbidden", "caller session does not match target session");
       if (state !== "closed") return fail("invalid_state", "only closing a title is accepted");
       const outcome = await writer.stamp(id, state);
       if (outcome !== "stamped" && outcome !== "unchanged") return fail(ERROR_FOR[outcome] || "failed", "lifecycle stamp not applied: " + outcome);

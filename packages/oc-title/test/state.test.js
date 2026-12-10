@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { STATE_FOR, sessionIDOf, seqOf, isChild, isArchived, deriveState } from "../state.js";
+import { STATE_FOR, sessionIDOf, seqOf, isChild, isArchived, deriveState, BUSY_STALE_MS } from "../state.js";
 
 const valueFor = (type) => (STATE_FOR instanceof Map ? STATE_FOR.get(type) : STATE_FOR[type]);
 
@@ -11,6 +11,7 @@ test("STATE_FOR maps every session event to its state", () => {
   expect(valueFor("session.execution.interrupted")).toBe("parked");
   expect(valueFor("session.idle")).toBe("parked");
   expect(valueFor("session.archived")).toBe("closed");
+  expect(valueFor("session.unarchived")).toBe("parked");
 });
 
 test("sessionIDOf reads data.sessionID", () => {
@@ -49,8 +50,12 @@ test("deriveState returns closed for an archived record", () => {
   expect(deriveState({ archived: true })).toBe("closed");
 });
 
-test("deriveState returns active for a busy record", () => {
-  expect(deriveState({ time: { busy: 10, idle: 5 } })).toBe("active");
+test("deriveState returns active for a fresh busy record under state v2 aging", () => {
+  expect(deriveState({ time: { busy: 10, idle: 5 } }, 11)).toBe("active");
+});
+
+test("deriveState ages a stale busy record to parked under state v2", () => {
+  expect(deriveState({ time: { busy: 10, idle: 5 } }, 10 + BUSY_STALE_MS + 1)).toBe("parked");
 });
 
 test("deriveState returns parked for an idle record without an outcome", () => {
@@ -61,17 +66,17 @@ test("deriveState returns parked for an idle record without an outcome", () => {
 // including ones sitting idle and unarchived, so it cannot mean closed.
 test("deriveState reads outcome as the last run, not as a closed session", () => {
   expect(deriveState({ time: { busy: 0, idle: 20 }, outcome: "succeeded" })).toBe("parked");
-  expect(deriveState({ time: { busy: 30, idle: 20 }, outcome: "succeeded" })).toBe("active");
+  expect(deriveState({ time: { busy: 30, idle: 20 }, outcome: "succeeded" }, 31)).toBe("active");
 });
 
 test("deriveState compares the busy and idle timestamps", () => {
   expect(deriveState({ time: { busy: 1795653356184, idle: 1795653409435 } })).toBe("parked");
-  expect(deriveState({ time: { busy: 1795653409435, idle: 1795653356184 } })).toBe("active");
+  expect(deriveState({ time: { busy: 1795653409435, idle: 1795653356184 } }, 1795653409435)).toBe("active");
 });
 
-test("deriveState falls back when only one timestamp is present", () => {
-  expect(deriveState({ time: { busy: 5 } })).toBe("active");
-  expect(deriveState({ time: { idle: 5 } })).toBe("parked");
+test("deriveState falls back when only one timestamp is present and now is fresh", () => {
+  expect(deriveState({ time: { busy: 5 } }, 6)).toBe("active");
+  expect(deriveState({ time: { idle: 5 } }, 6)).toBe("parked");
 });
 
 test("deriveState returns parked for a plain record", () => {

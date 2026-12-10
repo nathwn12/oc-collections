@@ -1,118 +1,253 @@
-// The only ctx-touching module: serialized, guarded title writes.
-
-import { normalizeTitle, stateOf, bodyOf, stampPrefix, stateMarkerOf, STATES } from "./title.js";
-import { isChild, isArchived, deriveState } from "./state.js";
-
-export const counters = { events: 0, writes: 0, skips: 0, failures: 0 }; // Shared health counters.
-
-export const APPLIED_CAP = 1024; // Bound for the applied seq map. (exported: test seam)
-
-const READ_TRIES = 4; // session.created can beat its own record into the store.
-const READ_BACKOFF_MS = 150; // 150, 300, 600: about a second, then give up.
-
-const sleep = (ms, signal) => new Promise((resolve) => {
-  if (signal?.aborted) return resolve();
-  let onAbort;
-  const timer = setTimeout(() => {
-    if (signal) signal.removeEventListener("abort", onAbort);
-    resolve();
-  }, ms);
-  onAbort = () => { clearTimeout(timer); resolve(); };
-  signal?.addEventListener("abort", onAbort, { once: true });
-});
-
-// unwrap: accept a record directly or wrapped as { data: record }.
+import { normalizeTitle, stateOf, bodyOf, cleanBody, foldText, hasCaps, foldedBody, hasStackedPrefix, stateMarkerOf, STATES } from "./title.js";
+import { isChild, isArchived, deriveState, STATE_FOR, isClosedRecord, outcomeOf } from "./state.js";
+import { newestStampedSubstantiveUserMessage } from "./refresh.js";
+export const APPLIED_CAP = 1024;
+export const HINT_CAP = 1024;
+export const STAMPED_CAP = 1024;
+const READ_TRIES = 4;
+const READ_BACKOFF_MS = 150;
+const NO_CAP = 1000000000;
+export function sleep(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    let onAbort;
+    const timer = setTimeout(() => {
+      if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    onAbort = () => { clearTimeout(timer); resolve(); };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
 function unwrap(value) {
   return value && typeof value === "object" && value.data && typeof value.data === "object" ? value.data : value;
 }
-
-// createWriter: build the enqueue and flush pair bound to one ctx.
-// The chains and watermarks live here, not at module scope: a reload builds a new
-// writer, and it must not inherit the previous one's pending chain.
+function hashScope(value) {
+  let h = 0x811c9dc5;
+  for (const ch of value) {
+    h ^= ch.codePointAt(0);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+function validClosedVia(value) {
+  return value === "archived" || value === "rpc" || value === "lifecycle" ? value : undefined;
+}
 export function createWriter(ctx, { options = {}, trace = () => {} } = {}) {
-  const chains = new Map(); // One shared write chain per session id.
-  const applied = new Map(); // Last applied durable seq per session id.
-  // remember: re-insert on every write so a hot session keeps its guard, and
-  // evict the least-recently-used id at the cap. A reload builds a fresh writer,
-  // so only within-lifetime growth needs bounding.
+  const counters = { events: 0, writes: 0, skips: 0, failures: 0 };
+  const chains = new Map();
+  const applied = new Map();
+  const stampedKnown = new Map();
+  const pendingCatchup = new Map();
+  const hintSeen = new Map();
   function remember(id, seq) {
+    const existing = applied.get(id);
+    if (typeof existing === "number" && seq <= existing) {
+      applied.delete(id);
+      applied.set(id, existing);
+      return;
+    }
     applied.delete(id);
     if (applied.size >= APPLIED_CAP) applied.delete(applied.keys().next().value);
     applied.set(id, seq);
   }
-  const skip = (id, why) => { counters.skips++; trace("skip " + id + ": " + why); return why; }; // Count and trace a skip.
-
-  // readRecord: retry a miss rather than drop the write. A created event can
-  // arrive before the record it names is readable, and one missed read is the
-  // difference between a titled session and a bare one for the life of the session.
+  function seen(id, seq) {
+    if (typeof seq === "number") remember(id, seq);
+  }
+  function rememberStamped(id) {
+    stampedKnown.delete(id);
+    if (stampedKnown.size >= STAMPED_CAP) stampedKnown.delete(stampedKnown.keys().next().value);
+    stampedKnown.set(id, true);
+  }
+  function claimHint(key) {
+    if (hintSeen.has(key)) {
+      hintSeen.delete(key);
+      hintSeen.set(key, true);
+      return false;
+    }
+    if (hintSeen.size >= HINT_CAP) hintSeen.delete(hintSeen.keys().next().value);
+    hintSeen.set(key, true);
+    return true;
+  }
+  function releaseHint(key) {
+    hintSeen.delete(key);
+  }
+  const skip = (id, why) => { counters.skips++; trace("skip " + id + ": " + why); return why; };
+  const skipSeen = (id, seq, why) => { seen(id, seq); return skip(id, why); };
+  function capValue() {
+    return Number.isInteger(options.maxLength) && options.maxLength > 0 ? options.maxLength : 200;
+  }
   async function readRecord(id, signal) {
     for (let attempt = 0; attempt < READ_TRIES; attempt++) {
       if (signal?.aborted) return undefined;
-      const rec = unwrap(await ctx.session.get({ sessionID: id }, { signal }));
+      let rec;
+      try {
+        rec = unwrap(await ctx.session.get({ sessionID: id }, { signal }));
+      } catch {
+        rec = undefined;
+      }
       if (rec && rec.id === id) return rec;
       if (attempt < READ_TRIES - 1) await sleep(READ_BACKOFF_MS * 2 ** attempt, signal);
     }
     return undefined;
   }
-
-  async function apply(id, state, seq, type) { // Perform one guarded write inside the chain.
+  async function computeHint(id, rec, meta) {
+    const marker = stateMarkerOf(rec.title);
+    const bodyText = marker ? "" : bodyOf(rec.title);
+    const bodyNorm = foldText(cleanBody(bodyText, NO_CAP));
+    let scopeInfo;
+    if (ctx?.session && typeof ctx.session.context === "function") {
+      try {
+        scopeInfo = newestStampedSubstantiveUserMessage(await ctx.session.context({ sessionID: id }));
+      } catch {
+        scopeInfo = undefined;
+      }
+    }
+    const scopeNorm = scopeInfo ? foldText(cleanBody(scopeInfo.scope, NO_CAP)) : undefined;
+    const scopeHash = scopeNorm ? hashScope(scopeNorm) : undefined;
+    const scopeCreated = scopeInfo ? scopeInfo.created : undefined;
+    const metaAt = meta && typeof meta.at === "number" ? meta.at : 0;
+    const stale = Boolean(scopeNorm && scopeCreated > metaAt && !bodyNorm.includes(scopeNorm));
+    let hint = "fresh";
+    if (hasStackedPrefix(rec.title)) hint = "stacked";
+    else if (Array.from(bodyNorm).length > capValue()) hint = "overlong";
+    else if (meta && hasCaps(bodyText)) hint = "manual-body";
+    else if (!meta && hasCaps(bodyText)) hint = "caps-body";
+    else if (stale) hint = "stale-scope";
+    const key = scopeHash ?? (id + "|" + hint + "|" + hashScope(bodyNorm));
+    return { hint, scopeCreated, scopeHash, key };
+  }
+  function applyHintFields(newMeta, result) {
+    newMeta.hint = result.hint;
+    if (result.scopeHash) {
+      newMeta.scopeHash = result.scopeHash;
+      if (typeof result.scopeCreated === "number") newMeta.scopeCreated = result.scopeCreated;
+    } else {
+      delete newMeta.scopeHash;
+      delete newMeta.scopeCreated;
+    }
+  }
+  async function apply(id, state, seq, type) {
     try {
       const rec = await readRecord(id);
-      if (!rec) return skip(id, "no matching record");
-      if (typeof rec.title !== "string") return skip(id, "no title");
+      if (!rec) return skipSeen(id, seq, "no matching record");
+      if (typeof rec.title !== "string") return skipSeen(id, seq, "no title");
+      if (isChild(rec)) return skipSeen(id, seq, "child has no lifecycle prefix");
       const old = rec.metadata && typeof rec.metadata === "object" ? rec.metadata : {};
-      const meta = old["oc-title"] && typeof old["oc-title"] === "object" ? old["oc-title"] : undefined;
-      // B5: the watermark lives in metadata, so a new writer inherits it on read.
-      // The in-memory map is only this writer's fast path.
+      const metaRaw = old["oc-title"];
+      const meta = metaRaw && typeof metaRaw === "object" ? metaRaw : undefined;
+      const stamped = Boolean(meta);
+      if (stamped) rememberStamped(id);
       const persisted = meta && typeof meta.seq === "number" ? meta.seq : undefined;
       const last = applied.get(id);
       const watermark = typeof persisted === "number"
         ? (typeof last === "number" ? Math.max(persisted, last) : persisted)
         : last;
-      if (typeof seq === "number" && typeof watermark === "number" && seq < watermark) return skip(id, "stale seq " + seq);
-      // A closed title is final for every event, mapped or unmapped: the
-      // lifecycle map may not reopen a session the title has already closed.
-      // Children carry bare titles, so closed must also be read from the
-      // oc-title metadata state and from the archived flag - the same three
-      // signals applyRefresh uses to keep a closed session final.
-      // B2: a whole-title state word is a marker, never body text.
+      if (typeof seq === "number" && typeof watermark === "number" && seq <= watermark) {
+        return skip(id, seq === watermark ? "duplicate seq " + seq : "stale seq " + seq);
+      }
+      if (state != null && !STATES.includes(state)) return skipSeen(id, seq, "unknown state");
       const marker = stateMarkerOf(rec.title);
-      const closed = marker === "closed" || stateOf(rec.title) === "closed" || meta?.state === "closed" || isArchived(rec);
-      // A session the plugin has never stamped gets one pass from whatever event
-      // reaches it, so a missed session.created repairs itself. A catch-up may
-      // confirm a closed title, never reopen it.
-      let target = state;
-      if (target == null) {
-        if (meta && meta.state) return skip(id, "already stamped");
-        target = closed ? "closed" : deriveState(rec);
-        trace("catch-up " + id + ": derived " + target);
+      const closed = isClosedRecord(rec);
+      if (type === "session.compaction.ended") {
+        if (closed) return skipSeen(id, seq, "closed is final");
+        if (!meta) return skipSeen(id, seq, "not stamped");
+        if (!STATES.includes(meta.state)) return skipSeen(id, seq, "unknown state");
+        const result = await computeHint(id, rec, meta);
+        if (!claimHint(result.key)) return skipSeen(id, seq, "hint cooldown");
+        const newMeta = { ...meta, state: meta.state, at: Date.now() };
+        if (typeof seq === "number") newMeta.seq = seq;
+        applyHintFields(newMeta, result);
+        try {
+          await ctx.session.update({ sessionID: id, metadata: { ...old, "oc-title": newMeta } });
+        } catch (err) {
+          releaseHint(result.key);
+          throw err;
+        }
+        seen(id, seq);
+        rememberStamped(id);
+        counters.writes++;
+        trace("hint " + id + ": " + result.hint);
+        return "metadata";
+      }
+      let reopen = false;
+      let effective;
+      if (type === "session.unarchived") {
+        if (closed && validClosedVia(meta?.closedVia) === "archived") {
+          effective = "parked";
+          reopen = true;
+        } else if (closed) {
+          effective = "closed";
+        } else {
+          effective = "parked";
+        }
       } else if (closed) {
-        target = "closed";
+        effective = "closed";
+      } else if (state == null) {
+        if (stamped) return skipSeen(id, seq, "already stamped");
+        effective = deriveState(rec);
+        trace("catch-up " + id + ": derived " + effective);
+      } else {
+        effective = state;
       }
-      const child = isChild(rec);
-      const effective = isArchived(rec) ? "closed" : target;
-      const stamped = !!meta;
-      // B4: a repeated created event is not a new lifecycle state.
-      // A sweep stamp derives parked from timestamps; it is not a lifecycle
-      // state, so a first created event may still activate that session.
+      if (!reopen && isArchived(rec)) effective = "closed";
+      let inferredClosedVia;
+      if (effective === "closed") {
+        const existingClosedVia = validClosedVia(meta?.closedVia);
+        const alreadyClosed = meta?.state === "closed" || marker === "closed" || stateOf(rec.title) === "closed";
+        inferredClosedVia = alreadyClosed && existingClosedVia
+          ? existingClosedVia
+          : isArchived(rec) || type === "session.archived" ? "archived" : (existingClosedVia ?? "lifecycle");
+      }
       if (type === "session.created" && stamped && meta.state === "parked" && meta.via !== "sweep" && effective === "active") {
-        return skip(id, "created does not reactivate");
+        return skipSeen(id, seq, "created does not reactivate");
       }
-      if (stamped && bodyOf(rec.title) !== bodyOf(rec.title).toLowerCase()) return skip(id, "manual rename");
-      if (stamped && !child && stateOf(rec.title) === effective && meta.state === effective) return skip(id, "unchanged");
-      // B2: keep a state marker byte-for-byte and record its state in metadata.
-      const next = marker
-        ? rec.title
-        : stamped && !child
-          ? stampPrefix(rec.title, effective)
-          : normalizeTitle(rec.title, child ? null : effective, options);
-      const metadata = { ...old, "oc-title": { state: effective, at: Date.now(), ...(typeof seq === "number" && { seq }), ...(type && { via: type }) } };
+      if (effective === "closed" && !reopen && meta?.state === "closed" && (marker === "closed" || stateOf(rec.title) === "closed")) {
+        return skipSeen(id, seq, "unchanged");
+      }
+      const next = marker && marker === effective ? marker : normalizeTitle(rec.title, effective, options);
+      if (stamped && !marker && effective !== "closed" && !reopen && hasCaps(bodyOf(rec.title))) {
+        seen(id, seq);
+        if (effective === "parked") {
+          const result = await computeHint(id, rec, meta);
+          if (claimHint(result.key)) trace("hint " + id + ": " + result.hint);
+        }
+        return skip(id, "manual rename");
+      }
+      const outcomeClearing = Boolean(meta?.outcome) && (reopen || Boolean(type && STATE_FOR[type] && type !== "session.execution.failed" && type !== "session.execution.interrupted"));
+      const desiredOutcome = type === "session.execution.failed" ? "failed"
+        : type === "session.execution.interrupted" ? "interrupted"
+        : outcomeClearing ? undefined
+        : effective === "parked" && outcomeOf(rec) ? outcomeOf(rec)
+        : meta?.outcome;
+      if (rec.title === next && meta?.state === effective && !outcomeClearing && desiredOutcome === meta?.outcome) return skipSeen(id, seq, "unchanged");
+      const prevState = meta?.state ?? stateOf(rec.title) ?? marker ?? undefined;
+      const hintTrigger = effective === "parked" && (prevState !== "parked" || rec.title !== next);
+      const hintResult = hintTrigger ? await computeHint(id, rec, meta) : undefined;
+      const hintClaimed = hintResult ? claimHint(hintResult.key) : false;
+      const base = meta ?? {};
+      const newMeta = { ...base, state: effective, at: Date.now() };
+      if (typeof seq === "number") newMeta.seq = seq;
+      if (type) newMeta.via = type;
+      if (effective === "closed") newMeta.closedVia = inferredClosedVia;
+      else delete newMeta.closedVia;
+      if (type === "session.execution.failed") newMeta.outcome = "failed";
+      else if (type === "session.execution.interrupted") newMeta.outcome = "interrupted";
+      else if (outcomeClearing) delete newMeta.outcome;
+      else if (effective === "parked" && outcomeOf(rec)) newMeta.outcome = outcomeOf(rec);
+      if (hintResult && hintClaimed) applyHintFields(newMeta, hintResult);
+      const metadata = { ...old, "oc-title": newMeta };
       const titleChanged = rec.title !== next;
-      if (!titleChanged && meta?.state === effective) return skip(id, "unchanged");
-      await ctx.session.update({ sessionID: id, metadata, ...(titleChanged && { title: next }) });
-      // B6: only a resolved host update consumes the seq; a failure stays retryable.
-      if (typeof seq === "number") remember(id, seq);
+      try {
+        await ctx.session.update({ sessionID: id, metadata, ...(titleChanged && { title: next }) });
+      } catch (err) {
+        if (hintResult && hintClaimed) releaseHint(hintResult.key);
+        throw err;
+      }
+      seen(id, seq);
+      rememberStamped(id);
       counters.writes++;
+      if (hintResult && hintClaimed) trace("hint " + id + ": " + hintResult.hint);
       trace("write " + id + ": " + (titleChanged ? next : "metadata"));
       return titleChanged ? "wrote" : "metadata";
     } catch (err) {
@@ -121,23 +256,37 @@ export function createWriter(ctx, { options = {}, trace = () => {} } = {}) {
       return "failed";
     }
   }
-
-  function enqueueRun(id, run) { // Serialize any write on one session's chain and never reject.
+  function enqueueRun(id, run) {
     const prev = chains.get(id) ?? Promise.resolve();
     const chained = prev.then(run);
     chains.set(id, chained);
-    // Forget a settled chain unless a newer write replaced it, so neither the map
-    // nor flush() grows with every session the process has ever seen.
     const settle = () => { if (chains.get(id) === chained) chains.delete(id); };
     void chained.then(settle, settle);
     return chained;
   }
-
-  function enqueue(id, state, seq, type) { // A lifecycle event write.
+  function enqueue(id, state, seq, type) {
+    if (state == null && type !== "session.compaction.ended") {
+      if (stampedKnown.has(id)) {
+        return Promise.resolve(skip(id, "already stamped"));
+      }
+      const pending = pendingCatchup.get(id);
+      if (pending) {
+        counters.skips++;
+        trace("skip " + id + ": coalesced catch-up");
+        return pending;
+      }
+      const promise = enqueueRun(id, () => apply(id, state, seq, type));
+      pendingCatchup.set(id, promise);
+      const clear = () => { if (pendingCatchup.get(id) === promise) pendingCatchup.delete(id); };
+      void promise.then(clear, clear);
+      return promise;
+    }
     return enqueueRun(id, () => apply(id, state, seq, type));
   }
-
-  async function applyRefresh(id, scope, signal) { // Rewrite only the scope of an existing auto title.
+  function observe(id, seq, type) {
+    return enqueueRun(id, () => apply(id, null, seq, type));
+  }
+  async function applyRefresh(id, scope, signal, scopeCreated) {
     try {
       if (signal?.aborted) return skip(id, "cancelled");
       if (typeof scope !== "string" || !scope.trim()) return skip(id, "no scope");
@@ -145,19 +294,22 @@ export function createWriter(ctx, { options = {}, trace = () => {} } = {}) {
       if (signal?.aborted) return skip(id, "cancelled");
       if (!rec) return skip(id, "no matching record");
       if (typeof rec.title !== "string") return skip(id, "no title");
+      if (isChild(rec)) return skip(id, "child has no lifecycle prefix");
       const old = rec.metadata && typeof rec.metadata === "object" ? rec.metadata : {};
       const meta = old["oc-title"];
       if (!meta || typeof meta !== "object") return skip(id, "not stamped");
+      rememberStamped(id);
       const state = meta.state;
       if (!STATES.includes(state)) return skip(id, "unknown state");
-      // Closed is final whether the record is archived or the title/metadata
-      // already reads closed: a refresh never reopens a session.
-      if (state === "closed" || stateOf(rec.title) === "closed" || isArchived(rec)) return skip(id, "closed is final");
-      const effective = state; // Keep the state: a parked session stays parked.
-      const next = normalizeTitle(scope, isChild(rec) ? null : effective, options);
+      if (isClosedRecord(rec)) return skip(id, "closed is final");
+      const effective = state;
+      const next = normalizeTitle(scope, effective, options);
       if (rec.title === next) return skip(id, "unchanged");
-      const metadata = { ...old, "oc-title": { state: effective, at: Date.now() } };
-      await ctx.session.update({ sessionID: id, title: next, metadata }, { signal });
+      const newMeta = { ...meta, state: effective, at: Date.now(), hint: "fresh", scopeHash: hashScope(foldedBody(scope)) };
+      if (typeof scopeCreated === "number") newMeta.scopeCreated = scopeCreated;
+      else delete newMeta.scopeCreated;
+      delete newMeta.closedVia;
+      await ctx.session.update({ sessionID: id, title: next, metadata: { ...old, "oc-title": newMeta } }, { signal });
       counters.writes++;
       trace("refresh " + id + ": " + next);
       return "refreshed";
@@ -167,26 +319,30 @@ export function createWriter(ctx, { options = {}, trace = () => {} } = {}) {
       return "failed";
     }
   }
-
-  // refresh: explicit scope update, serialized with lifecycle events on one chain.
-  function refresh(id, scope, { signal } = {}) {
-    return enqueueRun(id, () => applyRefresh(id, scope, signal));
+  function refresh(id, scope, { signal, scopeCreated } = {}) {
+    return enqueueRun(id, () => applyRefresh(id, scope, signal, scopeCreated));
   }
-
-  async function applyStamp(id, state) { // RPC: replace only the leading lifecycle prefix.
+  async function applyStamp(id, state) {
     try {
       const rec = await readRecord(id);
       if (!rec) return skip(id, "no record");
       if (typeof rec.title !== "string") return skip(id, "no title");
+      if (isChild(rec)) return skip(id, "child has no lifecycle prefix");
       const old = rec.metadata && typeof rec.metadata === "object" ? rec.metadata : {};
       const meta = old["oc-title"];
       if (!meta || typeof meta !== "object") return skip(id, "not stamped");
-      if (isChild(rec)) return skip(id, "child has no lifecycle prefix");
-      const closed = stateOf(rec.title) === "closed" || meta.state === "closed" || isArchived(rec);
-      if (closed && state !== "closed") return skip(id, "closed is final");
-      const next = stampPrefix(rec.title, state);
-      if (rec.title === next) return "unchanged";
-      await ctx.session.update({ sessionID: id, title: next, metadata: { ...old, "oc-title": { state, at: Date.now() } } });
+      rememberStamped(id);
+      if (!STATES.includes(state)) return skip(id, "unknown state");
+      if (isClosedRecord(rec) && state !== "closed") return skip(id, "closed is final");
+      const marker = stateMarkerOf(rec.title);
+      const next = marker && marker === state ? marker : normalizeTitle(rec.title, state, options);
+      if (rec.title === next && meta.state === state) return skip(id, "unchanged");
+      const newMeta = { ...meta, state, at: Date.now() };
+      if (state === "closed") newMeta.closedVia = meta.state === "closed" && validClosedVia(meta.closedVia) ? meta.closedVia : "rpc";
+      else delete newMeta.closedVia;
+      delete newMeta.outcome;
+      await ctx.session.update({ sessionID: id, title: next, metadata: { ...old, "oc-title": newMeta } });
+      rememberStamped(id);
       counters.writes++;
       trace("stamp " + id + ": " + next);
       return "stamped";
@@ -196,13 +352,10 @@ export function createWriter(ctx, { options = {}, trace = () => {} } = {}) {
       return "failed";
     }
   }
-
-  // stamp: the only lifecycle-prefix writer, serialized with every other write.
   function stamp(id, state) {
     return enqueueRun(id, () => applyStamp(id, state));
   }
-
-  async function flush(timeoutMs = 2000) { // Await in-flight writes, capped by a timeout.
+  async function flush(timeoutMs = 2000) {
     const pending = Promise.allSettled([...chains.values()]);
     if (!(timeoutMs > 0)) return void (await pending);
     let timer;
@@ -210,6 +363,16 @@ export function createWriter(ctx, { options = {}, trace = () => {} } = {}) {
     await Promise.race([pending, cap]);
     clearTimeout(timer);
   }
-
-  return { enqueue, refresh, stamp, flush, get appliedSize() { return applied.size; } }; // appliedSize: test seam
+  return {
+    enqueue,
+    observe,
+    refresh,
+    stamp,
+    flush,
+    rememberStamped,
+    counters,
+    get appliedSize() { return applied.size; },
+    get stampedSize() { return stampedKnown.size; },
+    get hintSize() { return hintSeen.size; },
+  };
 }

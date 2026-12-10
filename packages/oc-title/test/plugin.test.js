@@ -72,7 +72,7 @@ test("session.idle on active: foo writes parked: foo without stacking", async ()
   expect(ctx.updates.some((u) => u.title?.includes("active: parked:"))).toBe(false);
 });
 
-test("a child is renamed to bare lowercased text with no prefix or colon", async () => {
+test("parent-only: a child session receives no title write on lifecycle events", async () => {
   const ctx = createFakeCtx();
   ctx.seed("s3", { title: "Fix YTM UI-first timing", parentID: "parent-1" });
   mount(ctx);
@@ -81,8 +81,8 @@ test("a child is renamed to bare lowercased text with no prefix or colon", async
   await ctx.waitFor(() => ctx.consumed >= 1);
   await ctx.flush();
   await ctx.cleanup();
-  expect(lastFor(ctx, "s3")).toBe("fix ytm ui-first timing");
-  expect(lastFor(ctx, "s3")).not.toContain(":");
+  expect(ctx.updates.filter((u) => u.sessionID === "s3").length).toBe(0);
+  expect(ctx.record("s3").title).toBe("Fix YTM UI-first timing");
 });
 
 test("an archived record is forced to closed and stays closed", async () => {
@@ -245,14 +245,14 @@ test("a record with no title field writes nothing", async () => {
   expect(ctx.updates.length).toBe(0);
 });
 
-test("setup sweeps a stale title into exactly one normalized update", async () => {
+test("setup sweep derives a stale-busy active title to parked over its title prefix", async () => {
   const ctx = createFakeCtx();
   ctx.seed("s10", { title: "active: Stale Title", time: { busy: 10, idle: 5 } });
   mount(ctx);
   await ctx.flush();
   expect(ctx.updates.length).toBe(1);
   expect(ctx.updates[0].sessionID).toBe("s10");
-  expect(ctx.updates[0].title).toBe("active: stale title");
+  expect(ctx.updates[0].title).toBe("parked: stale title");
   await ctx.cleanup();
 });
 
@@ -292,7 +292,7 @@ test("cleanup settles an in-flight write", async () => {
   expect(ctx.inFlight).toBe(0);
 });
 
-test("parent and child diverge on the same idle event", async () => {
+test("parent-only: parent follows idle while child keeps its title untouched", async () => {
   const ctx = createFakeCtx();
   ctx.seed("parent", { title: "Build The Thing", time: { busy: 10, idle: 5 } });
   ctx.seed("child", { title: "Build The Thing", parentID: "parent" });
@@ -304,7 +304,8 @@ test("parent and child diverge on the same idle event", async () => {
   await ctx.flush();
   await ctx.cleanup();
   expect(lastFor(ctx, "parent")).toBe("parked: build the thing");
-  expect(lastFor(ctx, "child")).toBe("build the thing");
+  expect(ctx.updates.filter((u) => u.sessionID === "child").length).toBe(0);
+  expect(ctx.record("child").title).toBe("Build The Thing");
 });
 
 test("a parent records parked state in oc-title metadata", async () => {
@@ -321,7 +322,7 @@ test("a parent records parked state in oc-title metadata", async () => {
   expect(typeof update?.metadata?.["oc-title"]?.at).toBe("number");
 });
 
-test("a child keeps a bare title but still records parked metadata", async () => {
+test("parent-only: a child records no parked metadata and no title write", async () => {
   const ctx = createFakeCtx();
   ctx.seed("m2", { title: "Fix YTM UI-first timing", parentID: "parent" });
   mount(ctx);
@@ -331,9 +332,9 @@ test("a child keeps a bare title but still records parked metadata", async () =>
   await ctx.flush();
   await ctx.cleanup();
   const update = lastUpdateFor(ctx, "m2");
-  expect(update?.title).toBe("fix ytm ui-first timing");
-  expect(update?.title).not.toContain(":");
-  expect(update?.metadata?.["oc-title"]?.state).toBe("parked");
+  expect(update).toBeUndefined();
+  expect(ctx.record("m2").title).toBe("Fix YTM UI-first timing");
+  expect(ctx.record("m2").metadata).toBeUndefined();
 });
 
 test("existing metadata survives alongside oc-title", async () => {
@@ -370,7 +371,7 @@ test("a manual rename is not normalized on the next lifecycle write", async () =
 
 test("a stamped lowercase title still follows lifecycle events", async () => {
   const ctx = createFakeCtx();
-  ctx.seed("mr2", { title: "active: my scope", time: { busy: 10, idle: 5 }, metadata: { "oc-title": { state: "active", at: 1 } } });
+  ctx.seed("mr2", { title: "active: my scope", time: { busy: Date.now(), idle: Date.now() - 5 }, metadata: { "oc-title": { state: "active", at: 1 } } });
   mount(ctx);
   await ctx.flush();
   ctx.updates.length = 0;
