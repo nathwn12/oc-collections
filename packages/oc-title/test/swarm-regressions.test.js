@@ -4,7 +4,7 @@ import { createWriter } from "../write.js";
 import { normalizeTitle, bodyOf, cleanBody, stampPrefix, stateOf, isClosedTitle, hasCaps, foldText } from "../title.js";
 import { isChild } from "../state.js";
 import { LIFECYCLE_METHOD, makeLifecycleHandler } from "../rpc.js";
-import { createFakeCtx } from "./fake-ctx.js";
+import { createFakeCtx, event } from "./fake-ctx.js";
 
 const stamped = (title, state = "active", metaExtra = {}) => ({
   title,
@@ -216,15 +216,19 @@ test("fix5 B2 tool fail-closed: explicit session with absent caller is refused a
   await ctx.cleanup();
 });
 
-test("fix5 B3 RPC fail-closed: absent caller is refused and victim untouched", async () => {
+test("fix5 B3 RPC caller-less seal: absent caller seals closed only (session-close shape) and is refused for other states", async () => {
   const ctx = createFakeCtx();
   ctx.seed("victim2", stamped("active: victim scope", "active"));
   const handler = makeLifecycleHandler(createWriter(ctx, {}));
-  const out = await handler[LIFECYCLE_METHOD]({ session: "victim2", state: "closed" }, rpcContext(null));
-  expect(out.type).toBe("forbidden");
+  const refused = await handler[LIFECYCLE_METHOD]({ session: "victim2", state: "active" }, rpcContext(null));
+  expect(refused.type).toBe("forbidden");
   expect(updatesFor(ctx, "victim2").length).toBe(0);
   expect(ctx.record("victim2").title).toBe("active: victim scope");
   expect(ctx.record("victim2").metadata["oc-title"].state).toBe("active");
+  const sealed = await handler[LIFECYCLE_METHOD]({ session: "victim2", state: "closed" }, rpcContext(null));
+  expect(sealed.ok).toBe(true);
+  expect(ctx.record("victim2").title).toBe("closed: victim scope");
+  expect(ctx.record("victim2").metadata["oc-title"].state).toBe("closed");
   await ctx.cleanup();
 });
 
@@ -341,5 +345,127 @@ test("fix9 isChild recognizes a non-empty string parentId alongside parentID/par
   expect(await writer.enqueue("kid9", "active", 1, "session.created")).toBe("child has no lifecycle prefix");
   expect(ctx.updates.length).toBe(0);
   expect(ctx.record("kid9").title).toBe("Fix The Thing");
+  await ctx.cleanup();
+});
+
+test("bare install: setup sweep stamps a seeded parent and leaves a child untouched", async () => {
+  const ctx = createFakeCtx();
+  ctx.seed("bare-parent", { title: "Bare Scope Title", time: { busy: Date.now() - 1000 } });
+  ctx.seed("bare-child", { title: "Bare Child Title", parentID: "bare-parent", time: { busy: Date.now() - 1000 } });
+  mount(ctx);
+  await ctx.flush();
+  expect(ctx.record("bare-parent").title).toBe("active: bare scope title");
+  expect(updatesFor(ctx, "bare-parent").length).toBeGreaterThanOrEqual(1);
+  expect(updatesFor(ctx, "bare-child").length).toBe(0);
+  expect(ctx.record("bare-child").title).toBe("Bare Child Title");
+  await ctx.cleanup();
+});
+
+test("bare install: lifecycle events drive active, parked and archived-closed, then archived-unarchived reopens", async () => {
+  const ctx = createFakeCtx();
+  ctx.seed("bare-flow", stamped("parked: bare flow", "parked"));
+  mount(ctx);
+  await ctx.waitFor(() => ctx.subscriptions.length > 0);
+  await ctx.flush();
+  ctx.push(event("session.execution.started", { id: "bare-flow", seq: 1 }));
+  await ctx.waitFor(() => ctx.consumed >= 1);
+  await ctx.flush();
+  expect(ctx.record("bare-flow").title).toBe("active: bare flow");
+  ctx.push(event("session.idle", { id: "bare-flow", seq: 2 }));
+  await ctx.waitFor(() => ctx.consumed >= 2);
+  await ctx.flush();
+  expect(ctx.record("bare-flow").title).toBe("parked: bare flow");
+  ctx.record("bare-flow").archived = true;
+  ctx.push(event("session.archived", { id: "bare-flow", seq: 3 }));
+  await ctx.waitFor(() => ctx.consumed >= 3);
+  await ctx.flush();
+  expect(ctx.record("bare-flow").title).toBe("closed: bare flow");
+  expect(ctx.record("bare-flow").metadata["oc-title"].state).toBe("closed");
+  expect(ctx.record("bare-flow").metadata["oc-title"].closedVia).toBe("archived");
+  ctx.record("bare-flow").archived = false;
+  ctx.push(event("session.unarchived", { id: "bare-flow", seq: 4 }));
+  await ctx.waitFor(() => ctx.consumed >= 4);
+  await ctx.flush();
+  expect(ctx.record("bare-flow").title).toBe("parked: bare flow");
+  await ctx.cleanup();
+});
+
+test("bare install: an rpc-closed session stays closed on unarchived", async () => {
+  const ctx = createFakeCtx();
+  ctx.seed("bare-rpc-closed", stamped("closed: bare flow", "closed", { closedVia: "rpc" }));
+  mount(ctx);
+  await ctx.waitFor(() => ctx.subscriptions.length > 0);
+  await ctx.flush();
+  ctx.record("bare-rpc-closed").archived = false;
+  ctx.push(event("session.unarchived", { id: "bare-rpc-closed", seq: 1 }));
+  await ctx.waitFor(() => ctx.consumed >= 1);
+  await ctx.flush();
+  expect(ctx.record("bare-rpc-closed").title).toBe("closed: bare flow");
+  expect(ctx.record("bare-rpc-closed").metadata["oc-title"].state).toBe("closed");
+  expect(ctx.record("bare-rpc-closed").metadata["oc-title"].closedVia).toBe("rpc");
+  expect(updatesFor(ctx, "bare-rpc-closed").length).toBe(0);
+  await ctx.cleanup();
+});
+
+test("bare install: compaction-ended observes a stale-scope hint without rewriting the title", async () => {
+  const ctx = createFakeCtx();
+  ctx.seed("bare-compact", stamped("parked: old scope title", "parked"));
+  ctx.seedContext("bare-compact", [{ type: "user", text: "Fix The Outdated Board Rendering Completely", time: { created: 2000 } }]);
+  mount(ctx);
+  await ctx.waitFor(() => ctx.subscriptions.length > 0);
+  await ctx.flush();
+  ctx.push(event("session.compaction.ended", { id: "bare-compact", seq: 7 }));
+  await ctx.waitFor(() => ctx.consumed >= 1);
+  await ctx.flush();
+  expect(ctx.record("bare-compact").title).toBe("parked: old scope title");
+  expect(ctx.record("bare-compact").metadata["oc-title"].hint).toBe("stale-scope");
+  expect(ctx.record("bare-compact").metadata["oc-title"].seq).toBe(7);
+  await ctx.cleanup();
+});
+
+test("bare install: oc_title_refresh works as the session itself and refuses caller-less or mismatched explicit targets", async () => {
+  const ctx = createFakeCtx();
+  ctx.seed("bare-tool", stamped("active: old scope", "active"));
+  mount(ctx);
+  await ctx.flush();
+  const tool = ctx.tools.find((t) => t.name === "oc_title_refresh");
+  expect(tool).toBeTruthy();
+  const implicit = JSON.parse((await tool.execute({ scope: "First New Scope" }, { sessionID: "bare-tool" })).content);
+  await ctx.flush();
+  expect(implicit.ok).toBe(true);
+  expect(ctx.record("bare-tool").title).toBe("active: first new scope");
+  const explicit = JSON.parse((await tool.execute({ session: "bare-tool", scope: "Second New Scope" }, { sessionID: "bare-tool" })).content);
+  await ctx.flush();
+  expect(explicit.ok).toBe(true);
+  expect(ctx.record("bare-tool").title).toBe("active: second new scope");
+  const writesBeforeRefusals = updatesFor(ctx, "bare-tool").length;
+  const callerLess = JSON.parse((await tool.execute({ session: "bare-tool", scope: "Victim Scope" }, {})).content);
+  expect(callerLess.ok).toBe(false);
+  expect(callerLess.reason).toContain("forbidden");
+  const mismatched = JSON.parse((await tool.execute({ session: "bare-tool", scope: "Victim Scope" }, { sessionID: "other" })).content);
+  expect(mismatched.ok).toBe(false);
+  expect(mismatched.reason).toContain("forbidden");
+  await ctx.flush();
+  expect(updatesFor(ctx, "bare-tool").length).toBe(writesBeforeRefusals);
+  expect(ctx.record("bare-tool").title).toBe("active: second new scope");
+  await ctx.cleanup();
+});
+
+test("bare install: stampLifecycle in-process works as the session itself and caller-less-closed, and refuses mismatched callers", async () => {
+  const ctx = createFakeCtx();
+  ctx.seed("bare-rpc-self", stamped("active: self scope", "active"));
+  ctx.seed("bare-rpc-seal", stamped("active: seal scope", "active"));
+  ctx.seed("bare-rpc-victim", stamped("active: victim scope", "active"));
+  const handler = makeLifecycleHandler(createWriter(ctx, {}));
+  const self = await handler[LIFECYCLE_METHOD]({ session: "bare-rpc-self", state: "closed" }, rpcContext("bare-rpc-self"));
+  expect(self.ok).toBe(true);
+  expect(ctx.record("bare-rpc-self").title).toBe("closed: self scope");
+  const seal = await handler[LIFECYCLE_METHOD]({ session: "bare-rpc-seal", state: "closed" }, undefined);
+  expect(seal.ok).toBe(true);
+  expect(ctx.record("bare-rpc-seal").title).toBe("closed: seal scope");
+  const mismatched = await handler[LIFECYCLE_METHOD]({ session: "bare-rpc-victim", state: "closed" }, { sessionID: "other" });
+  expect(mismatched.type).toBe("forbidden");
+  expect(updatesFor(ctx, "bare-rpc-victim").length).toBe(0);
+  expect(ctx.record("bare-rpc-victim").title).toBe("active: victim scope");
   await ctx.cleanup();
 });

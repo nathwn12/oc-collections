@@ -93,6 +93,50 @@ test("callerSessionID reads the caller identity the fail-closed checks require",
   expect(callerSessionID({ sessionID: 7 })).toBeNull();
 });
 
+test("session-close seal shape: caller-less closed stamps closed with undefined context", async () => {
+  const ctx = ctxFor("s", stamped("active: sample title", "active"));
+  const handler = makeLifecycleHandler(createWriter(ctx, {}));
+  const out = await handler[LIFECYCLE_METHOD]({ session: "s", state: "closed" }, undefined);
+  expect(out).toEqual({ ok: true, sessionID: "s", state: "closed", prefixOwner: "oc-title" });
+  expect(ctx.record("s").title).toBe("closed: sample title");
+  expect(ctx.record("s").metadata["oc-title"].state).toBe("closed");
+  await ctx.cleanup();
+});
+
+test("session-close seal shape: caller-less closed stamps closed with empty context", async () => {
+  const ctx = ctxFor("s", stamped("active: sample title", "active"));
+  const handler = makeLifecycleHandler(createWriter(ctx, {}));
+  const out = await handler[LIFECYCLE_METHOD]({ session: "s", state: "closed" }, {});
+  expect(out).toEqual({ ok: true, sessionID: "s", state: "closed", prefixOwner: "oc-title" });
+  expect(ctx.record("s").title).toBe("closed: sample title");
+  expect(ctx.record("s").metadata["oc-title"].state).toBe("closed");
+  await ctx.cleanup();
+});
+
+test("session-close seal shape: mismatched caller is forbidden for closed with no writes", async () => {
+  const ctx = ctxFor("s", stamped("active: sample title", "active"));
+  const handler = makeLifecycleHandler(createWriter(ctx, {}));
+  const out = await handler[LIFECYCLE_METHOD]({ session: "s", state: "closed" }, { sessionID: "other" });
+  expect(out.type).toBe("forbidden");
+  expect((await handler[LIFECYCLE_METHOD]({ session: "s", state: "active" }, { sessionID: "other" })).type).toBe("forbidden");
+  expect(ctx.updates.length).toBe(0);
+  expect(ctx.record("s").title).toBe("active: sample title");
+  expect(ctx.record("s").metadata["oc-title"].state).toBe("active");
+  await ctx.cleanup();
+});
+
+test("session-close seal shape: caller-less active is refused with no writes", async () => {
+  const ctx = ctxFor("s", stamped("active: sample title", "active"));
+  const handler = makeLifecycleHandler(createWriter(ctx, {}));
+  const out = await handler[LIFECYCLE_METHOD]({ session: "s", state: "active" }, undefined);
+  expect(out.type).toBe("forbidden");
+  expect((await handler[LIFECYCLE_METHOD]({ session: "s", state: "parked" }, {})).type).toBe("forbidden");
+  expect(ctx.updates.length).toBe(0);
+  expect(ctx.record("s").title).toBe("active: sample title");
+  expect(ctx.record("s").metadata["oc-title"].state).toBe("active");
+  await ctx.cleanup();
+});
+
 test("closed is final and a child keeps its bare title", async () => {
   const closed = ctxFor("f", stamped("closed: sample title", "closed"));
   expect((await call(closed, "f", { session: "f", state: "active" })).type).toBe("invalid_state");

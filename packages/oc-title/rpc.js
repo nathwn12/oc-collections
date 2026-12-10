@@ -93,7 +93,8 @@ export function makeLifecycleHandler(writer) {
         : { type, message, data: { session: id } });
       if (!id) return fail("no_record", "no session id");
       const caller = callerSessionID(context);
-      if (!caller || caller !== id) return fail("forbidden", "caller session does not match target session");
+      if (caller && caller !== id) return fail("forbidden", "caller session does not match target session");
+      if (!caller && state !== "closed") return fail("forbidden", "caller session does not match target session");
       if (state !== "closed") return fail("invalid_state", "only closing a title is accepted");
       const outcome = await writer.stamp(id, state);
       if (outcome !== "stamped" && outcome !== "unchanged") return fail(ERROR_FOR[outcome] || "failed", "lifecycle stamp not applied: " + outcome);
