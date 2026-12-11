@@ -1,0 +1,19 @@
+#!/bin/sh
+bin=${ACTIONLINT:-}
+if [ -z "$bin" ]; then
+  bin=$(command -v actionlint 2>/dev/null || :)
+fi
+if [ -z "$bin" ] || { [ ! -x "$bin" ] && ! command -v "$bin" >/dev/null 2>&1; }; then
+  echo "actionlint not found: install from https://github.com/rhysd/actionlint/releases (or set ACTIONLINT) to enable the workflow gate."
+  exit 0
+fi
+set --
+for f in .github/workflows/*.yml .github/workflows/*.yaml; do
+  if [ -f "$f" ]; then
+    set -- "$@" "$f"
+  fi
+done
+if "$bin" -h 2>&1 | grep -q -- '-no-shellcheck'; then
+  exec "$bin" -no-shellcheck "$@"
+fi
+exec "$bin" -shellcheck= "$@"
