@@ -37,7 +37,7 @@ A cache hit rate excludes writes from its denominator, because a write is not a 
 
 All settings live in one global file; there are no per-project files. Start from the [example config](https://github.com/nathwn12/oc-collections/blob/main/packages/oc-flight-deck/flight-deck.example.jsonc) and check the [schema](https://github.com/nathwn12/oc-collections/blob/main/packages/oc-flight-deck/flight-deck.schema.json) for each key and its default. Automated tests cover the package; the [guide](https://github.com/nathwn12/oc-collections/blob/main/packages/oc-flight-deck/docs/GUIDE.md) explains every row.
 
-## Known limits
+### Known limits
 
 - **Cost is an estimate, not a bill.** Figures use recorded charges where the host has them and catalog prices where it does not. A figure is a floor (`>=`) when host history is incomplete, so the true figure can be higher.
 - **Realtime speed is estimated.** The `rt` rate counts tokens estimated from streaming delta bytes. Exact counts arrive only when a step settles.

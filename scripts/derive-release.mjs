@@ -630,7 +630,7 @@ export function setIndexCell(text, label, version) {
   if (at < 0) throw new Error(`README.md has no row for ${label}`)
   const cells = lines[at].split("|")
   if (cells.length < 5) throw new Error(`README.md ${label} row is not a 5-column table row`)
-  if (!/^\s*`[^`]+`\s*$/.test(cells[3])) throw new Error(`README.md ${label} version cell is not a backticked value`)
+  if (!/^\s*(`[^`]+`|-)\s*$/.test(cells[3])) throw new Error(`README.md ${label} version cell is neither a backticked value nor the static dash`)
   cells[3] = ` \`${version}\` `
   lines[at] = cells.join("|")
   return lines.join(eol)
@@ -1083,6 +1083,13 @@ export function runFixtures() {
       expect: "| janua | MCP | `0.4.0` | x |\n| oc-talk | plugin | `0.1.7` | y |\n",
     },
     { name: "cell-idempotent", label: "janua", version: "0.3.1", expect: README_FIXTURE },
+    {
+      name: "cell-writes-into-a-static-dash-row",
+      label: "janua",
+      version: "0.4.0",
+      text: "| janua | MCP | - | x |\n",
+      expect: "| janua | MCP | `0.4.0` | x |\n",
+    },
     { name: "cell-refuses-an-unknown-row", label: "nope", version: "1.0.0", throws: true },
     { name: "cell-refuses-a-bad-version", label: "janua", version: "0.4", throws: true },
   ]
@@ -1091,7 +1098,7 @@ export function runFixtures() {
     const problems = []
     let result
     try {
-      result = setIndexCell(README_FIXTURE, fixture.label, fixture.version)
+      result = setIndexCell(fixture.text ?? README_FIXTURE, fixture.label, fixture.version)
     } catch (error) {
       if (!fixture.throws) problems.push(`threw: ${error.message}`)
     }

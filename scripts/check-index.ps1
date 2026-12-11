@@ -1,9 +1,9 @@
 # check-index.ps1 - the README index, checked in two honest halves.
 #
 #   --structural (default, offline)
-#     Every table name is well-formed; a version cell is a claim (a package this
-#     monorepo releases must show its workspace manifest version, and a package
-#     released elsewhere must show no version literal at all); and the set of
+#     Every table name is well-formed; the index is static (no row shows a
+#     version literal at all - versions live in each package's manifest, and a
+#     package this monorepo releases must have a workspace manifest); and the set of
 #     names matches the repo's package inventory exactly, less the reasoned
 #     omissions declared in $Omitted below: a workspace package and the root
 #     manifest. A package added, renamed, or removed without the table fails here, as does an omitted package that disappears
@@ -174,12 +174,12 @@ if ($mode -eq 'structural') {
     $versions = $tree.Versions
     $manifests = $tree.Manifests
 
-    # A version cell is a claim about published bytes. Only this monorepo's own
-    # releases have a manifest here to compare against, so their cell must name
-    # that exact version, and a package on another release lane must carry no
-    # version literal at all: a literal prints this repo's belief about another
-    # repo's release, which is how a stale 0.4.2 outlived its 0.4.4. Scope is
-    # keyed by the published name, which is not always the table label.
+    # The index is static: no row carries a version literal, because versions
+    # live in each package manifest and a bump must never touch this table.
+    # Only this monorepo's own releases have a manifest here, so a released row
+    # must name a workspace manifest; a package on another release lane is
+    # existence-only. Scope is keyed by the published name, which is not always
+    # the table label.
     foreach ($row in $rows) {
         $name = $row.Name
         # A malformed name already failed above; one row earns one failure.
@@ -189,17 +189,14 @@ if ($mode -eq 'structural') {
         $published = if ($manifests.ContainsKey($name)) { $manifests[$name] } else { $name }
         $scope = (Get-RegistryScope $published).Scope
         if ($scope -eq 'released') {
-            if (-not $versions.ContainsKey($name)) {
+            if ($cell -match '(\d+\.\d+\.\d+)') {
+                Write-Output ("FAIL {0,-20} version cell carries a version literal ({1}); versions live in package.json" -f $name, $Matches[1])
+                $fail++
+            } elseif (-not $versions.ContainsKey($name)) {
                 Write-Output ("FAIL {0,-20} versions itself here but has no workspace manifest" -f $name)
                 $fail++
-            } elseif (-not $pin) {
-                Write-Output ("FAIL {0,-20} version cell names no version (manifest {1})" -f $name, $versions[$name])
-                $fail++
-            } elseif ($pin -ne $versions[$name]) {
-                Write-Output ("FAIL {0,-20} version {1} does not match manifest {2}" -f $name, $pin, $versions[$name])
-                $fail++
             } else {
-                Write-Output ("PASS {0,-20} version {1} matches its manifest" -f $name, $pin)
+                Write-Output ("PASS {0,-20} static index row (version in package.json)" -f $name)
             }
         } elseif ($cell -match '\d+\.\d+\.\d+') {
             Write-Output ("FAIL {0,-20} shows version {1} but this monorepo does not release it" -f $name, $cell)
@@ -299,8 +296,9 @@ foreach ($row in $rows) {
     # is not an installation target: `oc-collections` (kind `repo`, this
     # monorepo's private root manifest) says so in its own cell, so no name
     # list is needed. A
-    # released package that drops its pin is still caught, by structural mode's
-    # "version cell names no version".
+    # released package that drops its pin is caught the other way in the
+    # committed tree: structural mode fails any version literal in its cell,
+    # and the release runner writes the pin back only for its own verify step.
     $pin = if ($versionCell -match '`([^`]+)`') { $Matches[1].Split('@')[-1] } else { $null }
     if (-not $pin -or ($ArtifactKinds -notcontains $kindCell)) {
         Write-Output ("SKIP {0,-16} kind={1} version-cell='{2}'  not an installation target" -f $label, $kindCell, $versionCell)

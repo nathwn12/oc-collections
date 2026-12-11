@@ -13,14 +13,14 @@
 Install the launcher to expose the `rea-shim` command declared in its `bin` field, or run it once:
 
 ```sh
-npm i rea-shim@0.5.3
-npx -y rea-shim@0.5.3
+npm i rea-shim@latest
+npx -y rea-shim@latest
 ```
 
 ### Wire it yourself
 
 ```sh
-opencode mcp add rea -- npx -y rea-shim@0.5.3
+opencode mcp add rea -- npx -y rea-shim@latest
 ```
 
 Add `--global` to write the server into global config instead of project config. Or add the block yourself:
@@ -31,7 +31,7 @@ Add `--global` to write the server into global config instead of project config.
     "servers": {
       "rea": {
         "type": "local",
-        "command": ["npx", "-y", "rea-shim@0.5.3"]
+        "command": ["npx", "-y", "rea-shim@latest"]
       }
     }
   }
@@ -42,7 +42,7 @@ Config file: `~/.config/opencode/opencode.jsonc`. Claude Code, Claude Desktop, C
 
 ## Use it
 
-One command starts the server: `npx -y rea-shim@0.5.3`.
+One command starts the server: `npx -y rea-shim@latest`.
 
 With no argument the launcher resolves `rea-agents@7.1.0` with npx and serves it as a stdio JSON-RPC server. `--mcp` is accepted as an alias for the same entry. `--doctor` prints a read-only diagnostic; `--version` and `--help` print the version and usage.
 
