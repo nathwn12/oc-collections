@@ -55,7 +55,15 @@ import { normalizeGoUsage, type GoUsage, type GoWindow } from "./go-usage.js";
  *   * `"pending"`   - a bridge exists but has produced neither a value nor a
  *     reason yet (its first poll is still in flight).
  */
-export type GoNoDataReason = "no-client" | "no-key" | "no-go-key" | "http" | "parse" | "timeout" | "pending";
+export type GoNoDataReason =
+  | "no-client"
+  | "no-key"
+  | "no-go-key"
+  | "no-go"
+  | "http"
+  | "parse"
+  | "timeout"
+  | "pending";
 
 /** The value kept in the host's memory store. Null means "no data". */
 interface GoStoreState {
@@ -87,13 +95,22 @@ type GoUpdate = (mutation: (draft: GoStoreState) => void) => void;
  * check stays because the host binary is what actually answers: a host whose
  * client predates the method yields no key instead of throwing.
  */
+interface GoExperimentalUsage {
+  readonly limits?: () => Promise<unknown>;
+}
+
+interface GoExperimentalClient {
+  readonly usage?: GoExperimentalUsage;
+}
+
 interface GoCredentialClient {
   readonly credential?: GoCredentialStore;
+  readonly experimental?: GoExperimentalClient;
   /**
    * Some contexts wrap the client one level deeper. Reached only through
    * `credential.list` again, and only when the direct store yielded nothing.
    */
-  readonly api?: { readonly credential?: GoCredentialStore };
+  readonly api?: { readonly credential?: GoCredentialStore; readonly experimental?: GoExperimentalClient };
 }
 
 /**
@@ -363,6 +380,7 @@ export const GO_NO_DATA_REASONS: readonly GoNoDataReason[] = [
   "no-client",
   "no-key",
   "no-go-key",
+  "no-go",
   "http",
   "parse",
   "timeout",
@@ -461,7 +479,7 @@ function resolveCredentialTimeout(deps: GoDeps | undefined): number {
 }
 
 /** Where a resolved key came from, for the observation log only. */
-export type GoKeySource = "credential" | "provider" | "none";
+export type GoKeySource = "credential" | "provider" | "none" | "experimental";
 
 /** One source's outcome: a key, or why it had none, plus whether it answered. */
 interface KeyAttempt {
@@ -649,6 +667,43 @@ async function providerAttempt(provider: unknown, ms: number): Promise<KeyAttemp
   return { reason: "no-client", answered: false };
 }
 
+type ExperimentalAttempt =
+  | { readonly handled: false }
+  | { readonly handled: true; readonly usage: GoUsage | null; readonly reason?: GoNoDataReason };
+
+async function experimentalLimitsAttempt(host: GoHost, ms: number): Promise<ExperimentalAttempt> {
+  try {
+    const client = safeGet(host, "client");
+    const candidates: readonly unknown[] = [
+      safeGet(safeGet(client, "experimental"), "usage"),
+      safeGet(client, "usage"),
+    ];
+    for (const usageGroup of candidates) {
+      const limits = safeGet(usageGroup, "limits");
+      if (typeof limits !== "function") continue;
+      const settled = await settleCall(() => (limits as () => unknown).call(usageGroup), ms);
+      if (!settled.ok) return { handled: false };
+      const data = safeGet(settled.value, "data");
+      const go = safeGet(data, "go");
+      if (data === null || data === undefined || go === null || go === undefined) {
+        return { handled: true, usage: null, reason: "no-go" };
+      }
+      let normalized: GoUsage | null;
+      try {
+        normalized = normalizeGoUsage(go) ?? normalizeGoUsage({ usage: go }) ?? null;
+      } catch {
+        normalized = null;
+      }
+      return normalized === null
+        ? { handled: true, usage: null, reason: "parse" }
+        : { handled: true, usage: normalized };
+    }
+    return { handled: false };
+  } catch {
+    return { handled: false };
+  }
+}
+
 function resolveFetchJson(deps: GoDeps | undefined): (url: string, init: RequestInit) => Promise<unknown> {
   if (deps !== undefined) {
     try {
@@ -815,6 +870,19 @@ export function startGoBridge(
     const mySeq = ++nextSeq;
     latestSeq = mySeq;
     const stillCurrent = () => myGeneration === generation && mySeq === latestSeq && !disposed;
+
+    const experimental = await experimentalLimitsAttempt(host, credentialTimeoutMs);
+    if (experimental.handled) {
+      if (stillCurrent() && !writeValue(opened, experimental.usage, experimental.reason ?? "parse")) stopTimer();
+      logPoll({
+        src: "experimental",
+        key: false,
+        http: "ok",
+        parse: experimental.usage === null ? "no" : "ok",
+        reason: experimental.usage === null ? (experimental.reason ?? "parse") : "none",
+      });
+      return;
+    }
 
     let key: string | undefined;
     let keySrc: GoKeySource = "none";
