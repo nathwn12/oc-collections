@@ -1,4 +1,4 @@
-// set-version.test.mjs - one command, both artifacts, proven.
+// set-version.test.mjs - one command, manifest only, proven.
 //
 // The fixture mirrors check-version-cell.test.mjs: a root manifest, one
 // publishable package and the README table. Nothing writes into this repo.
@@ -14,7 +14,7 @@ import { checkVersionCells } from "./check-version-cell.mjs"
 
 const SETTER = path.join(import.meta.dirname, "set-version.mjs")
 
-function fixture({ manifest = "0.2.2", pin = "0.2.2", pinCell = true } = {}) {
+function fixture({ manifest = "0.2.2" } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "set-version-"))
   fs.writeFileSync(
     path.join(root, "package.json"),
@@ -25,7 +25,7 @@ function fixture({ manifest = "0.2.2", pin = "0.2.2", pinCell = true } = {}) {
     path.join(root, "packages", "oc-talk", "package.json"),
     JSON.stringify({ name: "oc-talk", version: manifest, description: "talk" }, null, 2) + "\n",
   )
-  const versionCell = pinCell ? `\`${pin}\`` : "—"
+  const versionCell = "-"
   fs.writeFileSync(
     path.join(root, "README.md"),
     [
@@ -43,8 +43,9 @@ function fixture({ manifest = "0.2.2", pin = "0.2.2", pinCell = true } = {}) {
 
 const read = (root, rel) => fs.readFileSync(path.join(root, rel), "utf8")
 
-test("sets the manifest and the index cell in one call", () => {
-  const root = fixture({ manifest: "0.2.2", pin: "0.2.2" })
+test("sets the manifest only; the static index row is untouched", () => {
+  const root = fixture({ manifest: "0.2.2" })
+  const readmeBefore = read(root, "README.md")
   const result = setVersion({ root, target: path.join(root, "packages", "oc-talk"), version: "0.3.0" })
 
   assert.equal(result.changed, true)
@@ -52,11 +53,11 @@ test("sets the manifest and the index cell in one call", () => {
   assert.equal(result.from, "0.2.2")
   assert.equal(result.to, "0.3.0")
   assert.equal(JSON.parse(read(root, "packages/oc-talk/package.json")).version, "0.3.0")
-  assert.match(read(root, "README.md"), /\| oc-talk \| plugin \| `0\.3\.0` \|/)
+  assert.equal(read(root, "README.md"), readmeBefore)
   assert.deepEqual(checkVersionCells({ root }).failures, [])
 })
 
-test("the diff names both artifacts and both versions", () => {
+test("the diff names only the manifest and both versions", () => {
   const root = fixture()
   const result = setVersion({ root, target: "oc-talk", version: "0.3.0" })
   const diff = result.diffs.map((entry) => entry.text).join("\n")
@@ -64,9 +65,7 @@ test("the diff names both artifacts and both versions", () => {
   assert.match(diff, /--- packages\/oc-talk\/package\.json/)
   assert.match(diff, /- {2}"version": "0\.2\.2",/)
   assert.match(diff, /\+ {2}"version": "0\.3\.0",/)
-  assert.match(diff, /--- README\.md/)
-  assert.match(diff, /`0\.2\.2`/)
-  assert.match(diff, /`0\.3\.0`/)
+  assert.doesNotMatch(diff, /README/)
 })
 
 test("a second run changes nothing", () => {
@@ -96,11 +95,13 @@ test("refuses an unknown package", () => {
   assert.throws(() => setVersion({ root, target: "no-such-package", version: "1.0.0" }), /unknown package/)
 })
 
-test("refuses a row with no version pin instead of half-writing", () => {
-  const root = fixture({ pinCell: false })
-  const before = read(root, "packages/oc-talk/package.json")
-  assert.throws(() => setVersion({ root, target: "oc-talk", version: "0.3.0" }), /names no version pin/)
-  assert.equal(read(root, "packages/oc-talk/package.json"), before)
+test("a static row with no version pin does not block the bump", () => {
+  const root = fixture()
+  const readmeBefore = read(root, "README.md")
+  const result = setVersion({ root, target: "oc-talk", version: "0.3.0" })
+  assert.equal(result.changed, true)
+  assert.equal(JSON.parse(read(root, "packages/oc-talk/package.json")).version, "0.3.0")
+  assert.equal(read(root, "README.md"), readmeBefore)
 })
 
 test("the CLI exits 0 on a bump and 1 on a refusal", () => {

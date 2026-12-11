@@ -1,4 +1,4 @@
-// check-version-cell.test.mjs - the manifest and the index row agree, proven.
+// check-version-cell.test.mjs - the static index row contract, proven.
 //
 // The fixture is a miniature of this repo: a root manifest, one publishable
 // package under packages/, and the README table in the shape
@@ -15,7 +15,7 @@ import { checkVersionCells } from "./check-version-cell.mjs"
 
 const CHECKER = path.join(import.meta.dirname, "check-version-cell.mjs")
 
-function fixture({ manifest = "0.3.0", pin = "0.2.2", row = true, rows = true } = {}) {
+function fixture({ manifest = "0.3.0", pin = "-", row = true, rows = true } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "check-version-cell-"))
   fs.writeFileSync(
     path.join(root, "package.json"),
@@ -29,7 +29,7 @@ function fixture({ manifest = "0.3.0", pin = "0.2.2", row = true, rows = true } 
   const lines = ["# fixture", ""]
   if (rows) {
     lines.push("| Package | Kind | Version | What it does | Install |", "| --- | --- | --- | --- | --- |")
-    if (row) lines.push(`| oc-talk | plugin | \`${pin}\` | Cross-session talk. | Add \`oc-talk\` to your \`plugins\`. |`)
+    if (row) lines.push(`| oc-talk | plugin | ${pin === "-" ? "-" : "\`" + pin + "\`"} | Cross-session talk. | Add \`oc-talk\` to your \`plugins\`. |`)
     lines.push("| oc-collections | repo | — | This index. | — |")
   }
   fs.writeFileSync(path.join(root, "README.md"), lines.join("\n") + "\n")
@@ -44,11 +44,11 @@ function run(args, cwd, root = cwd) {
   })
 }
 
-test("red: manifest 0.3.0 with a README cell of 0.2.2 fails", () => {
+test("red: a version literal in the static cell fails, whatever the manifest says", () => {
   const root = fixture({ manifest: "0.3.0", pin: "0.2.2" })
   const result = checkVersionCells({ root })
   assert.equal(result.failures.length, 1)
-  assert.match(result.failures[0], /^FAIL oc-talk\s+version 0\.2\.2 does not match manifest 0\.3\.0$/)
+  assert.match(result.failures[0], /^FAIL oc-talk\s+version cell carries a version literal \(0\.2\.2\); versions live in package\.json$/)
   assert.equal(run([], root).status, 1)
 })
 
@@ -56,11 +56,11 @@ test("red: the narrowed run from a package directory fails the same way", () => 
   const root = fixture({ manifest: "0.3.0", pin: "0.2.2" })
   const result = run(["."], path.join(root, "packages", "oc-talk"), root)
   assert.equal(result.status, 1)
-  assert.match(result.stdout, /version 0\.2\.2 does not match manifest 0\.3\.0/)
+  assert.match(result.stdout, /version cell carries a version literal \(0\.2\.2\)/)
 })
 
-test("green: a matching cell passes", () => {
-  const root = fixture({ manifest: "0.3.0", pin: "0.3.0" })
+test("green: a static cell passes at any manifest version", () => {
+  const root = fixture({ manifest: "0.3.0", pin: "-" })
   const result = checkVersionCells({ root })
   assert.deepEqual(result.failures, [])
   assert.equal(result.checked, 1)
@@ -83,7 +83,7 @@ test("red: a table that cannot be parsed is a failure, never a pass", () => {
 })
 
 test("a version cell for a package this repo does not publish is not its business", () => {
-  const root = fixture({ manifest: "0.3.0", pin: "0.3.0" })
+  const root = fixture({ manifest: "0.3.0", pin: "-" })
   const readme = path.join(root, "README.md")
   fs.writeFileSync(
     readme,
@@ -103,19 +103,13 @@ test("this checker and check-index.ps1 name the same failure for the same cell",
   if (probe.error || probe.status !== 0) return t.skip("pwsh is not installed")
 
   const repo = path.resolve(import.meta.dirname, "..")
-  // check-index.ps1's structural half reads this repo's live workspace
-  // inventory, so the fixture must name that same manifest version. A literal
-  // here compares two different numbers and the halves can never agree.
-  const liveVersion = JSON.parse(
-    fs.readFileSync(path.join(repo, "packages", "oc-talk", "package.json"), "utf8"),
-  ).version
-  const root = fixture({ manifest: liveVersion, pin: "0.2.2" })
+  const root = fixture({ manifest: "0.3.0", pin: "0.2.2" })
   const mine = checkVersionCells({ root }).failures[0]
 
   // Hand the PowerShell half this repo's own README, with one stale cell in it.
   const stale = fs
     .readFileSync(path.join(repo, "README.md"), "utf8")
-    .replace(/(\| oc-talk \| plugin \| `)[^`]+(`)/, "$10.2.2$2")
+    .replace(/(\| oc-talk \| plugin \|)[^|]*(\|)/, "$1 `0.2.2` $2")
   const readmePath = path.join(root, "stale.md")
   fs.writeFileSync(readmePath, stale)
 

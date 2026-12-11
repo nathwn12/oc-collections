@@ -9,8 +9,8 @@
 #     names the phantom,
 #   * a fixture with header `Package` passes like one with header `Repo`, and a
 #     fixture with any other header label still fails as a phantom package,
-#   * a fixture whose released package shows a stale version exits 1 and names
-#     the mismatch,
+#   * a fixture whose released package shows a version literal exits 1 and
+#     names it (the committed index is static),
 #   * a fixture whose package released elsewhere shows a version literal exits 1
 #     and names the row,
 #   * the real README exits 0 with a non-empty structural summary,
@@ -231,10 +231,10 @@ try {
     # in-memory, and cost nothing to run in order.
     $versionCases = @(
         [pscustomobject]@{
-            What   = 'released package, stale version cell'
+            What   = 'released package, version literal in static cell'
             Name   = 'oc-harness-setup'
             Cell   = '`0.0.1`'
-            Needle = 'does not match manifest'
+            Needle = 'version cell carries a version literal'
         }
     )
     foreach ($case in $versionCases) {
