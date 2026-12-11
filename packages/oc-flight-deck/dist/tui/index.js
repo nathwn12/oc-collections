@@ -590,7 +590,7 @@ function firstFinite(...candidates) {
 function asInstantMs(value) {
   const numeric = asFiniteNumber(value);
   if (numeric !== undefined)
-    return numeric;
+    return numeric < 100000000000 ? numeric * 1000 : numeric;
   const text = asText2(value);
   if (text === undefined)
     return;
@@ -662,7 +662,7 @@ function normalizeWindowValue(value, idHint) {
   const limit = firstFinite(record.limit, record.max, record.total, record.cap, record.quota);
   const resetAtMs = firstInstant(record.resetAtMs, record.resetsAt, record.resetAt);
   const ratio = ratioFromPercent(record.percent);
-  const status = asText2(record.status);
+  const status = record.limited === true ? "limited" : asText2(record.status);
   return buildWindow(id, used, limit, resetAtMs, ratio, status);
 }
 function normalizeFlatWindow(top, id, usedKey, limitKey, prefix) {
@@ -929,7 +929,7 @@ function readUsage(store) {
     return;
   }
 }
-var GO_NO_DATA_REASONS = ["no-client", "no-key", "no-go-key", "http", "parse", "timeout", "pending"];
+var GO_NO_DATA_REASONS = ["no-client", "no-key", "no-go-key", "no-go", "http", "parse", "timeout", "pending"];
 function readReason(store) {
   try {
     const reason = store?.reason;
@@ -1198,6 +1198,54 @@ async function providerAttempt(provider, ms) {
     answered: false
   };
 }
+async function experimentalLimitsAttempt(host, ms) {
+  try {
+    const client = safeGet(host, "client");
+    const candidates = [safeGet(safeGet(client, "experimental"), "usage"), safeGet(client, "usage")];
+    for (const usageGroup of candidates) {
+      const limits = safeGet(usageGroup, "limits");
+      if (typeof limits !== "function")
+        continue;
+      const settled = await settleCall(() => limits.call(usageGroup), ms);
+      if (!settled.ok)
+        return {
+          handled: false
+        };
+      const data = safeGet(settled.value, "data");
+      const go = safeGet(data, "go");
+      if (data === null || data === undefined || go === null || go === undefined) {
+        return {
+          handled: true,
+          usage: null,
+          reason: "no-go"
+        };
+      }
+      let normalized;
+      try {
+        normalized = normalizeGoUsage(go) ?? normalizeGoUsage({
+          usage: go
+        }) ?? null;
+      } catch {
+        normalized = null;
+      }
+      return normalized === null ? {
+        handled: true,
+        usage: null,
+        reason: "parse"
+      } : {
+        handled: true,
+        usage: normalized
+      };
+    }
+    return {
+      handled: false
+    };
+  } catch {
+    return {
+      handled: false
+    };
+  }
+}
 function resolveFetchJson(deps) {
   if (deps !== undefined) {
     try {
@@ -1346,6 +1394,19 @@ function startGoBridge(host, deps, intervalMs = GO_POLL_MS) {
     const mySeq = ++nextSeq;
     latestSeq = mySeq;
     const stillCurrent = () => myGeneration === generation && mySeq === latestSeq && !disposed;
+    const experimental = await experimentalLimitsAttempt(host, credentialTimeoutMs);
+    if (experimental.handled) {
+      if (stillCurrent() && !writeValue(opened, experimental.usage, experimental.reason ?? "parse"))
+        stopTimer();
+      logPoll({
+        src: "experimental",
+        key: false,
+        http: "ok",
+        parse: experimental.usage === null ? "no" : "ok",
+        reason: experimental.usage === null ? experimental.reason ?? "parse" : "none"
+      });
+      return;
+    }
     let key;
     let keySrc = "none";
     let keyReason = "no-key";
