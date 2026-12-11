@@ -41,7 +41,7 @@
     },
     "packages/oc-flight-deck": {
       "name": "oc-flight-deck",
-      "version": "0.25.13",
+      "version": "0.25.14",
       "devDependencies": {
         "@opencode/plugin": "2.4.2",
         "@opentui/core": "^0.9.9",
