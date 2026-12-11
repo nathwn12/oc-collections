@@ -199,3 +199,40 @@ export async function resolveOpenedAtWithStorage(options = {}) {
   }
   return openedAt;
 }
+
+export const OPENED_AT_MEMORY_KEY = Symbol.for('oc-discord-rpc.openedAt.v1');
+
+export function resolveOpenedAtMemory(options = {}) {
+  const cfg = options && typeof options === 'object' ? options : {};
+  const now = typeof cfg.now === 'function' ? cfg.now : Date.now;
+  const uptime = typeof cfg.uptime === 'function' ? cfg.uptime : () => process.uptime();
+  const hostPid = finite(cfg.pid) ? cfg.pid : process.pid;
+  const stateFile = typeof cfg.stateFile === 'string' && cfg.stateFile
+    ? cfg.stateFile : defaultStateFile();
+  const write = typeof cfg.write === 'function' ? cfg.write : writeRecord;
+  const trace = typeof cfg.trace === 'function' ? cfg.trace : () => {};
+  const holder = cfg.memoryStore && typeof cfg.memoryStore === 'object'
+    ? cfg.memoryStore
+    : (globalThis[OPENED_AT_MEMORY_KEY] ??= {});
+  const at = now();
+  let openedAt;
+  let source;
+  if (finite(holder.openedAt)) {
+    openedAt = holder.openedAt;
+    source = 'process memory';
+  } else {
+    openedAt = at - Math.round(uptime() * 1000);
+    source = 'host uptime';
+  }
+  if (finite(openedAt)) {
+    holder.openedAt = openedAt;
+    holder.pid = hostPid;
+    try {
+      write(stateFile, { openedAt, hostPid, updatedAt: at, source });
+    } catch { /* mirror is best effort: never throw into the host */ }
+  }
+  try {
+    trace('presence clock from ' + source);
+  } catch { /* best effort: a broken logger never blocks setup */ }
+  return openedAt;
+}

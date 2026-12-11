@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.9] - 2026-12-12
+
 ### Added
 
 - The plugin now ships a bundled Discord application id (`1576225438995316886`) and works on install with no Developer Portal setup. Resolution order is `appId` option, then `OC_DISCORD_APP_ID`, then the bundled default; an explicit `appId: ""`, `null` or `false` stays inert. The bundled app is named `OpenCode`, is community-run and unverified (not an official anomalyco application), and its public id is permanent by policy.
@@ -21,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The presence clock epoch is now anchored in process memory (`Symbol.for('oc-discord-rpc.openedAt.v1')` on `globalThis`) instead of host storage: it survives a same-process `/reload` unchanged and resets to the new host process start (clock minus uptime) on a host restart. The state file (`~/.local/state/opencode/discord-rpc.json`) is now a write-through mirror only, written on each setup and never read back as the anchor, so a stale or tampered mirror cannot move the clock. `resolveOpenedAtMemory` in `src/epoch.mjs` owns this; `resolveOpenedAtWithStorage` remains for compatibility.
 - A real host restart no longer keeps the previous instance's uptime: a persisted epoch is reused only when its `hostPid` matches the current process, so the card counts from the new service instance. A same-pid `/reload` still preserves the epoch.
 - The presence clock no longer restarts from zero on `/reload`. `openedAt` resolves once at setup from a fresh persisted record (`~/.local/state/opencode/discord-rpc.json`, 12-hour maximum age) written by the same host pid, or from the host process start time, and refreshes `hostPid`/`updatedAt` on reuse. Missing, corrupt and unwritable state files are ignored without throwing.
 - The model catalogue is now one bounded snapshot per provider (one-hour TTL, 60-second miss cooldown) instead of a permanent per-model cache: a failed or empty fetch no longer poisons the name, and a model added mid-day appears without a restart.
