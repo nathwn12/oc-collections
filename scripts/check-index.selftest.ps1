@@ -345,7 +345,7 @@ try {
     Set-RegistryDoc 'oc-title.json' 'oc-title' $ocTitleManifest.version
     $staticStaleFixture = Join-Path $temp 'static-index-stale.md'
     Set-Content -LiteralPath $staticStaleFixture -Encoding utf8 -Value @(
-        '# Static index, one row unpublished',
+        '# Static index, one row missing from the registry',
         '',
         '| Package | Kind | Version | What it does | Install |',
         '| --- | --- | --- | --- | --- |',
