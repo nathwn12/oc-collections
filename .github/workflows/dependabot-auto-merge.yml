@@ -4,7 +4,7 @@ name: dependabot-auto-merge
 # every required check and review. No PR code is checked out or executed here;
 # only the API and Dependabot's signed metadata are read.
 on:
-  pull_request_target: # zizmor: ignore[dangerous-triggers] -- Dependabot auto-merge needs a write token;
+  pull_request: # zizmor: ignore[dangerous-triggers] -- Dependabot auto-merge needs a write token;
     # no PR code is checked out: only the API and Dependabot's signed metadata are read,
     # and the job is gated on the PR author being dependabot[bot].
     types: [opened, synchronize, reopened, ready_for_review]
