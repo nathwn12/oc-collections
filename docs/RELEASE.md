@@ -18,10 +18,11 @@ Per package, in its own job, in this order:
 3. skip the package when `<package>@<version>` already exists (a tag is never
    moved),
 4. install, then close the package changelog at the derived version,
-5. write the derived version into the package manifest, the root index cell and
-   the lockfile workspace entry,
+5. write the derived version into the package manifest and the lockfile
+   workspace entry (the root index is static),
 6. build, test, pack and cleanroom-install the tarballs,
-7. assert the three version cells,
+7. assert the manifest and lockfile cells carry the version and the root
+   index cell stays static (no version literal),
 8. tag `<package>@<version>` at the pushed commit,
 9. publish over OIDC with provenance,
 10. verify the version on the registry,
