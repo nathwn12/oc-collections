@@ -51,7 +51,6 @@ test("scan: a missing discovery directory does not throw", () => {
 test("scan: an unreadable path does not throw", () => {
   const root = mkTemp("oc-bifrost-unreadable-")
   fs.mkdirSync(path.join(root, ".opencode"), { recursive: true })
-  // `.opencode/plugin` is a FILE, not a directory -> readdirSync throws ENOTDIR.
   fs.writeFileSync(path.join(root, ".opencode", "plugin"), "not a directory")
 
   const findings = scanStrandedV1({ directory: root, env: { XDG_CONFIG_HOME: root } }).files
@@ -76,11 +75,6 @@ test("scan: an oversized plugin file is skipped by the size cap, counted, and no
 })
 
 test("scan: a file that grows after its size check is still bounded by the read itself and counted oversized", () => {
-  // Simulates the stat-to-read TOCTOU deterministically: both statSync and
-  // fstatSync report size 0, as if the file grew or was swapped after the
-  // size check, while the bytes on disk are over the cap. Only a read that
-  // is bounded by construction (not a stat check followed by a whole-file
-  // read) can keep this file out of the findings.
   const root = mkTemp("oc-bifrost-scan-toctou-")
   const discovery = path.join(root, ".opencode", "plugin")
   fs.mkdirSync(discovery, { recursive: true })
@@ -134,17 +128,12 @@ test("scan: looksLikeV1Plugin is conservative", () => {
 })
 
 test("scan: a V2 OBJECT export named *Plugin is not flagged", () => {
-  // Regression: the first heuristic matched the identifier alone, so a legitimate
-  // V2-style definition ending in "Plugin" was warned as stranded V1. The `= {`
-  // tail is the discriminator — only a factory (`= async|function|(`) is V1-shaped.
   assert.equal(looksLikeV1Plugin(`export const FooPlugin = { id: "modern", setup() {} }\n`), false)
   assert.equal(looksLikeV1Plugin(`export const FooPlugin: Plugin = { id: "x", setup() {} }\n`), false)
   assert.equal(looksLikeV1Plugin(`export let BarPlugin\n`), false)
 })
 
 test("scan: the REAL vendored RTK file is still recognised", () => {
-  // Ties the heuristic to the actual artifact it exists to catch, so tightening
-  // the pattern cannot silently stop detecting the file we ship a preset for.
   const source = fs.readFileSync(new URL("../vendor/rtk.ts", import.meta.url), "utf8")
   assert.equal(looksLikeV1Plugin(source), true)
 })

@@ -186,8 +186,6 @@ test("a mapped lifecycle event does not reopen a closed title", async () => {
 
 test("a mapped lifecycle event does not reopen a closed child with a bare title", async () => {
   const ctx = createFakeCtx();
-  // Children carry bare titles: closed must be read from the metadata state or
-  // the archived flag, never from a state prefix the title does not have.
   ctx.seed("c6", { title: "done thing", parentID: "p1", archived: true, metadata: { "oc-title": { state: "closed", at: 1 } } });
   ctx.seed("c7", { title: "other thing", parentID: "p1", metadata: { "oc-title": { state: "closed", at: 1 } } });
   mount(ctx);

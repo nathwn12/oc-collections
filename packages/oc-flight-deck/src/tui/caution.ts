@@ -1,35 +1,4 @@
-// The caution annunciator: the one failure nothing else on the rail can see.
-//
-// Everything else in Flight Deck is event-driven state. A hang emits no events
-// at all — no completion, no error, no signal of any kind — so every observable
-// thing about a hang is the *absence* of something. Catching it needs a clock
-// and a baseline instead of a listener, which is why this module exists next to
-// the ticker rather than next to the stats.
-//
-// Four rules, all pure functions of the session snapshot and the current time:
-//
-//   1. A tool that has not come back. The host records when execution started
-//      (`time.ran`, falling back to `time.created`) and when it settled
-//      (`time.completed`). A start with no completion is in flight.
-//   2. A shell the host still reports as running. This is deliberately separate
-//      from rule 1: when a shell command is backgrounded its tool call returns
-//      immediately and settles, so the tool part looks finished while the
-//      process is still going. `ShellInfo` outlives that.
-//   3. The same call, over and over. Three identical consecutive calls is a
-//      loop; two is a retry.
-//   4. The same call, failing over and over. Distinct from rule 3 because the
-//      interesting death spiral is not a repeated success — it is an agent
-//      retrying the same broken action and being refused each time.
-//
-// Followed by one weak rule, kept last and given generous thresholds because it
-// cannot distinguish thinking from wedging: a session that reports itself
-// running while nothing has settled.
-//
-// Every rule reports an **observation**, never a verdict. "shell running 8m41s"
-// is a fact. "stuck" is a guess, and a ten-minute MSVC build is not a hang. A
-// caution light that cries wolf is worse than no caution light.
 
-/** Flight Deck's rail has one line for this, so only the worst is ever drawn. */
 type CautionSeverity = "watch" | "caution";
 
 type CautionKind = "hung-tool" | "hung-shell" | "repeat-loop" | "failure-loop" | "silent-turn";
@@ -40,7 +9,6 @@ export interface CautionThresholds {
   readonly turnWatchMs: number;
   readonly turnCautionMs: number;
   readonly repeatThreshold: number;
-  /** How slow a tool may legitimately be before it is worth mentioning. */
   readonly exemptTools: readonly string[];
 }
 
@@ -48,34 +16,22 @@ export interface Caution {
   readonly kind: CautionKind;
   readonly severity: CautionSeverity;
   readonly tool?: string;
-  /** `running` (executing) or `streaming` (the model is still writing the call). */
   readonly status?: string;
   readonly elapsedMs?: number;
   readonly repeats?: number;
-  /** Stable identity, so a toast fires once per distinct problem. */
   readonly key: string;
 }
 
 interface CautionInput {
-  /** The snapshot's tool parts, oldest first. */
   readonly parts: readonly unknown[];
-  /** Running shells from `context.data.shell`, when the host exposes them. */
   readonly shells?: readonly unknown[];
   readonly now: number;
   readonly sessionRunning: boolean;
-  /**
-   * True only while a turn is genuinely open: the newest message is a user
-   * message, or the newest assistant message has no `time.completed`. A stale
-   * host `running` flag with a closed turn must not drive the silent clock.
-   */
   readonly openTurn?: boolean;
   readonly lastMessageAt?: number;
   readonly thresholds: CautionThresholds;
 }
 
-// ---------------------------------------------------------------------------
-// Reading the host's shapes
-// ---------------------------------------------------------------------------
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -93,19 +49,16 @@ function asText(value: unknown): string | undefined {
   return text.length === 0 ? undefined : text;
 }
 
-/** Statuses that mean a tool has stopped. Anything else counts as live. */
 export const SETTLED_TOOL = new Set(["completed", "error", "aborted", "cancelled"]);
 
 interface ToolCall {
   readonly name: string;
   readonly status: string;
-  /** Canonical form of the input, for comparing one call with the next. */
   readonly inputKey: string;
   readonly startedAt?: number;
   readonly settledAt?: number;
 }
 
-/** One message part, or `undefined` for anything that is not a tool call. */
 export function readToolCall(value: unknown): ToolCall | undefined {
   const part = asRecord(value);
   if (part === undefined || part["type"] !== "tool") return undefined;
@@ -134,7 +87,6 @@ export function toolCalls(parts: readonly unknown[]): ToolCall[] {
   return calls;
 }
 
-/** Key order must not decide whether two identical inputs look identical. */
 export function stableKey(value: unknown): string {
   if (value === undefined) return "";
   try {
@@ -153,19 +105,9 @@ function sortValue(value: unknown): unknown {
   return sorted;
 }
 
-// ---------------------------------------------------------------------------
-// The rules
-// ---------------------------------------------------------------------------
 
 const SEVERITY_ORDER: Record<CautionSeverity, number> = { caution: 0, watch: 1 };
 
-/**
- * Watch or caution, from the elapsed time alone.
- *
- * Callers reach this only after the watch threshold has already been crossed, so
- * there is nothing left to compare against but the escalation. (The watch
- * threshold used to be passed in and ignored, which read as if it mattered.)
- */
 function severityFor(elapsed: number, cautionMs: number): CautionSeverity {
   return elapsed >= cautionMs ? "caution" : "watch";
 }
@@ -187,11 +129,9 @@ export function detectCautions(input: CautionInput): Caution[] {
   const found: Caution[] = [];
   const exempt = (name: string) => thresholds.exemptTools.includes(name);
 
-  // Rule 1 — a tool that has not come back.
   for (let index = calls.length - 1; index >= 0; index -= 1) {
     const call = calls[index];
     if (call === undefined || SETTLED_TOOL.has(call.status) || exempt(call.name)) continue;
-    // No recorded start means no measurable duration; silence beats a guess.
     if (call.startedAt === undefined) continue;
 
     const elapsedMs = now - call.startedAt;
@@ -203,18 +143,11 @@ export function detectCautions(input: CautionInput): Caution[] {
       tool: call.name,
       status: call.status,
       elapsedMs,
-      // Deliberately excludes the status: streaming -> running is progress, and
-      // re-raising the alert for it would be noise.
       key: `hung:${call.name}`,
     });
     break;
   }
 
-  // Rule 2 — a shell the host still reports as running.
-  //
-  // A backgrounded command returns its tool result immediately, so the tool part
-  // above settles while the process keeps going. This is the only signal that
-  // survives that, and it reads the host's own shell record rather than ours.
   for (const raw of shells) {
     const shell = asRecord(raw);
     if (shell === undefined || shell["status"] !== "running") continue;
@@ -224,7 +157,6 @@ export function detectCautions(input: CautionInput): Caution[] {
 
     const elapsedMs = now - startedAt;
     if (elapsedMs < thresholds.toolWatchMs) continue;
-    // Only the long pole matters: twenty backgrounded commands is one problem.
     if (elapsedMs < (found.find((c) => c.kind === "hung-shell")?.elapsedMs ?? 0)) continue;
 
     const command = asText(shell["command"]) ?? "shell";
@@ -242,10 +174,6 @@ export function detectCautions(input: CautionInput): Caution[] {
     else found.push(caution);
   }
 
-  // Rule 3 — the same call, over and over.
-  //
-  // Deliberately excludes a run where every call errored: that is rule 4's
-  // business, and one problem should not be reported as two.
   const threshold = Math.max(2, Math.floor(thresholds.repeatThreshold));
   if (calls.length >= threshold) {
     const tail = calls.slice(-threshold);
@@ -267,16 +195,6 @@ export function detectCautions(input: CautionInput): Caution[] {
     }
   }
 
-  // Rule 4 — the same call failing over and over.
-  //
-  // Measured on real history, the genuine death spiral was not a repeated
-  // success: it was an agent calling the same unavailable tool again and again
-  // and being refused each time. `invalid: unavailable tool 'bash'` repeated is
-  // the shape this catches.
-  //
-  // Identical input is required, the same as rule 3. Three *different* reads
-  // that each failed is a rough patch, not a loop — and a rule loose enough to
-  // fire on that is one that fires on ordinary work.
   if (calls.length >= threshold) {
     const tail = calls.slice(-threshold);
     const first = tail[0];
@@ -299,14 +217,6 @@ export function detectCautions(input: CautionInput): Caution[] {
     }
   }
 
-  // Rule 5 — an OPEN turn that is not moving.
-  //
-  // The host's `running` flag alone is not enough: it goes stale when a turn
-  // closes without the host clearing it, and then the clock runs on an idle
-  // session. The newest message must still be open. A live tool or shell is
-  // progress and rules 1 and 2 own it, so this stays out of their way too —
-  // including an exempt one, because an exempt tool is usually waiting on a
-  // person.
   const hasLiveWork =
     calls.some((call) => !SETTLED_TOOL.has(call.status)) ||
     shells.some((raw) => asRecord(raw)?.["status"] === "running");
@@ -333,29 +243,19 @@ export function detectCautions(input: CautionInput): Caution[] {
   );
 }
 
-/** True when anything in the set is worth interrupting for, not just noting. */
 export function hasSevereCaution(cautions: readonly Caution[]): boolean {
   return cautions.some((caution) => caution.severity === "caution");
 }
 
-/** The rail has one line, so it draws the worst of the set. */
 export function worstCaution(cautions: readonly Caution[]): Caution | undefined {
   return [...cautions].sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])[0];
 }
 
-// ---------------------------------------------------------------------------
-// Wording
-// ---------------------------------------------------------------------------
 
 export const WATCH_GLYPH = "▲";
 export const CAUTION_GLYPH = "●";
 const CLEAR_GLYPH = "○";
 
-/**
- * Glyph overrides, for terminals that render the defaults badly.
- *
- * Structural, like `LayoutHint`, so this module stays free of imports.
- */
 interface GlyphHint {
   readonly watch?: string;
   readonly caution?: string;
@@ -367,14 +267,10 @@ export function glyphFor(caution: Caution | undefined, glyphs: GlyphHint = {}): 
   return caution.severity === "caution" ? (glyphs.caution ?? CAUTION_GLYPH) : (glyphs.watch ?? WATCH_GLYPH);
 }
 
-/** Everything after the mark: what was seen, with no severity and no colour. */
 function cautionBody(caution: Caution): string {
   const elapsed = caution.elapsedMs === undefined ? "" : ` ${formatElapsed(caution.elapsedMs)}`;
   switch (caution.kind) {
     case "hung-tool": {
-      // `streaming` means the model is still writing the call's arguments, which
-      // is a different situation from a tool that is executing and has not
-      // returned. Calling both "running" would be a small lie.
       const phase = caution.status === "streaming" ? "streaming" : "running";
       return `${caution.tool ?? "tool"} ${phase}${elapsed}`;
     }
@@ -391,16 +287,8 @@ function cautionBody(caution: Caution): string {
   }
 }
 
-/**
- * The annunciator's mark: its one-cell glyph, the theme role its severity draws
- * in, and the exact row text (`cautionText`'s value).
- *
- * The tone is structural on purpose, like `GlyphHint`: this module stays free
- * of imports, and the caller maps the role onto a theme colour.
- */
 export interface CautionMark {
   readonly glyph: string;
-  /** `error` for a caution, `warning` for a watch — the rail's own roles. */
   readonly tone: "warning" | "error";
   readonly text: string;
 }
@@ -414,12 +302,10 @@ export function cautionMark(caution: Caution, glyphs: GlyphHint = {}): CautionMa
   };
 }
 
-/** The short value beside the label. Says what was seen, not what it means. */
 export function cautionText(caution: Caution, glyphs: GlyphHint = {}): string {
   return cautionMark(caution, glyphs).text;
 }
 
-/** The longer sentence, used for the toast. States the observation, then the readings. */
 export function cautionDetail(caution: Caution): string {
   const elapsed = caution.elapsedMs === undefined ? "a while" : formatElapsed(caution.elapsedMs);
   const tool = caution.tool ?? "a tool";
@@ -442,7 +328,6 @@ export function cautionDetail(caution: Caution): string {
   }
 }
 
-/** `45s`, `14m07s`, `2h14m37s`. Seconds always show, so the text ticks every second. */
 export function formatElapsed(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1_000));
   const seconds = total % 60;

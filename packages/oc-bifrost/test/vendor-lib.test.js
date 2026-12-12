@@ -11,13 +11,6 @@ import {
   validateVendorFile,
 } from "../scripts/vendor-lib.mjs"
 
-/**
- * Vendor tooling tests — all offline.
- *
- * The updater writes bytes it downloaded, so these pure helpers are the last
- * line of defence: a bad hash, a wrong-file gate, or a guessed pin rewrite would
- * corrupt the repo. Each is proven here without touching the network.
- */
 
 test("gitBlobSha: matches git's canonical blob hash", () => {
   assert.equal(gitBlobSha("test content\n"), "d670460b4b4aece5915caf5c68d12f560a9fe3e4")

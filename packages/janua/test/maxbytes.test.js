@@ -1,10 +1,3 @@
-// maxBytes is a contract: a read may exceed it only by the bytes needed to
-// finish the one character or escape sequence that straddles its end.
-//
-// A ConPTY opens every session with escape-only chunks, so the first read of
-// every session used to hit the widen-to-the-end path and hand back the whole
-// buffered output. These tests pin the bound with a child that writes a
-// terminal-shaped preamble itself, so they do not depend on ConPTY timing.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,9 +5,6 @@ import { SessionManager } from '../lib/sessions.js';
 
 const EMOJI = String.fromCharCode(55357, 56832);
 const MODE_ESCAPES = '\u001b[?9001h\u001b[?1004h';
-// The documented allowance (MAX_SEQUENCE_OVERAGE_BYTES in lib/sessions.js) is
-// 64 KiB for a pathological sequence; these streams only need a few bytes, so
-// a tight slack is what proves the reply did not widen to the ring.
 const SMALL_SLACK = 16;
 
 function writeAndExit(payload) {
@@ -45,7 +35,6 @@ test('a small maxBytes stays bounded when the session opens with escape sequence
     assert.equal(first.data, EMOJI, 'one emoji, and no escape byte in the stripped reply');
     assert.ok(first.cursor > 0, 'the cursor must move past the consumed escapes');
 
-    // The next read returns exactly what its window holds, cursor included.
     const next = await manager.read(sessionId, {
       cursor: first.cursor,
       maxBytes: 1,
@@ -102,8 +91,6 @@ test('a long OSC title that straddles the window is held back whole and never le
   const [command, args] = writeAndHold(MODE_ESCAPES + `PRE${osc}${posts}`);
   const { sessionId } = manager.spawn({ command, args, description: 'a long window title between two visible markers' });
 
-  // ConPTY may re-emit a window-title sequence out of line, so the byte the
-  // title starts at is found from a raw read rather than assumed.
   let raw = '';
   let rawCursor = 0;
   const rawDeadline = Date.now() + 5000;
@@ -139,8 +126,6 @@ test('a long OSC title that straddles the window is held back whole and never le
 
   assert.equal(collected, expected, 'the visible stream must reassemble around the held-back title');
 
-  // The title run itself: a read starting on its first byte decodes it whole,
-  // skips it, and moves the cursor past it without returning the title.
   const over = await manager.read(sessionId, { cursor: oscIndex, maxBytes: 7, waitMs: 1000 });
   assert.ok(over.cursor > oscIndex, 'the read at the title must advance past it');
   assert.ok(!over.data.includes('TITLE-MARKER'), 'the title must never leak as text');

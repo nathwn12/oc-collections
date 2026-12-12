@@ -1,11 +1,4 @@
 'use strict';
-// Orphan-child proof: terminate the shim only, assert the stub upstream
-// dies with it and the shim exits promptly (existing convention: code 1).
-//
-// Delivery: POSIX sends a real SIGTERM to the shim pid. On win32 an external
-// kill is TerminateProcess and cannot reach JS signal handlers (verified
-// empirically on node v26: handler marker never written for SIGTERM/SIGINT),
-// so win32 emits the signal inside the shim via a --require preload.
 
 const assert = require('node:assert/strict');
 const { spawn, spawnSync } = require('node:child_process');

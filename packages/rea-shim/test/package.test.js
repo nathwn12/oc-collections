@@ -1,9 +1,4 @@
 'use strict';
-//
-// Manifest guard: the restored shim is a builtins-only launcher. It ships no
-// upstream code, no install hook and no third-party dependency; the official
-// pinned rea-agents is resolved by npx at run time.
-//
 
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');

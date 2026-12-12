@@ -1,8 +1,3 @@
-/**
- * Hermetic tests for the standalone evolve engine. Every I/O seam is injected:
- * no network, no real config dir, no CLI, no doctor script. Files live only in
- * temp dirs under os.tmpdir and are removed after each test.
- */
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -172,9 +167,6 @@ test('re-running a skill keeps one allow entry under force', async (t) => {
   assert.equal(allowCount(h, 'new-thing'), 1, 'no duplicate allow');
 });
 
-// A real config leads with non-skill rules, so the root object is not itself a
-// skill allow. The nested permission entries must be found by walking objects,
-// or a forced rerun appends a second allow for the same id.
 test('forced rerun on a nested config keeps one allow and identical files', async (t) => {
   const h = harness(t);
   const realistic = [

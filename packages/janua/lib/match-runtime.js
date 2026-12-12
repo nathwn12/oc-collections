@@ -1,11 +1,6 @@
-// One bounded regex evaluator shared by a SessionManager. Every match runs in
-// a worker thread with a hard time box; a timeout terminates the worker and
-// reports no-match, so a catastrophic pattern can never hold the event loop.
 import { Worker } from 'node:worker_threads';
 
 export const DEFAULT_MATCH_TIMEOUT_MS = 250;
-// Degraded mode only. The worker handles the full bounded slice; the sync path
-// keeps its own ceiling so a missing worker cannot hand it a megabyte.
 const MAX_SYNC_MATCH_CHARS = 8192;
 
 function warn(message) {
@@ -16,16 +11,11 @@ function defaultWorkerFactory() {
   return new Worker(new URL('./match-worker.js', import.meta.url), { type: 'module' });
 }
 
-// A match may span two slices, so each slice keeps the tail of the one before
-// it. The pattern source is at most 200 chars, so this tail bounds the context
-// that any slice needs.
 export function overlapTail(text, keepChars) {
   if (keepChars <= 0 || text.length <= keepChars) return text;
   return text.slice(-keepChars);
 }
 
-// A nested quantifier over a group, such as (a+)+$, can expand exponentially.
-// The worker contains that cost; the sync fallback refuses it outright.
 export function isUnsafePattern(source) {
   return /\([^)]*[+*][^)]*\)\s*[+*{]/.test(source);
 }
@@ -46,8 +36,6 @@ export class MatchRuntime {
     this.#timeoutMs = options.timeoutMs ?? DEFAULT_MATCH_TIMEOUT_MS;
   }
 
-  // One job at a time: a timeout can then settle every in-flight job before
-  // the worker is replaced, with no stale reply reaching a later caller.
   test(source, text) {
     const job = this.#chain.then(() => this.#job(source, text));
     this.#chain = job.catch(() => false);
@@ -92,7 +80,6 @@ export class MatchRuntime {
     try {
       void worker.terminate().catch(() => {});
     } catch {
-      // already gone
     }
   }
 
@@ -117,8 +104,6 @@ export class MatchRuntime {
       this.#dropWorker();
     });
     worker.on('exit', () => {
-      // A deliberate terminate clears #worker first; any other exit kills the
-      // worker for good, so later jobs take the sync path.
       if (this.#worker !== worker) return;
       this.#fallback('worker exited');
       this.#settleAll(false);

@@ -7,13 +7,6 @@ import { spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import { sha256Hex } from "../scripts/vendor-lib.mjs"
 
-/**
- * Updater integration tests — all offline.
- *
- * These drive the real CLI with `--from-file`, which is the offline path and
- * must never touch the network. The point is the safety contract: a dry run and
- * every refusal leave the working tree byte-identical.
- */
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url))
 const CLI = path.join(ROOT, "scripts", "vendor-update.mjs")
@@ -76,7 +69,6 @@ test("vendor-update: an unexpected layout fails loudly and writes nothing", () =
     fs.copyFileSync(path.join(ROOT, "vendor", "rtk.ts"), path.join(dir, "vendor", "rtk.ts"))
     fs.copyFileSync(path.join(ROOT, "vendor", "README.md"), path.join(dir, "vendor", "README.md"))
     fs.copyFileSync(path.join(ROOT, "vendor", "rtk.meta.json"), path.join(dir, "vendor", "rtk.meta.json"))
-    // A preset file with no rtk version line, at all.
     fs.writeFileSync(path.join(dir, "src", "preset.ts"), "export const PRESETS = {}\n")
 
     const before = fs.readFileSync(path.join(dir, "vendor", "rtk.ts"))

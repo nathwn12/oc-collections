@@ -1,9 +1,3 @@
-/**
- * Shared helpers for the oc-harness-setup CLI test shards (node:test + node:assert only).
- * Extracted verbatim from test/cli.test.js: constants, runCli, the JSONC
- * strippers, doctor fixtures, walkFiles, the fake opencode shim, and the
- * /goal fixture builders. No test lives here.
- */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -17,8 +11,6 @@ export const WIN_SKIP = WINDOWS ? false : 'non-Windows OS — this starter ships
 
 export const PKG_ROOT = path.resolve(import.meta.dirname, '..');
 export const CLI = path.join(PKG_ROOT, 'bin', 'cli.js');
-// Derived, never typed: a patch bump used to leave this literal behind and
-// fail the suite on every release for no product reason.
 export const EXPECTED_VERSION = JSON.parse(readFileSync(path.join(PKG_ROOT, 'package.json'), 'utf8')).version;
 export const EXPECTED_AGENTS = [
   'code-agent', 'git-agent', 'harness-agent', 'host-agent', 'memory-agent',
@@ -41,8 +33,6 @@ export function stripLineComments(text) {
   return text.split('\n').filter((l) => !l.trimStart().startsWith('//')).join('\n');
 }
 
-/* JSONC parse helper for reading the package's own opencode.jsonc in tests:
- * string-aware // and block comment stripping, then trailing-comma drops. */
 export function stripJsonComments(text) {
   let out = '';
   let inStr = false;
@@ -101,10 +91,6 @@ export function parseJsoncForTest(text) {
   return JSON.parse(dropTrailingCommas(stripJsonComments(text)));
 }
 
-// Minimal config dir satisfying the doctor's Law 1: opencode.jsonc (given),
-// AGENTS.md, .gitignore, dirs agents/ commands/ skills/ reference/,
-// state/lessons.md + state/template.md (fixed key order), plus one valid
-// agent, command, and skill so the frontmatter laws have something to grade.
 export function makeDoctorFixture(base, configObject) {
   const cfg = path.join(base, 'cfg');
   for (const d of ['agents', 'commands', 'skills', 'reference', 'state', 'scripts']) {
@@ -131,8 +117,6 @@ export function makeDoctorFixture(base, configObject) {
     path.join(cfg, 'skills', 'x', 'SKILL.md'),
     ['---', 'name: x', 'description: test skill', '---', '# x', ''].join('\n')
   );
-  // The REAL script copied from the package, so the fixture grades exactly
-  // what setup installs.
   writeFileSync(
     path.join(cfg, 'scripts', 'harness-doctor.mjs'),
     readFileSync(path.join(PKG_ROOT, 'scripts', 'harness-doctor.mjs'), 'utf8')
@@ -185,17 +169,13 @@ else { process.stderr.write('fake opencode: unknown args ' + a.join(' ') + '\\n'
   writeFileSync(path.join(binDir, 'opencode.cmd'), `@echo off\r\nnode "%~dp0fake-opencode.mjs" %*\r\n`);
 }
 
-// PATH with every directory holding a REAL opencode removed, so the fake
-// .cmd shim is the only `opencode` the installer can reach. (On Windows a
-// real opencode.exe elsewhere on PATH wins the lookup and even creates the
-// config dir on `debug paths`, breaking hermetic tests.)
 export function fakePath(fakeBin) {
   const dirs = (process.env.PATH || '').split(path.delimiter).filter((d) => {
     if (!d) return false;
     for (const n of ['opencode.exe', 'opencode.cmd', 'opencode']) {
       try {
         if (statSync(path.join(d, n)).isFile()) return false;
-      } catch { /* absent — keep the dir */ }
+      } catch {  }
     }
     return true;
   });
@@ -229,7 +209,6 @@ export function writeGoalPair(cfg, commandText = GOAL_COMMAND_TEXT, skillText = 
   writeFileSync(path.join(cfg, 'skills', 'goal', 'SKILL.md'), skillText);
 }
 
-// The adopter allow that may die ONLY on a `skills/goal/...` retirement.
 export function writeGoalAllowConfig(cfg) {
   mkdirSync(cfg, { recursive: true });
   writeFileSync(
@@ -258,18 +237,11 @@ export const allowsOf = (cfg) => (JSON.parse(stripLineComments(readFileSync(path
   .map((p) => p.resource);
 export const legacyArchivedAt = (cfg, ...parts) => path.join(cfg, 'state', 'archive', 'legacy-0.3.x', ...parts);
 
-// Adopter rules beyond the single goal allow: the merge's prune is asked about
-// every user rule, so the fixture writes whatever permission list a row needs.
 export function writeConfigRules(cfg, permissions) {
   mkdirSync(cfg, { recursive: true });
   writeFileSync(path.join(cfg, 'opencode.jsonc'), JSON.stringify({ permissions }, null, 2));
 }
 
-// Deterministic, fixture-local filesystem fault. The child CLI loads this CJS
-// shim with --require BEFORE bin/cli.js, and the named fs call refuses exactly
-// one path once per process — no ACLs, no host state, no test seam in the
-// product. The shim lives inside the row's temp base, so rmSync(base) removes
-// it, and every other path in the run reads normally.
 export function writeFsFaultInjector(base, { op, target }) {
   const file = path.join(base, 'fs-fault.cjs');
   writeFileSync(file, [
@@ -295,9 +267,6 @@ export function writeFsFaultInjector(base, { op, target }) {
   };
 }
 
-// Reader for the installer's tiny state/setup-state.yaml dialect. Deliberately
-// line-based: the product writes this shape with stdlib only, so the test reads
-// the same shape without pulling in a YAML dependency.
 export function readStageState(cfg) {
   const text = readFileSync(path.join(cfg, 'state', 'setup-state.yaml'), 'utf8');
   const stages = [];

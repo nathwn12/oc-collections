@@ -1,20 +1,5 @@
 #!/usr/bin/env node
 'use strict';
-//
-// rea-shim: thin, builtins-only MCP launcher for morluto/rea.
-//
-// It ships no upstream code and performs no install of its own. At run time it
-// resolves the official pinned rea-agents release with npx and hands stdio to
-// the child:
-//   Windows: cmd.exe /d /c npx -y rea-agents@7.1.0 mcp
-//   POSIX:   npx -y rea-agents@7.1.0 mcp
-// The child owns stdout, which carries JSON-RPC frames only. Every shim
-// diagnostic goes to stderr, and the child's exit status is forwarded. Native
-// analysis providers (Ghidra, Hopper, IDA, Kuna) are upstream's own concern;
-// no Ghidra/JDK discovery, env injection or bootstrap lives here.
-// --doctor is read-only. Pin verified against the npm registry and the
-// mcp.json shipped by morluto/rea.
-//
 
 const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
@@ -55,8 +40,6 @@ function childDescriptor(env = process.env) {
 }
 
 function displayCommand(descriptor) {
-  // Stable, truthful label: the basename of the resolved command. The full
-  // resolved path is printed by --doctor and by a start failure.
   return process.platform === 'win32' ? path.basename(descriptor.command) : descriptor.command;
 }
 

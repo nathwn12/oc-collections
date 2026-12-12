@@ -1,26 +1,4 @@
 #!/usr/bin/env node
-/**
- * vendor-update — refresh the vendored rtk plugin and its recorded provenance.
- *
- * Usage:
- *   node scripts/vendor-update.mjs [--ref <tag>] [--from-file <path>]
- *                                  [--expect-sha256 <hex>] [--expect-blob <sha1>]
- *                                  [--dry-run] [--skip-tests]
- *
- * This is the *manual* update path. It deliberately does not run at install or
- * plugin load time: fetching and executing remote code automatically would
- * break the recorded provenance (sha256 / git blob / license) that makes the
- * vendored copy auditable. A human runs it, it VERIFIES the bytes against an
- * independent third party, it updates every copy of the pin, and it runs the
- * test suite before declaring success.
- *
- * Verification, not a content sniff:
- *   - network path: our computed git blob must equal GitHub's own recorded blob
- *     id for the file at that ref (the contents API's `sha`).
- *   - offline path (`--from-file`): the caller must supply an independently
- *     obtained digest via `--expect-sha256` or `--expect-blob`. A real run
- *     refuses to write without one.
- */
 import fs from "node:fs"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
@@ -75,16 +53,12 @@ function parseArgs(argv) {
   return opts
 }
 
-/** The version currently pinned in src/preset.ts, read offline. */
 function currentPin() {
   let source
   try {
     source = fs.readFileSync(PATHS.preset, "utf8")
   } catch (error) {
     if (error.code === "ENOENT") {
-      // The published package ships `dist/`, not `src/`, so this script cannot
-      // rewrite the pin from inside `node_modules`. The copy that ships is there
-      // for auditability; say that instead of surfacing a bare ENOENT.
       const installed = ROOT.includes(`${path.sep}node_modules${path.sep}`)
       fail(
         `${installed ? "this is an INSTALLED copy" : "this is not a source checkout"} ` +
@@ -102,7 +76,6 @@ function currentPin() {
   return matches[0][1]
 }
 
-/** Resolve the latest upstream release tag. Throws on any failure. */
 async function latestReleaseTag() {
   const response = await fetch(`https://api.github.com/repos/${UPSTREAM}/releases/latest`, {
     headers: { accept: "application/vnd.github+json", "user-agent": USER_AGENT },
@@ -115,7 +88,6 @@ async function latestReleaseTag() {
   return tag
 }
 
-/** GitHub's own recorded git blob id for the file at `ref`. Throws on failure. */
 async function upstreamBlobSha(ref) {
   const url = `https://api.github.com/repos/${UPSTREAM}/contents/${UPSTREAM_PATH}?ref=${encodeURIComponent(ref)}`
   const response = await fetch(url, {
@@ -139,7 +111,6 @@ async function download(ref) {
   return response.text()
 }
 
-/** Replace the provenance table in vendor/README.md, found by its header row. */
 function replaceTable(readme, table) {
   const lines = readme.split("\n")
   const start = lines.findIndex((line) => line.trim() === "| Field | Value |")
@@ -160,8 +131,6 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2))
   const fromFile = opts.fromFile !== undefined
 
-  // Ref resolution. Offline when reading a local file; otherwise ask upstream —
-  // and if that fails, abort loudly rather than silently falling back to main.
   let ref = opts.ref
   if (!ref) {
     if (fromFile) {
@@ -196,7 +165,6 @@ async function main() {
     }
   }
 
-  // Secondary sanity check only — see validateVendorFile's own docs.
   const sanity = validateVendorFile(content)
   if (!sanity.ok) fail(`refusing to vendor the candidate: ${sanity.reason}`)
 
@@ -204,7 +172,6 @@ async function main() {
   const sha256 = sha256Hex(content)
   const gitBlob = gitBlobSha(content)
 
-  // The real gate: match an independent record of the bytes.
   if (fromFile) {
     if (!opts.expectSha256 && !opts.expectBlob) {
       if (!opts.dryRun) {
@@ -251,8 +218,6 @@ async function main() {
     updatedAt: new Date().toISOString(),
   }
 
-  // Prepare every write before touching disk, so a surprise layout (a missing
-  // file, no rtk version line, multiple matches) fails with nothing written.
   let writes
   try {
     const metaJson = `${JSON.stringify(meta, null, 2)}\n`

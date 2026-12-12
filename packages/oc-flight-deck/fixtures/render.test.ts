@@ -6,23 +6,15 @@ import { testRender } from "@opentui/solid";
 import flightDeck from "../src/tui/index.js";
 import { copyFeedback } from "../src/tui/clipboard.js";
 
-// The render tests mount the real JSX, so the copy path reaches the real host
-// clipboard unless it is stood in for. This seam replaces ONLY the host
-// clipboard module (never all of `@opentui/core`, which the headless renderer
-// itself needs) with a controllable fake. Each click test sets the behaviour it
-// needs; the default keeps the fake harmless.
 type HostWrite = (text: string) => Promise<{ status: string }>;
 let hostWrite: HostWrite = async () => ({ status: "written" });
 
-// The floor mark a history-bounded `cost` figure carries, built from its code
-// point so this file stays ASCII.
 const FLOOR = String.fromCharCode(0x2265);
 
 mock.module("../src/tui/host-clipboard.js", () => ({
   createHostClipboard: () => ({ writeText: (text: string) => hostWrite(text) }),
 }));
 
-/** Set the fake host write for one test, recording what it is asked to copy. */
 function hostReturns(status: string): string[] {
   const writes: string[] = [];
   hostWrite = async (text: string) => {
@@ -32,14 +24,6 @@ function hostReturns(status: string): string[] {
   return writes;
 }
 
-// These tests mount the exact JSX the plugin hands to the host, in a real
-// headless OpenTUI renderer, and read the resulting character frame. That is
-// the only way to prove the slot bodies render — calling them outside a
-// renderer throws "No renderer found".
-//
-// Config is global, so `location.directory` no longer isolates anything. Every
-// test instead points `$XDG_CONFIG_HOME` at a throwaway directory, so the rail
-// never depends on the config file on the machine running the suite.
 
 type Render = (input: { sessionID: string }) => unknown;
 
@@ -48,7 +32,6 @@ interface Claim {
   readonly render: Render;
 }
 
-/** A snapshot shaped exactly like the live `Session.Info` observed from the server. */
 const LIVE_SESSION = {
   id: "ses_test",
   projectID: "proj_a",
@@ -68,7 +51,6 @@ function workspace(): string {
   return directory;
 }
 
-/** The one config file the plugin will read, inside this test's XDG root. */
 function globalConfigFile(): string {
   const directory = join(xdgDirectory!, "opencode");
   mkdirSync(directory, { recursive: true });
@@ -79,12 +61,10 @@ beforeEach(() => {
   savedXdg = process.env.XDG_CONFIG_HOME;
   xdgDirectory = workspace();
   process.env.XDG_CONFIG_HOME = xdgDirectory;
-  // Default the fake host to a verified write; a test that cares overrides it.
   hostWrite = async () => ({ status: "written" });
 });
 
 afterEach(() => {
-  // An unset variable must go back to being unset, never the string "undefined".
   if (savedXdg === undefined) delete process.env.XDG_CONFIG_HOME;
   else process.env.XDG_CONFIG_HOME = savedXdg;
   savedXdg = undefined;
@@ -100,35 +80,14 @@ interface HarnessExtras {
   readonly family?: readonly string[];
   readonly children?: Record<string, unknown>;
   readonly messages?: readonly unknown[];
-  /**
-   * Messages keyed by session id. A subagent runs in its own session, so its
-   * throughput samples live under its own id, not the rendered session's.
-   */
   readonly messagesBySession?: Record<string, readonly unknown[]>;
   readonly models?: readonly unknown[];
-  /**
-   * What `session.list()` returns. Not scoped by the host: that list holds every
-   * session it knows about, across every directory, which is why the `project`
-   * row has to filter it itself.
-   */
   readonly sessions?: readonly unknown[];
-  /**
-   * Family root for a session id. Defaults to "every session is its own root",
-   * which is what a host without `root()` gives you.
-   */
   readonly root?: (id: string) => string;
-  /** Per-session status; omit for the default idle. May throw for one id. */
   readonly status?: (id: string) => string | undefined;
   readonly shells?: readonly unknown[];
-  /** Simulate a host with no shell API at all. */
   readonly omitShell?: boolean;
-  /** Override the message read entirely, e.g. to fail a specific session. */
   readonly messageList?: (id: string) => readonly unknown[];
-  /**
-   * The host renderer. Only the opt-in `ses` row reads it - its click gesture
-   * copies through the renderer's OSC52 boundary - so tests that exercise that
-   * path inject a recording fake here.
-   */
   readonly renderer?: unknown;
 }
 
@@ -138,17 +97,12 @@ function harness(options: unknown, directory: string, session: unknown = undefin
   const claims: Claim[] = [];
   const toasts: string[] = [];
   const counts = { sessionList: 0, modelList: 0 };
-  // Every render gets its own ledger, so a lifetime figure recorded here can
-  // never leak into the machine's real path or into another test.
   const totalsDirectory = mkdtempSync(join(tmpdir(), "flight-deck-render-totals-"));
   created.push(totalsDirectory);
   const mergedOptions = {
     lifetimeTotalsPath: join(totalsDirectory, "totals.json"),
     ...((options ?? {}) as Record<string, unknown>),
   };
-  // The fake host event bus for the realtime tracker: `emit` delivers one
-  // delta event on the host's own clock, so tests inject a stream without
-  // sleeping.
   const deltaHandlers = new Map<string, DeltaHandler[]>();
   const emit = (type: string, sessionID: string, delta: string, at: number) => {
     for (const handler of deltaHandlers.get(type) ?? []) {
@@ -186,8 +140,6 @@ function harness(options: unknown, directory: string, session: unknown = undefin
       },
       session: {
         get: (id: string) => (id === "ses_test" ? session : extras.children?.[id]),
-        // The host's family roll-up: this session plus every child, persisted on
-        // the record, which is what the `total` row reads.
         cost: () => {
           const own = (session as { cost?: number } | undefined)?.cost ?? 0;
           let total = own;
@@ -200,23 +152,15 @@ function harness(options: unknown, directory: string, session: unknown = undefin
           counts.sessionList += 1;
           return extras.sessions ?? [];
         },
-        // An explicit undefined from the knob must survive: `??` would turn it
-        // back into the default idle and hide the "host said nothing" case.
         status: (id: string) =>
           extras.status === undefined ? (session === undefined ? undefined : "idle") : extras.status(id),
         family: () => extras.family ?? [],
-        // Absent by default, so the "host without root()" path is the one every
-        // other test exercises.
         ...(extras.root === undefined ? {} : { root: (id: string) => extras.root!(id) }),
         message: {
           list: (id: string) => {
             if (extras.messageList !== undefined) return extras.messageList(id);
             const explicit = extras.messagesBySession?.[id] ?? extras.messages;
             if (explicit !== undefined) return explicit;
-            // A record with no message fixture stands for a session whose whole
-            // history is the one completed turn the record summarises: the
-            // `cost` row derives the current model's spend from that step, so
-            // the fixtures stay honest without a per-test message list.
             const record = (id === "ses_test" ? session : extras.children?.[id]) as
               | { model?: unknown; cost?: unknown; tokens?: unknown }
               | undefined;
@@ -235,7 +179,6 @@ function harness(options: unknown, directory: string, session: unknown = undefin
         },
         permission: { list: () => [] },
       },
-      // Shell support is optional so its absence can be pinned as well.
       ...(extras.omitShell === true ? {} : { shell: { list: () => extras.shells ?? [] } }),
     },
     ui: {
@@ -277,29 +220,21 @@ function railClaims(claims: Claim[]) {
 test("renders the live rail with no configuration at all", async () => {
   const { context, claims, toasts } = harness(undefined, workspace(), LIVE_SESSION);
   flightDeck.setup(context);
-  // The whole point: zero configuration, real numbers.
   expect(toasts).toEqual([]);
 
   const { sidebar, sidebarFooter, footer } = railClaims(claims);
   expect(sidebar).toBeDefined();
-  // The sidebar footer slot is opt-in since 0.8.1: the empty default
-  // registers nothing. The prompt footer is opt-in too, so a default setup
-  // claims neither footer slot.
   expect(sidebarFooter).toBeUndefined();
   expect(footer).toBeUndefined();
 
   const frame = await frameOf(sidebar!.render, 40, 20);
-  // Branding is opt-in since 0.8.1: nothing renders below the live rows.
   expect(frame).not.toContain("FLIGHT DECK");
   expect(frame).toContain("orchestrator");
   expect(frame).toContain("deepseek-v4.1-flash · high");
-  // A real default row, not the branch: `branch` is off the shipped rail now,
-  // so the VCS call is only made when a config file asks for it.
   expect(frame).toContain("○ idle");
   expect(frame).toContain("$0.191");
   expect(frame).toContain("518k in · 76k out");
   expect(frame).toContain("29.2M read");
-  // The old placeholder text must be gone for good.
   expect(frame).not.toContain("visual rail");
   expect(frame).not.toContain("cosmetic build");
 });
@@ -312,8 +247,6 @@ test("renders the opt-in branding pair when sidebar.footer.lines is set", async 
   );
   flightDeck.setup(context);
 
-  // The documented opt-in: the pair in `sidebar.footer.lines` claims the
-  // sidebar footer slot and renders both lines — proving the re-enable path.
   const { sidebarFooter } = railClaims(claims);
   expect(sidebarFooter).toBeDefined();
   const footerFrame = await frameOf(sidebarFooter!.render, 40, 3);
@@ -338,13 +271,9 @@ test("renders the Go usage panel in the footer slot when sidebar.footer.go is se
   const { context, claims } = harness({ sidebar: { footer: { go: true } } }, workspace(), LIVE_SESSION);
   flightDeck.setup(context);
 
-  // `sidebar.footer.go` claims the slot on its own: no fixed lines are set.
   const { sidebarFooter } = railClaims(claims);
   expect(sidebarFooter).toBeDefined();
   const frame = await frameOf(sidebarFooter!.render, 40, 3);
-  // This harness has no host memory store, so the bridge never starts and the
-  // panel is the resting placeholder: three labelled lines with no header by
-  // default, never blank.
   expect(frame).not.toContain("OPENCODE GO");
   expect(frame).toContain("rolling");
   expect(frame).toContain("weekly");
@@ -377,7 +306,6 @@ test("draws the fixed footer lines above the Go panel", async () => {
 
   const { sidebarFooter } = railClaims(claims);
   const frame = await frameOf(sidebarFooter!.render, 40, 7);
-  // Fixed lines first, then the panel: one slot, two opt-in surfaces.
   expect(frame).toContain("FLIGHT DECK");
   expect(frame).toContain("rolling");
   expect(frame.indexOf("FLIGHT DECK")).toBeLessThan(frame.indexOf("rolling"));
@@ -396,15 +324,10 @@ test("draws the family total for a childless session, and under a renamed label"
     return frameOf(sidebar!.render, 40, 14);
   };
 
-  // Shipped defaults WITH the `total` row on the rail (it is off the default
-  // row list): `cost` is the session figure, `total` the family figure. With no
-  // subagent run, that family figure IS the session's own cost - the row says so
-  // instead of blanking at `$0.000`.
   const plain = await childless({ sidebar: { rows: ["cost", "total"] } });
   expect(plain).toContain(`cost      ${FLOOR}$0.191`);
   expect(plain).toContain("total     $0.191 · 0 subagents");
 
-  // The owner's rename: only the label column moves, the values do not.
   const renamed = await childless({
     sidebar: { rows: ["cost", "total"] },
     layout: { labels: { cost: "session", total: "lifetime" } },
@@ -412,7 +335,6 @@ test("draws the family total for a childless session, and under a renamed label"
   expect(renamed).toContain(`session   ${FLOOR}$0.191`);
   expect(renamed).toContain("lifetime  $0.191 · 0 subagents");
 
-  // A session with a subagent still sums the family, unchanged by the fix.
   const family = await (async () => {
     const { context, claims } = harness(
       { sidebar: { rows: ["cost", "total"] }, layout: { labels: { cost: "session", total: "lifetime" } } },
@@ -426,8 +348,6 @@ test("draws the family total for a childless session, and under a renamed label"
   })();
   expect(family).toContain("lifetime  $0.211 · 1 subagent");
 
-  // No session record at all: there is no family figure to compute, so the row
-  // is absent and the persist layer's unchanged skeleton draws in its place.
   const empty = await (async () => {
     const { context, claims } = harness({ sidebar: { rows: ["cost", "total"] } }, workspace());
     flightDeck.setup(context);
@@ -451,10 +371,8 @@ test("totals subagent sessions and reads context from the last request", async (
 
   const { sidebar } = railClaims(claims);
   const frame = await frameOf(sidebar!.render, 40, 14);
-  // Parent cost plus the subagent's, not the parent alone.
   expect(frame).toContain("$0.211");
   expect(frame).toContain("1 subagent");
-  // Occupancy is the last request (212 input + 175,744 cache read), not a sum.
   expect(frame).toContain("176k used");
 });
 
@@ -463,8 +381,6 @@ test("draws the context gauge, matching provider as well as model id", async () 
   const { context, claims } = harness(undefined, workspace(), LIVE_SESSION, {
     messages,
     models: [
-      // Same model id, different provider, different window. Matching on id
-      // alone would read this ceiling and show 17%.
       { id: "deepseek-v4.1-flash", providerID: "openrouter", limit: { context: 1048576, output: 384000 } },
       { id: "deepseek-v4.1-flash", providerID: "opencode-go", limit: { context: 1000000, output: 384000 } },
     ],
@@ -473,8 +389,6 @@ test("draws the context gauge, matching provider as well as model id", async () 
 
   const { sidebar } = railClaims(claims);
   const frame = await frameOf(sidebar!.render, 40, 16);
-  // 212 + 175,744 against a 1,000,000 window is ~18%, not the 17% the other
-  // provider's larger window would give. The `~` marks the occupancy proxy.
   expect(frame).toContain("context");
   expect(frame).toContain("██░░░░░░░░ ~18%");
   expect(frame).not.toContain("17%");
@@ -486,16 +400,9 @@ test("keeps the sidebar empty until the host supplies session data", async () =>
 
   const { sidebar, sidebarFooter } = railClaims(claims);
   const frame = await frameOf(sidebar!.render, 40, 4);
-  // Branding is opt-in and the default is empty, so an empty rail is fully empty.
   expect(frame).not.toContain("FLIGHT DECK");
-  // With `persist: false` there are no placeholders: a row appears only once
-  // it has a value.
   expect(frame).not.toContain("agent");
-  // A text row with no data stays absent; a numeric row draws its zero, and
-  // the default row now names that money row `spend`.
   expect(frame).toContain("spend     $0.000");
-  // No footer slot by default: the empty `sidebar.footer.lines` registers
-  // nothing, independent of the rail.
   expect(sidebarFooter).toBeUndefined();
 });
 
@@ -512,8 +419,6 @@ test("renders the text a user configured, alongside the live rows", async () => 
   expect(sidebarFrame).toContain("CUSTOM RAIL");
   expect(sidebarFrame).toContain("orchestrator");
   expect(sidebarFrame).not.toContain("FLIGHT DECK");
-  // An explicit `sidebar.lines` does not turn the footer on: the two lists
-  // are independent, and the footer default is empty.
   expect(sidebarFooter).toBeUndefined();
 
   const footerFrame = await frameOf(footer!.render, 60, 3);
@@ -535,7 +440,6 @@ test("merges the on-disk config file with host options", async () => {
   flightDeck.setup(context);
 
   const { sidebar, footer } = railClaims(claims);
-  // Sidebar comes from the file; footer is overridden by the host.
   expect(await frameOf(sidebar!.render, 40, 16)).toContain("FILE RAIL");
   expect(await frameOf(footer!.render, 60, 3)).toContain("HOST FOOTER");
 });
@@ -574,8 +478,6 @@ test("registers the sidebar slots when just the prompt footer is disabled", asyn
   flightDeck.setup(context);
 
   expect(toasts).toEqual([]);
-  // With the empty footer default, only the sidebar itself is claimed — no
-  // footer slot at all; the prompt footer is opt-in and disabled here.
   expect(claims.map((claim) => claim.path)).toEqual(["sidebar.content"]);
 });
 
@@ -610,19 +512,12 @@ test("warns and keeps rendering when the config file is broken", async () => {
   expect(toasts).toHaveLength(1);
   expect(toasts[0]).toContain("could not be parsed");
 
-  // Still renders the defaults.
   const { sidebar, sidebarFooter, footer } = railClaims(claims);
   expect(await frameOf(sidebar!.render, 40, 20)).toContain("orchestrator");
-  // The fallback also lands on the empty footer default: no slot is claimed.
   expect(sidebarFooter).toBeUndefined();
-  // A broken file falls back to the off-by-default prompt footer, not a guessed one.
   expect(footer).toBeUndefined();
 });
 
-// The status row is the rail's only moving part, so "is anything working" comes
-// from more than the session's own status: a subagent runs in its own session,
-// and a shell command outlives the turn that started it. These pin that
-// derivation through the real slot render rather than through a stub.
 
 test("keeps the glyph turning while a subagent runs, though the parent reads idle", async () => {
   const { context, claims } = harness(undefined, workspace(), LIVE_SESSION, {
@@ -675,25 +570,17 @@ test("reads idle only when nothing anywhere is running", async () => {
 
 test("omits the status row rather than guess when the host will not say", async () => {
   const { context, claims } = harness({ sidebar: { persist: false } }, workspace(), LIVE_SESSION, {
-    // A host with no shell API and no session status: the rail must omit the row
-    // rather than invent "idle". Persistence off, so the zero skeleton stays off
-    // too — with it on, the row would draw its `○ idle` skeleton by design.
     status: () => undefined,
     omitShell: true,
   });
   flightDeck.setup(context);
   const { sidebar } = railClaims(claims);
   const frame = await frameOf(sidebar!.render, 40, 16);
-  // A live default row proves the rail rendered; the branding lives elsewhere.
   expect(frame).toContain("orchestrator");
   expect(frame).not.toContain("idle");
   expect(frame).not.toContain("running");
 });
 
-// `session.list()` is not scoped by the host: it returns every session the host
-// knows about, across every directory. Summing it unfiltered reads as the whole
-// database while the row claims to be this project, so the row filters by the
-// project id itself.
 
 test("sums only the open session's project, not every session the host knows", async () => {
   const { context, claims } = harness({ sidebar: { rows: ["project"] } }, workspace(), LIVE_SESSION, {
@@ -709,9 +596,7 @@ test("sums only the open session's project, not every session the host knows", a
 
   const { sidebar } = railClaims(claims);
   const frame = await frameOf(sidebar!.render, 40, 6);
-  // 0.1913 + 0.5 + 0.25, and the three sessions that carry proj_a.
   expect(frame).toContain("project   $0.941 · 3 sessions");
-  // Another project, and a session with no project id at all, must not leak in.
   expect(frame).not.toContain("$900");
   expect(frame).not.toContain("5 sessions");
 });
@@ -726,8 +611,6 @@ test("falls back to every session when the host reports no project id", async ()
   flightDeck.setup(context);
 
   const { sidebar } = railClaims(claims);
-  // Documented degradation: no project id means no way to scope, so the
-  // unfiltered total is shown rather than an empty row.
   expect(await frameOf(sidebar!.render, 40, 6)).toContain("project   $900.19 · 2 sessions");
 });
 
@@ -746,13 +629,7 @@ test("the spark row renders as many samples as sparkWidth asks for", async () =>
 
   const { sidebar } = railClaims(claims);
   const frame = await frameOf(sidebar!.render, 40, 6);
-  // The newest 16 samples are 5..20, scaled against the largest (20) onto
-  // eight levels (floor(value / 20 * 7)): 5->1, 6-8->2, 9-11->3, 12-14->4,
-  // 15-17->5, 18-19->6, 20->7. Hand-computed, never derived from the SUT.
   const expected = "▂▃▃▃▄▄▄▅▅▅▆▆▆▇▇█";
-  // The whole row, label included: asserting only the shape would also pass if
-  // the row silently fell back to a shorter window, because the tail of the
-  // longer shape is the shorter shape.
   expect(frame).toContain(`spark     ${expected}`);
 });
 
@@ -771,7 +648,6 @@ test("the turns row counts prompts, not every message record", async () => {
 
   const { sidebar } = railClaims(claims);
   const frame = await frameOf(sidebar!.render, 40, 6);
-  // Two user messages. Counting every record would say five.
   expect(frame).toContain("turns     2");
   expect(frame).not.toContain("turns     5");
 });
@@ -787,16 +663,11 @@ test("derives only the rows actually on the rail", async () => {
   const { sidebar } = railClaims(claims);
   const frame = await frameOf(sidebar!.render, 40, 6);
   expect(frame).toContain("orchestrator");
-  // The rows that were not asked for must not cost a walk of the session
-  // database (`project`) or the model catalog (`context`).
   expect(counts.sessionList).toBe(0);
   expect(counts.modelList).toBe(0);
 });
 
 test("a subagent session totals the family root but costs only its own model", async () => {
-  // The host keys `cost()` by the family root: handed a child it answers that
-  // child's own figure. So the roll-up is resolved from `root()`, and `total`
-  // is the whole conversation while `cost` stays this session's own spend.
   const { context, claims } = harness(
     { sidebar: { rows: ["cost", "total"], persist: false } },
     workspace(),
@@ -810,7 +681,6 @@ test("a subagent session totals the family root but costs only its own model", a
 
   const { sidebar } = railClaims(claims);
   const frame = await frameOf(sidebar!.render, 40, 8);
-  // Its own figure first, then the family's from the root's roll-up.
   expect(frame).toContain(`cost      ${FLOOR}$0.191`);
   expect(frame).toContain("$8.19 · 2 subagents");
 });
@@ -829,11 +699,6 @@ test("a subagent total is still summed for the family root", async () => {
 });
 
 test("reads rt as the session's own realtime estimate", async () => {
-  // Scope `session`: the parent's own delta stream divides alone — 100
-  // estimated tokens over a 1 s window — while the subagent's wider stream
-  // stays under its own row. Completed-only turns prove the host stamps but
-  // settle nothing, so the average stays unknown and the realtime figure
-  // asserts alone. The session records' lifetime totals must not leak in.
   const at = Date.now() - 1_000;
   const messagesBySession: Record<string, readonly unknown[]> = {
     ses_test: [
@@ -854,25 +719,15 @@ test("reads rt as the session's own realtime estimate", async () => {
   );
   flightDeck.setup(context);
   const { sidebar } = railClaims(claims);
-  // No deltas yet: nothing streams, so no row (persist: false hides the zero).
   expect(await frameOf(sidebar!.render, 40, 6)).toContain("tps       0 tok/s");
   emit("session.text.delta", "ses_test", "x".repeat(500), at);
   emit("session.text.delta", "ses_child", "x".repeat(5000), at);
   const frame = await frameOf(sidebar!.render, 40, 6);
-  // The parent's own 100 tokens over its 1 s window. Folding the child's
-  // stream in would pace 1100 tokens over the same wall clock instead.
   expect(frame).toContain("tps       100 tok/s");
   expect(frame).not.toContain("1100 tok/s");
 });
 
 test("reads the settled-turn average when explicitly selected", async () => {
-  // The shipped default (`sidebar.tps.display` absent means `"avg"`): the
-  // numerator sums generation tokens over settled turns in the family scope,
-  // and the denominator is the union of their streaming spans — concurrent
-  // decoders share wall clock, so overlaps merge instead of adding. The
-  // root's own turn is frozen; only the child's advances. Settled turns
-  // divide on the first poll, so the row draws immediately — no baselines to
-  // set, and no second poll to wait for. Two polls through the real panel.
   const now = Date.now();
   const messagesBySession: Record<string, readonly unknown[]> = {
     ses_test: [
@@ -897,27 +752,17 @@ test("reads the settled-turn average when explicitly selected", async () => {
   );
   flightDeck.setup(context);
   const { sidebar } = railClaims(claims);
-  // 1,400 generation tokens (the root's 1,100 plus the child's 300) over the
-  // 5 s union of their settled spans: 280 tok/s on the first poll. The
-  // session records' lifetime totals (60,000 over 600 s = 100) must not leak in.
   expect(await frameOf(sidebar!.render, 40, 6)).toContain("tps       280 tok/s");
-  // Past the reader's 1 s cache, so the second render re-derives.
   await Bun.sleep(1_100);
   messagesBySession.ses_child = [
     { type: "assistant", time: { created: now - 60_000, streamed: now - 54_000 }, tokens: { output: 1300 } },
   ];
   const frame = await frameOf(sidebar!.render, 40, 6);
-  // The child's +1,000 generation tokens over the 1 s wider union: 2,400
-  // over 6 s. A poll-delta figure would read 1000 tok/s here instead; the
-  // average holds the whole scope's mean.
   expect(frame).toContain("tps       400 tok/s");
   expect(frame).not.toContain("1000 tok/s");
 });
 
 test("draws both figures on one line when the display asks for both", async () => {
-  // `sidebar.tps.display: "both"`: a fresh 100-token delta a second ago
-  // draws the realtime half immediately, while the settled 1,100 tokens over
-  // 2 s draw the 550 average — one line carrying both, `100 rt · 550 avg`.
   const now = Date.now();
   const { context, claims, emit } = harness(
     { sidebar: { rows: ["tps"], persist: false, tps: { display: "both" } } },
@@ -940,9 +785,6 @@ test("draws both figures on one line when the display asks for both", async () =
 });
 
 test("both mode degrades to hiding when nothing settled and nothing generates", async () => {
-  // An in-flight turn only: no `streamed` rung, so the average is unknown —
-  // and no delta streamed, so the realtime half is zero. Without either
-  // figure there is no row, which persist: false keeps hidden.
   const now = Date.now();
   const { context, claims } = harness(
     { sidebar: { rows: ["tps"], persist: false, tps: { display: "both" } } },
@@ -955,15 +797,11 @@ test("both mode degrades to hiding when nothing settled and nothing generates", 
   flightDeck.setup(context);
   const { sidebar } = railClaims(claims);
   const frame = await frameOf(sidebar!.render, 40, 6);
-  // Both halves still draw, as zeros, with no ttft segment.
   expect(frame).toContain("tps       0 rt · 0 avg");
   expect(frame).not.toContain("ttft");
 });
 
 test("the average excludes the in-flight turn's tokens and time together", async () => {
-  // A settled 1,100 tokens over 2 s beside a turn still decoding with 5,000
-  // fresh output tokens: the mean stays 550. Counting the open turn would
-  // fold its tokens over its open span and read past 2,400.
   const now = Date.now();
   const { context, claims } = harness(
     { sidebar: { rows: ["tps"], persist: false, tps: { display: "avg" } } },
@@ -988,10 +826,6 @@ test("the average excludes the in-flight turn's tokens and time together", async
 });
 
 test('scope "session" hides the row while only a child streams', async () => {
-  // Same host state — the root frozen, the child streaming — but
-  // `sidebar.tps.scope: "session"` paces the root alone: its own stream is
-  // silent and nothing settled, so rt is 0 and the average unknown, which
-  // persist: false hides rather than serving the family's rate.
   const now = Date.now();
   const messagesBySession: Record<string, readonly unknown[]> = {
     ses_test: [
@@ -1014,7 +848,6 @@ test('scope "session" hides the row while only a child streams', async () => {
   const sessionSidebar = railClaims(sessionHarness.claims).sidebar;
   sessionHarness.emit("session.text.delta", "ses_child", "x".repeat(500), Date.now() - 1_000);
   expect(await frameOf(sessionSidebar!.render, 40, 6)).toContain("tps       0 tok/s");
-  // Family scope on the same streams paces the child.
   const familyHarness = harness(
     { sidebar: { rows: ["tps"], persist: false, tps: { display: "rt" } } },
     workspace(),
@@ -1030,17 +863,8 @@ test('scope "session" hides the row while only a child streams', async () => {
   expect(await frameOf(familySidebar!.render, 40, 6)).toContain("tps       100 tok/s");
 });
 
-// The tps row is selected by host CAPABILITY - are assistant messages stamped? -
-// and never by the momentary state of the session. A stamped host divides the
-// settled-turn average over the union of the turns' own spans, so idle between
-// turns is never billed; the realtime estimate beside it comes from delta
-// events and reads zero while nothing streams.
 
 test("reads the session's own delta stream, not the family's or the lifetime record", async () => {
-  // Scope `session`: only the rendered session's deltas divide — 100
-  // estimated tokens over a 1 s window. The subagent's wider stream and the
-  // session record's lifetime figure (30,000 / 600 s = 50 tok/s) must not
-  // leak in. Completed-only turns prove the host stamps but settle nothing.
   const at = Date.now() - 1_000;
   const messagesBySession: Record<string, readonly unknown[]> = {
     ses_test: [
@@ -1054,8 +878,6 @@ test("reads the session's own delta stream, not the family's or the lifetime rec
   const { context, claims, emit } = harness(
     { sidebar: { rows: ["tps"], persist: false, tps: { scope: "session", display: "rt" } } },
     workspace(),
-    // A lifetime figure of 30,000 / 600 s = 50 tok/s: a different metric, so
-    // it must not be what is drawn.
     { time: { created: at - 600_000 }, tokens: { output: 30_000 } },
     {
       family: ["ses_test", "ses_child"],
@@ -1073,9 +895,6 @@ test("reads the session's own delta stream, not the family's or the lifetime rec
 });
 
 test("reads zero when the stream goes stale instead of holding the figure", async () => {
-  // A delta from ten seconds ago is pruned from the window: nothing fresh
-  // streams, so the row reads zero rather than holding a rate. A fresh delta
-  // then paints immediately — recovery needs no second poll.
   const now = Date.now();
   const messages = [
     { type: "assistant", time: { created: now - 120_000, completed: now - 118_000 }, tokens: { output: 500 } },
@@ -1095,14 +914,6 @@ test("reads zero when the stream goes stale instead of holding the figure", asyn
 });
 
 test("simultaneous bursts accumulate over their shared coverage", async () => {
-  // Two deltas on the same instant are additive: 200 estimated tokens over
-  // the one shared second, not two separate figures. Deltas only ever add —
-  // there is no backwards counter to rebaseline.
-  // Frozen clock: two samples share one stamp, so the reader's coverage is
-  // the unclamped tail `now - last.at`. On a live clock that tail is
-  // 1000+δ ms (render overhead after the emits), and δ > ~2.5 ms rounds
-  // 200/(1+δ) down to 199. Freezing `Date.now()` pins the tail at exactly
-  // 1000 ms, so the exact "200 tok/s" string stays deterministic under load.
   setSystemTime(new Date(Date.now()));
   try {
     const now = Date.now();
@@ -1127,22 +938,14 @@ test("simultaneous bursts accumulate over their shared coverage", async () => {
 });
 
 test("the average ends a turn at streamed while the realtime figure needs no stamps", async () => {
-  // The average divides settled work only: 60 tokens over the 2 s the first
-  // turn streamed. The second turn's advancing `completed` never enters the
-  // average — only `streamed` ends decoding — and the realtime figure,
-  // drawn from delta events, never consults these stamps at all.
   const now = Date.now();
   const messagesBySession: Record<string, readonly unknown[]> = {
     ses_test: [
-      // Both rungs present: `streamed` decides the end, `completed` does not.
-      // 60 tokens over the 2 s the provider streamed.
       {
         type: "assistant",
         time: { created: now - 60_000, streamed: now - 58_000, completed: now - 55_000 },
         tokens: { output: 60 },
       },
-      // No `streamed`: the tools-settling turn never enters the average,
-      // however far its `completed` advances.
       { type: "assistant", time: { created: now - 20_000, completed: now - 18_000 }, tokens: { output: 60 } },
     ],
   };
@@ -1154,11 +957,7 @@ test("the average ends a turn at streamed while the realtime figure needs no sta
   );
   flightDeck.setup(context);
   const { sidebar } = railClaims(claims);
-  // The average draws on the first poll: settled work needs no delta.
   expect(await frameOf(sidebar!.render, 40, 6)).toContain("tps       30 tok/s");
-  // Past the reader's 1 s cache, so the second render re-derives: the second
-  // turn's `completed` advances, but with no `streamed` it still counts
-  // for nothing and the mean holds at 30.
   await Bun.sleep(1_100);
   messagesBySession.ses_test = [
     {
@@ -1169,15 +968,10 @@ test("the average ends a turn at streamed while the realtime figure needs no sta
     { type: "assistant", time: { created: now - 20_000, completed: now - 17_000 }, tokens: { output: 160 } },
   ];
   emit("session.text.delta", "ses_test", "x".repeat(500), Date.now() - 1_000);
-  // The default display draws the average: the fresh delta moves only the
-  // realtime half, so the row still reads 30.
   expect(await frameOf(sidebar!.render, 40, 6)).toContain("tps       30 tok/s");
 });
 
 test("counts a reasoning delta in the realtime figure", async () => {
-  // A 100-token delta on the reasoning channel paces the decoder exactly
-  // like a text delta. A text-only numerator would see nothing streaming and
-  // draw no row.
   const now = Date.now();
   const messagesBySession: Record<string, readonly unknown[]> = {
     ses_test: [
@@ -1210,17 +1004,12 @@ test("keeps reasoning on its own row while rt paces the stream", async () => {
   const { context, claims, emit } = harness(
     { sidebar: { rows: ["tps", "reasoning"], persist: false, tps: { display: "rt" } } },
     workspace(),
-    // The reasoning rung lives on the session record (the row's source); the
-    // realtime figure counts the stream instead. Same host state, two rows.
     { time: { created: now - 600_000 }, tokens: { output: 60, reasoning: 174857 } },
     { messagesBySession },
   );
   flightDeck.setup(context);
   const { sidebar } = railClaims(claims);
-  // No deltas yet: the realtime figure is zero, which persist: false hides.
   expect(await frameOf(sidebar!.render, 40, 6)).toContain("tps       0 tok/s");
-  // A 1,000-token output delta a second ago paints 1000 tok/s, and the
-  // reasoning tokens still ride their own row.
   emit("session.text.delta", "ses_test", "x".repeat(5000), Date.now() - 1_000);
   const frame = await frameOf(sidebar!.render, 40, 6);
   expect(frame).toContain("tps       1000 tok/s");
@@ -1229,10 +1018,6 @@ test("keeps reasoning on its own row while rt paces the stream", async () => {
 
 test("counts a stamped turn that produced no tokens in the denominator", async () => {
   const now = Date.now();
-  // The reviewer's two-turn shape: 100 tokens streamed over 2 s, then a second
-  // stamped turn that streamed for 2 s and produced nothing. The average
-  // divides by both spans — settled turns draw on the first poll, so this is
-  // the figure, not a hidden-until-streamed estimate.
   const messages = [
     { type: "assistant", time: { created: now - 4_000, streamed: now - 2_000 }, tokens: { output: 100 } },
     { type: "assistant", time: { created: now - 2_000, streamed: now }, tokens: { output: 0 } },
@@ -1246,16 +1031,12 @@ test("counts a stamped turn that produced no tokens in the denominator", async (
   flightDeck.setup(context);
   const { sidebar } = railClaims(claims);
   const frame = await frameOf(sidebar!.render, 40, 6);
-  // 100 tokens over the 4 s both turns cover: dropping the empty turn's span
-  // would read 50 instead.
   expect(frame).toContain("tps       25 tok/s");
   expect(frame).not.toContain("50 tok/s");
 });
 
 test("hides an in-flight turn on first sight, before any delta exists", async () => {
   const now = Date.now();
-  // Half a second of work: no second poll has brought a delta to divide yet,
-  // so the row hides rather than flashing a one-sample figure.
   const messages = [{ type: "assistant", time: { created: now - 500 }, tokens: { output: 50 } }];
   const { context, claims } = harness(
     { sidebar: { rows: ["tps"], persist: false } },
@@ -1284,16 +1065,11 @@ test("hides tps on an unstamped host instead of billing idle as work", async () 
   flightDeck.setup(context);
   const { sidebar } = railClaims(claims);
   const frame = await frameOf(sidebar!.render, 40, 6);
-  // No usable stamps means no span union, and the first poll over the active
-  // clock only sets the baselines: there is no honest rate yet, so the row
-  // hides rather than printing a lifetime average (30,000 / 60 s).
   expect(frame).toContain("tps       0 tok/s");
 });
 
 test("hides tps until the host has proven it stamps or not", async () => {
   const now = Date.now();
-  // A successful read carrying no assistant turns says nothing about the host,
-  // so neither metric is chosen: the row hides rather than guessing.
   const { context, claims } = harness(
     { sidebar: { rows: ["tps"], persist: false } },
     workspace(),
@@ -1308,11 +1084,6 @@ test("hides tps until the host has proven it stamps or not", async () => {
 
 test("a zero-output stamped turn proves the host stamps and is counted, but yields no rate", async () => {
   const now = Date.now();
-  // The turn carries a stamp, so the host is known to stamp. Its span still
-  // counts in the denominator - that is the current rule - but the numerator
-  // stays at zero, so there is nothing to divide and the row hides rather
-  // than printing a rate. It must NOT be mistaken for a host with no
-  // timestamps and fall back to a lifetime average over the session record.
   const messages = [
     { type: "assistant", time: { created: now - 2_000, completed: now - 1_000 }, tokens: { output: 0 } },
   ];
@@ -1341,8 +1112,6 @@ test("never falls back once the host is known to stamp, even if a read fails", a
       children: {
         ses_other: { time: { created: now - 60_000, updated: now }, tokens: { output: 30_000 } },
       },
-      // The first session's read succeeds and proves the host stamps; the second
-      // session's read fails, as a transient host error would.
       messageList: (id) => {
         if (id === "ses_other") throw new Error("transient message read failure");
         return stamped;
@@ -1353,25 +1122,15 @@ test("never falls back once the host is known to stamp, even if a read fails", a
   flightDeck.setup(context);
   const { sidebar } = railClaims(claims);
 
-  // The first poll only sets the baselines and draws nothing; the failing
-  // read draws nothing either.
   const first = await frameOf(sidebar!.render, 40, 6);
   expect(first).toContain("tps       0 tok/s");
 
-  // A different session is a cache miss, so the read is attempted again - and
-  // fails. The capability is already known true, so the row hides rather than
-  // reverting to a lifetime average over the session record (which would read
-  // 500 tok/s here).
   const second = await frameOf(sidebar!.render, 40, 6, "ses_other");
   expect(second).toContain("tps       0 tok/s");
   expect(second).not.toContain("500 tok/s");
 });
 
 test("a subagent session paces its own stream, not its family's", async () => {
-  // Scope `session`: the rendered session is a child, and the host keys
-  // `family()` by the root — only its own deltas may enter the rate. The
-  // sibling streams 1,000 tokens over the same second; folding the family in
-  // would pace 1100 instead of 100.
   const at = Date.now() - 1_000;
   const messagesBySession: Record<string, readonly unknown[]> = {
     ses_root: [
@@ -1387,8 +1146,6 @@ test("a subagent session paces its own stream, not its family's", async () => {
   const { context, claims, emit } = harness(
     { sidebar: { rows: ["tps"], persist: false, tps: { scope: "session", display: "rt" } } },
     workspace(),
-    // The rendered session is a CHILD: `root()` names someone else, so the host
-    // keys `family()` by that root and returns ancestors plus siblings.
     { time: { created: at - 600_000 }, tokens: { output: 120 } },
     {
       family: ["ses_root", "ses_test", "ses_sibling"],
@@ -1406,10 +1163,6 @@ test("a subagent session paces its own stream, not its family's", async () => {
 });
 
 test("draws the updated row from the newest host message stamp", async () => {
-  // The row is fed by the host's message times, not by the render clock: a
-  // fixed completed stamp must reach the frame exactly as configured. The
-  // newest message is last in the host's list, which is what the reader walks
-  // backwards from, and `persist: false` keeps the frame to this one row.
   const stamp = Date.UTC(2026, 9, 27, 14, 32, 7);
   const { context, claims } = harness(
     {
@@ -1432,18 +1185,12 @@ test("draws the updated row from the newest host message stamp", async () => {
   expect(await frameOf(sidebar!.render, 60, 6)).toContain("updated   10/27/26, 14:32:07");
 });
 
-// The `ses` row is opt-in and draws a SHORT PRUNED PREVIEW of the id (clipped
-// width-aware to the value column, with an ellipsis), while its click gesture
-// must carry the FULL id. These pin the pruned display, the gesture-only copy
-// against the full id, the silent verified success, and the honest, distinctly
-// reported toast when the copy genuinely fails.
 
 test("draws no ses row unless it is opted in", async () => {
   const { context, claims } = harness(undefined, workspace(), LIVE_SESSION);
   flightDeck.setup(context);
   const { sidebar } = railClaims(claims);
   const frame = await frameOf(sidebar!.render, 40, 20);
-  // The default rail never names a session, so no `ses_` text appears.
   expect(frame).not.toContain("ses_");
 });
 
@@ -1453,9 +1200,7 @@ test("renders the opt-in ses row as a pruned preview, never the full id", async 
   flightDeck.setup(context);
   const { sidebar } = railClaims(claims);
   const frame = await frameOf(sidebar!.render, 60, 4, id);
-  // The preview is drawn, inside the label column plus an 18-cell value.
   expect(frame).toContain("session   ses_f07dc9b3bffeV…");
-  // The full 30-character id is never drawn: that is the bleed this fixes.
   expect(frame).not.toContain(id);
 });
 
@@ -1464,19 +1209,11 @@ test("never lets the ses row exceed the value column, even at a narrow width", a
   const { context, claims } = harness({ sidebar: { rows: ["ses"] } }, workspace(), LIVE_SESSION);
   flightDeck.setup(context);
   const { sidebar } = railClaims(claims);
-  // A width well under the 30-character id: the value was clipped before the
-  // renderer ever saw it, so the full id never reaches the frame even though
-  // the narrow width wraps the preview row into two lines.
   const frame = await frameOf(sidebar!.render, 20, 6, id);
-  // The full id must not be drawn, wrapped or otherwise. The designed column
-  // budget (10 label + 1 separator + 18 value) is asserted against the unwrapped
-  // line in fixtures/stats.test.ts.
   expect(frame.replace(/\s/g, "")).not.toContain(id);
 });
 
 test("copies the full session id on a click while the row shows the pruned preview, with no success toast", async () => {
-  // The host backend is stood in for; the OSC52 renderer is present too, so if
-  // the host write is what carries the copy, the OSC52 path must stay untouched.
   const writes = hostReturns("written");
   const osc52: string[] = [];
   const renderer = {
@@ -1497,24 +1234,16 @@ test("copies the full session id on a click while the row shows the pruned previ
   );
   try {
     await setup.renderOnce();
-    // The display shows the preview, not the full id.
     const frame = setup.captureCharFrame();
     expect(frame).not.toContain(fullId);
     expect(frame).toContain("ses_f07dc9b3bffeV…");
-    // Painting the row is not a gesture: nothing is copied, nothing is toasted.
     expect(writes).toEqual([]);
     expect(toasts).toEqual([]);
-    // The `ses` row is the only line, at the top-left of the rail.
     await setup.mockMouse.click(2, 0);
-    // The handler awaits the host write before it decides on a toast.
     await Bun.sleep(1);
-    // The FULL id was copied, not the preview: pruning never leaked this way.
     expect(writes).toEqual([fullId]);
     expect(writes[0]).not.toBe("ses_f07dc9b3bffeV…");
-    // The verified path carried it: the OSC52 fallback was never reached.
     expect(osc52).toEqual([]);
-    // A verified success is silent: the noise on a copy that worked is the
-    // whole objection this change answers.
     expect(toasts).toEqual([]);
   } finally {
     setup.renderer.destroy();
@@ -1522,8 +1251,6 @@ test("copies the full session id on a click while the row shows the pruned previ
 });
 
 test("an OSC52-only dispatch on a click reports a non-success, never a verified copy", async () => {
-  // The host backend fails and the renderer can only dispatch OSC52: the copy
-  // may never have landed in the terminal, so the toast must not claim it did.
   hostReturns("unsupported");
   const { context, claims, toasts } = harness({ sidebar: { rows: ["ses"] } }, workspace(), LIVE_SESSION, {
     renderer: {
@@ -1542,7 +1269,6 @@ test("an OSC52-only dispatch on a click reports a non-success, never a verified 
     await setup.renderOnce();
     await setup.mockMouse.click(2, 0);
     await Bun.sleep(1);
-    // A failure still speaks: the silent-success change must not silence this.
     expect(toasts).toHaveLength(1);
     expect(toasts[0]).toBe(copyFeedback({ verified: false, outcome: "osc52-dispatched" }, "ses_abcdef1234567890").message);
     expect(toasts[0]).not.toContain("ses_abcdef1234567890");
@@ -1552,10 +1278,6 @@ test("an OSC52-only dispatch on a click reports a non-success, never a verified 
 });
 
 test("a click on the ses row reports failure and never the success when no backend can copy", async () => {
-  // The host write is unsupported and the harness supplies no renderer, so no
-  // transport is reachable: the click must not throw, the rail must keep
-  // rendering, and the confirmation must state the failure rather than
-  // implying a copy that did not happen.
   hostReturns("unsupported");
   const { context, claims, toasts } = harness({ sidebar: { rows: ["ses"] } }, workspace(), LIVE_SESSION);
   flightDeck.setup(context);
@@ -1569,11 +1291,9 @@ test("a click on the ses row reports failure and never the success when no backe
     await setup.renderOnce();
     await setup.mockMouse.click(2, 0);
     await Bun.sleep(1);
-    // The failure is reported, and it is not the success wording.
     expect(toasts).toHaveLength(1);
     expect(toasts[0]).toBe(copyFeedback({ verified: false, outcome: "unsupported" }, "ses_abcdef1234567890").message);
     expect(toasts[0]).not.toBe(copyFeedback({ verified: true, outcome: "written" }, "ses_abcdef1234567890").message);
-    // The rail kept rendering, and it shows the pruned preview, not the full id.
     const frame = setup.captureCharFrame();
     expect(frame).toContain("session   ses_abcdef1234567…");
     expect(frame).not.toContain("ses_abcdef1234567890");
@@ -1582,8 +1302,6 @@ test("a click on the ses row reports failure and never the success when no backe
   }
 });
 
-// The `session` alias folds back to `ses` in config, so the rail line is
-// identical either way — and the row reads under its `session` label.
 
 test('sidebar.rows ["session"] renders the same rail line as ["ses"]', async () => {
   const id = "ses_f07dc9b3bffeVWC5RUrFGCbyo0";
@@ -1592,7 +1310,6 @@ test('sidebar.rows ["session"] renders the same rail line as ["ses"]', async () 
   const canonical = harness({ sidebar: { rows: ["ses"] } }, workspace(), LIVE_SESSION);
   flightDeck.setup(canonical.context);
 
-  // Silent: the alias is a known spelling, not a typo to report.
   expect(alias.toasts).toEqual([]);
   expect(canonical.toasts).toEqual([]);
 
@@ -1602,8 +1319,6 @@ test('sidebar.rows ["session"] renders the same rail line as ["ses"]', async () 
   expect(aliasFrame).toContain("session   ses_f07dc9b3bffeV…");
   expect(aliasFrame).not.toContain(id);
 
-  // The narrow-width path (the `ses` char wrap mode and click-copy field) rides
-  // the same canonical field, so it agrees too.
   const narrowAlias = await frameOf(railClaims(alias.claims).sidebar!.render, 20, 6, id);
   const narrowCanonical = await frameOf(railClaims(canonical.claims).sidebar!.render, 20, 6, id);
   expect(narrowAlias).toBe(narrowCanonical);
@@ -1618,7 +1333,6 @@ test("renders zero skeletons through the real panel when the host has no data", 
   flightDeck.setup(context);
   const { sidebar } = railClaims(claims);
   const frame = await frameOf(sidebar!.render, 40, 8);
-  // Real zeroes, not dashes: each is byte-identical to a populated figure.
   expect(frame).toContain("tps       0 tok/s");
   expect(frame).toContain("elapsed   0s");
   expect(frame).toContain("cost      $0.000");
@@ -1635,8 +1349,6 @@ test("keeps caution absent under persist when there is nothing to say", async ()
   flightDeck.setup(context);
   const { sidebar } = railClaims(claims);
   const frame = await frameOf(sidebar!.render, 40, 4);
-  // The annunciator has no skeleton and takes no placeholder: a healthy
-  // session draws no row, and persist must not invent one.
   expect(frame).not.toContain("caution");
 });
 
@@ -1653,7 +1365,6 @@ test("reads 0 tok/s on an idle session through the real panel", async () => {
   );
   flightDeck.setup(context);
   const { sidebar } = railClaims(claims);
-  // The idle rate draws its honest zero rather than a placeholder.
   expect(await frameOf(sidebar!.render, 40, 6)).toContain("tps       0 tok/s");
 });
 
@@ -1672,8 +1383,6 @@ test("rolls the family tokens and cache reads up to the token rows", async () =>
   flightDeck.setup(context);
   const { sidebar } = railClaims(claims);
   const frame = await frameOf(sidebar!.render, 40, 6);
-  // The family's 4k in · 6k out, not the session's own 1k in · 2k out — the
-  // money row already shows the family, so the token rows beside it share it.
   expect(frame).toContain("tokens    4k in · 6k out");
   expect(frame).toContain("cache     71% hit · 10k read");
   expect(frame).not.toContain("1k in · 2k out");

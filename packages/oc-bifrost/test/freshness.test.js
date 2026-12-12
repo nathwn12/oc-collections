@@ -3,14 +3,6 @@ import assert from "node:assert/strict"
 import { compareTags, freshnessEnabled, pinnedNote, checkFreshness } from "../dist/freshness.js"
 import * as root from "../dist/index.js"
 
-/**
- * Freshness tests — all offline.
- *
- * The online path is exercised through an injected `fetchImpl`, never the real
- * network: CI runs without one. The point of these tests is the contract that
- * matters — the check NEVER throws, no matter how badly the network or the
- * response misbehaves.
- */
 
 const SPEC = {
   id: "rtk",
@@ -21,7 +13,6 @@ const SPEC = {
   requires: { binary: "rtk", minimumVersion: "0.23.0", hint: "" },
 }
 
-/** A fake fetch that records its calls and returns a canned response. */
 function fakeFetch(responseOrThrows) {
   const calls = []
   const impl = async (url, init) => {
@@ -141,14 +132,6 @@ test("checkFreshness: malformed JSON is unknown", async () => {
 })
 
 test("checkFreshness: an actual timeout is unknown, never a throw", async () => {
-  // A fetch that never settles honors the abort signal the same way the real
-  // fetch does, so a tiny timeout genuinely drives the timeout path.
-  //
-  // It must also hold the event loop open, exactly as a real in-flight request
-  // does: `AbortSignal.timeout`'s timer is unref'd, so a fake whose only way to
-  // settle is that timer leaves the loop with no handle at all. Node 22 drains
-  // it before the abort can fire and the runner cancels the test; the pending
-  // timer below is the in-flight handle the real socket would provide.
   const impl = (_url, init) =>
     new Promise((_resolve, reject) => {
       const inFlight = setTimeout(() => reject(new Error("the request never returned")), 60_000)

@@ -3,8 +3,6 @@ import { detectCautions, type CautionThresholds } from "../src/tui/caution.js";
 import { statLine } from "../src/tui/stats.js";
 import { createSessionReads } from "../src/tui/session-reads.js";
 
-// A stale host `running` flag is not evidence of work. These fixtures hold the
-// three states apart: stale-and-idle, genuinely open, and waiting on a person.
 
 const MINUTE = 60_000;
 const NOW = 1_700_000_000_000;

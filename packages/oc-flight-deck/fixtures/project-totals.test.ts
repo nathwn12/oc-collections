@@ -1,10 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createProjectTotals } from "../src/tui/project-totals.js";
 
-// Direct literal coverage for the project spend roll-up. The fake context is
-// the host seam the unit reads: session.get for the current session's project
-// id and session.list for every session the host knows about. Expected
-// totals below are hand-summed from the fixture rows.
 
 interface FakeHost {
   readonly projectTotals: (sessionID: string) => { cost: number; count: number } | undefined;
@@ -131,7 +127,6 @@ describe("projectTotals cache", () => {
       expect(projectTotals("ses_a")).toEqual({ cost: 1, count: 1 });
       expect(listCalls()).toBe(1);
 
-      // Exactly at the TTL the cached entry is stale (the hold is < 5000ms).
       now += 1;
       expect(projectTotals("ses_a")).toEqual({ cost: 99, count: 1 });
       expect(listCalls()).toBe(2);

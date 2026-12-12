@@ -4,13 +4,6 @@ import { createCorrelationId, formatLogLine, log } from "../dist/log.js"
 import { createReporter } from "../dist/report.js"
 import { buildV1Context } from "../dist/context.js"
 
-/**
- * Structured, correlated, payload-free logging.
- *
- * Every bridge line carries level + a short event name + plugin id where
- * relevant + one correlation id per bridge invocation, and plugin code or
- * user data never enters the log.
- */
 
 function captureConsole() {
   const original = { log: console.log, warn: console.warn }

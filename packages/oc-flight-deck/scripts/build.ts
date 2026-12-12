@@ -1,11 +1,3 @@
-// Build the shipped plugin entries to plain compiled JS in `dist/`.
-//
-// The host's Solid transform skips node_modules, so plugin TSX must be compiled
-// here with the same transform and runtime-module ids the host uses (v2.4.3
-// packages/tui/src/plugin/runtime-plugin-support.bun.ts). That makes the
-// plugin's signals, memos and JSX getters share the host's reactive graph:
-// host store writes repaint the slot, while clock frames do not rescan history.
-// See the local oc-tps reference at 2b7352a scripts/build.ts.
 
 import { rm } from "node:fs/promises";
 import { createSolidTransformPlugin } from "@opentui/solid/bun-plugin";

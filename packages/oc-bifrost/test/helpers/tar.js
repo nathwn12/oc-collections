@@ -1,8 +1,3 @@
-/**
- * In-memory tar fixtures for the github: snapshot tests — the inverse of
- * src/archive.ts, deliberately dumb, built with node:zlib only. Not a test
- * file: `node --test test/*.test.js` never runs this.
- */
 export const BLOCK = 512
 
 export function field(header, offset, length, value) {

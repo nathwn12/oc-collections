@@ -1,32 +1,17 @@
-// The nstack board seam - the only place in this package that touches
-// <repo>/.nstack/board.yaml.
-//
-// Contract:
-// - The file is authoritative. Nothing caches rows or remembers a claim.
-// - A read is strict: content it does not understand is a typed error, never a
-//   shorter row list, because a tolerant reader plus a whole-file writer is how
-//   a board loses rows silently.
-// - A write is atomic: temp file in the same directory, fsync, then rename.
-// - A claim holds an exclusive lock for the whole read-modify-write, and the
-//   lock carries a token so a release only ever removes its own lock.
-// - A closed row is history, not a lock: the caller's own closed rows are dropped
-//   on its next claim, and other sessions' closed rows are capped so the board
-//   can never grow into the cap that refuses every claim.
-// - Top-level keys and per-row keys the contract does not model are preserved.
 import fs from 'node:fs';
 import path from 'node:path';
 import { isExpired, noteTakeover, stamp } from './lease.mjs';
 
 const BOARD_DIR = '.nstack';
 const BOARD_NAME = 'board.yaml';
-const LOCK_TTL_MS = 15000; // A lock older than this is presumed abandoned.
-const LOCK_WAIT_MS = 1000; // How long a claim waits for the lock before failing.
+const LOCK_TTL_MS = 15000;
+const LOCK_WAIT_MS = 1000;
 export const BOARD_VERSION = 1;
 export const BOARD_FIELDS = ['session', 'state', 'ticket', 'seam', 'since'];
 export const BOARD_STATES = ['active', 'parked', 'closed'];
 const MAX_BYTES = 256 * 1024;
 const MAX_ROWS = 500;
-const CLOSED_KEEP = 20; // Closed rows kept as history; the newest survive.
+const CLOSED_KEEP = 20;
 
 export function defaultBoardFile(directory) {
   const base = typeof directory === 'string' && directory ? directory : process.cwd();
@@ -63,8 +48,6 @@ function scalar(raw) {
   return value;
 }
 
-// Control characters cannot survive a line-oriented file: a newline would end
-// the quoted scalar early and turn the rest of the value into new rows.
 const UNSAFE = /[\u0000-\u001F\u007F-\u009F\u2028\u2029]/g;
 function quote(value) {
   const clean = String(value === undefined || value === null ? '' : value).replace(UNSAFE, ' ');
@@ -78,7 +61,6 @@ function normalizeRow(row) {
   return out;
 }
 
-// splitFlow: split a flow mapping body on commas that are outside quotes.
 function splitFlow(body) {
   const parts = [];
   let current = '';
@@ -101,7 +83,6 @@ function splitFlow(body) {
   return parts;
 }
 
-// parseBoard: strict. Returns { ok, rows, version, extra } or an error naming the line.
 export function parseBoard(text) {
   const rows = [];
   const extra = [];
@@ -194,16 +175,11 @@ function readBoard(file) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// lockToken: the content a lock must still carry for its owner to release it.
 function lockToken(lock) {
   try { return fs.readFileSync(lock, 'utf8'); }
   catch { return null; }
 }
 
-// withLock: exclusive create of a sidecar file that names its owner. A stale
-// lock is stolen by rename, so exactly one thief wins. Every branch checks the
-// deadline and yields. The token matters on the way out: a lock that was stolen
-// and re-taken belongs to someone else, and unlinking it would open a second door.
 async function withLock(file, fn) {
   const lock = file + '.lock';
   const token = process.pid + ':' + Date.now() + ':' + Math.random().toString(36).slice(2);
@@ -216,7 +192,7 @@ async function withLock(file, fn) {
       try {
         const st = fs.statSync(lock);
         if (Date.now() - st.mtimeMs > LOCK_TTL_MS) {
-          const stolen = lock + '.' + process.pid + '.' + Math.random().toString(36).slice(2) + '.stale'; // A token holds colons; a Windows name cannot.
+          const stolen = lock + '.' + process.pid + '.' + Math.random().toString(36).slice(2) + '.stale';
           try { fs.renameSync(lock, stolen); fs.unlinkSync(stolen); } catch {}
         }
       } catch {}
@@ -234,15 +210,11 @@ async function withLock(file, fn) {
   }
 }
 
-// pruneCallerClosed: a session's finished seams are litter the moment it claims
-// again, so its own closed rows go. The row it is claiming now is kept.
 function pruneCallerClosed(rows, keep) {
   if (!keep) return rows;
   return rows.filter((row) => !(row.session === keep.session && row.state === 'closed' && row.seam !== keep.seam));
 }
 
-// pruneRows: closed rows from other sessions are history and are capped, newest
-// kept. The row just written is never pruned, whatever its state.
 function pruneRows(rows, keep) {
   const closed = rows.filter((row) => row !== keep && row.state === 'closed');
   if (closed.length <= CLOSED_KEEP) return rows;
@@ -250,7 +222,6 @@ function pruneRows(rows, keep) {
   return rows.filter((row) => !dropped.has(row));
 }
 
-// claim: the whole read-modify-write under one lock. decide(rows) returns { rows } or { error, reason }.
 async function claim(file, decide) {
   const target = file || defaultBoardFile();
   return withLock(target, async () => {
@@ -258,18 +229,12 @@ async function claim(file, decide) {
     if (!board.ok) return board;
     const next = await decide(board.rows, board.extra);
     if (next.error) return { ok: false, error: next.error, reason: next.reason };
-    // Prune before the cap is checked: a board that only grew through history is
-    // repaired by the next claim instead of refusing every claim forever.
     const rows = pruneRows(pruneCallerClosed(next.rows, next.row), next.row);
     if (rows.length > MAX_ROWS) return { ok: false, error: 'board_too_large', reason: 'the write would hold ' + rows.length + ' rows; the cap is ' + MAX_ROWS };
     const candidate = boardYaml(rows, next.extra ?? board.extra);
     if (Buffer.byteLength(candidate, 'utf8') > MAX_BYTES) return { ok: false, error: 'board_too_large', reason: 'the write would be ' + Buffer.byteLength(candidate, 'utf8') + ' bytes; the cap is ' + MAX_BYTES };
-    // A hand-edited board never takes our sidecar lock. Compare what we read
-    // with what is on disk now: if a human wrote meanwhile, refuse instead of
-    // renaming over their row (no silent lost update).
     let current;
     try { current = fs.readFileSync(target, 'utf8'); } catch { current = null; }
-    // A missing board is an empty snapshot: a still-missing file is unchanged.
     const expected = board.raw || '';
     if ((current === null ? '' : current) !== expected) return { ok: false, error: 'board_changed', reason: target + ' changed between read and write; retry the claim' };
     const written = writeInner(target, rows, next.extra ?? board.extra);
@@ -278,7 +243,6 @@ async function claim(file, decide) {
   });
 }
 
-// writeInner: the atomic write without taking the lock again.
 function writeInner(target, rows, extra) {
   const temp = target + '.' + process.pid + '.' + Math.random().toString(36).slice(2) + '.tmp';
   let fd;
@@ -299,8 +263,6 @@ function writeInner(target, rows, extra) {
   }
 }
 
-// planClaim: the claim rule, pure. Returns { rows, row } or { error, reason }.
-// A closed row is finished work, not a lock, so a new claim takes it over.
 export function planClaim(rows, { caller, seam, state, ticket, now, takeover, reason, liveness }) {
   if (!caller) return { error: 'bad_request', reason: 'talk_claim needs the calling session id' };
   if (!seam) return { error: 'bad_request', reason: 'seam must be a non-empty string' };
@@ -320,10 +282,6 @@ export function planClaim(rows, { caller, seam, state, ticket, now, takeover, re
         reason: 'seam "' + seam + '" is held by ' + live.session + ' (state ' + live.state + '); no row was changed. Coordinate with that session through talk_send, or have it release the seam.',
       };
     }
-    // Four gates, all required: the liveness check must name this holder, the
-    // service must have answered session_not_found, the lease must have run out,
-    // and a reason was checked above. A live lessor is never stolen, and a
-    // lookup that failed for any other reason is not proof the holder is gone.
     if (!liveness || liveness.session !== live.session) {
       return { error: 'seam_taken', reason: 'seam "' + seam + '" is held by ' + live.session + ' (state ' + live.state + '); no liveness check for that holder; no row was changed.' };
     }
@@ -349,8 +307,6 @@ export function planClaim(rows, { caller, seam, state, ticket, now, takeover, re
     row = { session: caller, state, ticket: ticket || inherited || '', seam, since: at };
     rows.push(row);
   }
-  // Re-claiming your own row is a heartbeat: the lease moves forward without a
-  // second tool call. A takeover is recorded on the row, never silent.
   stamp(row, at);
   if (tookOver) noteTakeover(row, reason, at);
   return { rows, row };

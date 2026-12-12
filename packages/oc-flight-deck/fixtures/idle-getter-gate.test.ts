@@ -1,6 +1,3 @@
-// Runs the getter-capture probe in its own Bun process so its narrow JSX mock
-// cannot leak into the rest of the suite. This is the ordinary gate path for
-// the clock/liveness assertions in fixtures/idle-getter.probe.ts.
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";

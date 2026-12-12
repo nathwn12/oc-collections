@@ -1,24 +1,3 @@
-/**
- * Stranded-V1-file detection.
- *
- * The single biggest trap in the wild: a V1 plugin file left in a plugin
- * *discovery* directory is hard-rejected by the V2 host BEFORE this bridge can
- * run, with a cryptic message. We cannot intercept the host's loader, so we
- * detect the shape and warn while there is still time to fix it.
- *
- * Discovery directory names are exactly `["plugin", "plugins"]` and the host
- * auto-loads bare `.ts`/`.js` FILES found there plus directories
- * (`packages/core/src/plugin/source-directory.ts:7,23-25`).
- *
- * The global config root is a MIRROR of the host's own XDG logic
- * (`packages/util/src/global-roots.ts:7`), not an advertised API. That is
- * acceptable for a WARNING and unacceptable for anything load-bearing: if the
- * host moves the root, the worst case is a missed warning, never a wrong mount.
- *
- * Detection is a cheap, conservative TEXT heuristic. We never import or execute
- * a scanned file, and we never throw or write: a false negative is fine, a
- * false positive is noise.
- */
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -35,38 +14,21 @@ export interface ScanResult {
   skippedOversized: StrandedFile[]
 }
 
-// 1 MiB cap, enforced by the bounded read below: the V1 signatures live at
-// a plugin's export, real plugin sources are KiB-scale, and this scan runs
-// synchronously at setup over project-controlled directories, so one huge
-// file must not stall startup. A missed warning on an oversized file is the
-// acceptable false negative this module already tolerates.
 export const MAX_SCAN_FILE_BYTES = 1024 * 1024
 
 export interface ScanOptions {
-  /** Project/session root (`ctx.location.directory`). */
   directory: string
-  /** Home directory override; defaults to `os.homedir()`. */
   home?: string
-  /** Environment override; defaults to `process.env`. */
   env?: Record<string, string | undefined>
 }
 
-/** Conservative V1-shaped source signatures. Deliberately narrow. */
 const V1_SIGNATURES: readonly RegExp[] = [
-  // `export const RtkOpenCodePlugin: Plugin = async ({ $ }) => {`
-  // The `= async|function|(` tail is load-bearing: it separates a V1 *factory*
-  // from a legitimate V2 object export, `export const FooPlugin = { id, setup }`,
-  // which must NOT be flagged.
   /export\s+(?:const|let|var)\s+[\w$]*[Pp]lugin\w*\s*(?::[^=]+)?=\s*(?:async\b|function\b|\()/,
-  // `export function FooPlugin(...)`
   /export\s+(?:async\s+)?function\s+[\w$]*[Pp]lugin\b/,
-  // `export default async (input)` / `export default async ({ ... })`
   /export\s+default\s+async\s*(?:function\b|[(<])/,
-  // CommonJS V1
   /module\.exports/,
 ]
 
-/** True when the source looks like a V1-era plugin. */
 export function looksLikeV1Plugin(source: string): boolean {
   return V1_SIGNATURES.some((pattern) => pattern.test(source))
 }
@@ -82,19 +44,14 @@ function readIfPluginSource(file: string): ReadOutcome {
   try {
     fd = fs.openSync(file, "r")
   } catch {
-    return { kind: "none" } // unreadable — report nothing, never throw
+    return { kind: "none" }
   }
   try {
     try {
       if (fs.fstatSync(fd).size > MAX_SCAN_FILE_BYTES) return { kind: "oversized" }
     } catch {
-      return { kind: "none" } // unstatable — report nothing, never throw
+      return { kind: "none" }
     }
-    // Bounded by construction, not by the fstat above: the loop never reads
-    // past cap+1 bytes total, so a file that grows or is swapped after the
-    // stat still cannot be read unboundedly into memory. (fs.readFileSync
-    // maxLength was probed on Node v26 and silently ignored, so it cannot
-    // carry this guarantee.)
     const buffer = Buffer.alloc(MAX_SCAN_FILE_BYTES + 1)
     let offset = 0
     while (offset < buffer.length) {
@@ -105,7 +62,7 @@ function readIfPluginSource(file: string): ReadOutcome {
     if (offset > MAX_SCAN_FILE_BYTES) return { kind: "oversized" }
     return { kind: "source", source: buffer.subarray(0, offset).toString("utf8") }
   } catch {
-    return { kind: "none" } // unreadable — report nothing, never throw
+    return { kind: "none" }
   } finally {
     try {
       fs.closeSync(fd)
@@ -121,7 +78,7 @@ function scanDiscoveryDir(
   try {
     entries = fs.readdirSync(directory, { withFileTypes: true })
   } catch {
-    return { found: [], skippedOversized: [] } // missing or unreadable directory — nothing to report
+    return { found: [], skippedOversized: [] }
   }
 
   const found: StrandedFile[] = []
@@ -138,7 +95,6 @@ function scanDiscoveryDir(
   return { found, skippedOversized }
 }
 
-/** Scan the project and global discovery directories. Never throws. */
 export function scanStrandedV1(options: ScanOptions): ScanResult {
   const env = options.env ?? process.env
   const home = options.home ?? os.homedir()
@@ -163,7 +119,6 @@ export function scanStrandedV1(options: ScanOptions): ScanResult {
   }
 }
 
-/** One actionable warning line for a stranded file. */
 export function strandedWarning(file: StrandedFile): string {
   const base = file.root === "project" ? "<project>/.opencode" : "<config>/opencode"
   return (

@@ -1,17 +1,3 @@
-/**
- * V2 host-output regressions for the REAL harness-doctor.
- *
- * Two defects from OpenCode 2.4.1 host output are pinned here:
- *   - `opencode mcp list` marks a disabled server with a leading ○ (U+25CB).
- *     The doctor must strip that marker and read the real server name, while
- *     keeping the both-directions set comparison fail-closed.
- *   - A V2 plugin may be `{ package, options }`. The doctor must read `package`
- *     as its identity instead of stringifying the object to '[object Object]'.
- *
- * Every run grades the real scripts/harness-doctor.mjs copied into a scratch
- * config dir, driven by a hermetic fake `opencode` on PATH. No network, no
- * live config, no services, no credentials.
- */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -20,10 +6,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fakePath, makeDoctorFixture, PKG_ROOT, WIN_SKIP } from './helpers.js';
 
-// Proof the law names below come from the real doctor, not a restatement.
 assert.match(readFileSync(path.join(PKG_ROOT, 'scripts', 'harness-doctor.mjs'), 'utf8'), /getRegistryMcpNames/);
 
-// Hermetic V2 `opencode`: only the commands the doctor calls, no network.
 function writeV2FakeOpencode(binDir) {
   writeFileSync(
     path.join(binDir, 'fake-opencode.mjs'),
@@ -41,8 +25,6 @@ function writeV2FakeOpencode(binDir) {
   writeFileSync(path.join(binDir, 'opencode.cmd'), `@echo off\r\nnode "%~dp0fake-opencode.mjs" %*\r\n`);
 }
 
-// Permissions that satisfy every declared gate for the one-agent / one-skill
-// fixture makeDoctorFixture builds, so no unrelated fixture law goes red.
 function fixturePermissions() {
   const deny = (action, contains) => ({ action, resource: `*${contains}*`, effect: 'deny' });
   return [
@@ -57,7 +39,6 @@ function fixturePermissions() {
 
 function grade(base, configObject, { mcpLines, pluginRows }) {
   const cfg = makeDoctorFixture(base, configObject);
-  // Law 8 accepts an unwired routing state when a .docs record documents it.
   mkdirSync(path.join(cfg, '.docs'), { recursive: true });
   writeFileSync(path.join(cfg, '.docs', 'unwired.md'), 'Model routing is currently unwired.\n');
   const fakeBin = path.join(base, 'fakebin');
@@ -76,8 +57,6 @@ function grade(base, configObject, { mcpLines, pluginRows }) {
   return { status: r.status, out: `${r.stdout || ''}\n${r.stderr || ''}` };
 }
 
-// The disabled marker and the V2 object both resolve to the real identity, so
-// a config that agrees with the V2 registry grades clean on the real doctor.
 test('real doctor accepts a V2 disabled-MCP marker and a V2 plugin object', { skip: WIN_SKIP, timeout: 120000 }, () => {
   const base = mkdtempSync(path.join(os.tmpdir(), 'oc-doctor-v2-ok-'));
   try {
@@ -100,8 +79,6 @@ test('real doctor accepts a V2 disabled-MCP marker and a V2 plugin object', { sk
   }
 });
 
-// Stripping the marker must not weaken the set comparison: a real mismatch
-// still fails in both directions, and the marker is never read as a server ID.
 test('real doctor still fails both MCP directions on a V2 registry mismatch', { skip: WIN_SKIP, timeout: 120000 }, () => {
   const base = mkdtempSync(path.join(os.tmpdir(), 'oc-doctor-v2-bad-'));
   try {

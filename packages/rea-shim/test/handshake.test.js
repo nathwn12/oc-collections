@@ -1,14 +1,4 @@
 'use strict';
-//
-// Spawned-binary MCP passthrough proof for the restored thin shim.
-//
-// The shim speaks no JSON-RPC of its own: it resolves the official pinned
-// rea-agents dependency with npx at run time and hands stdio to the child.
-// These tests drive the REAL CLI through initialize/tools/list with a stub
-// npx first on PATH, so nothing is downloaded and no target is analyzed.
-// Asserted: stdout purity, byte-identical passthrough, exit/status forwarding,
-// a read-only --doctor, and no Craft Anything behavior in active sources.
-//
 
 const assert = require('node:assert/strict');
 const { spawn, spawnSync } = require('node:child_process');
@@ -34,9 +24,6 @@ function temporary(t, prefix = 'rea-shim-handshake-') {
   return dir;
 }
 
-// REA_SHAIM_HOME is the old installer's root. Point it under a plain file so a
-// pre-restore launcher fails before any download; the restored launcher ignores
-// it and drives the stub npx. This keeps the RED run offline by construction.
 function blockerHome(t) {
   const dir = temporary(t, 'rea-shim-block-');
   const file = path.join(dir, 'blocker');
@@ -140,17 +127,14 @@ test('the spawned launcher answers initialize and tools/list over stdio', async 
   assert.equal(exit.signal, null);
   assert.equal(exit.code, 0);
 
-  // stdout purity: exactly the two responses, one JSON-RPC frame per line.
   assert.equal(frames.lines.length, 2, 'stdout must carry only JSON-RPC frames, saw: ' + JSON.stringify(frames.lines));
   for (const line of frames.lines) assert.equal(JSON.parse(line).jsonrpc, '2.0');
 
-  // Byte-identical passthrough: the stub saw exactly the two requests.
   const received = fs.readFileSync(env.STUB_DUMP, 'utf8').trim().split('\n');
   assert.equal(received.length, 2);
   assert.deepEqual(received.map((line) => JSON.parse(line).method), ['initialize', 'tools/list']);
   assert.equal(JSON.parse(received[0]).params.protocolVersion, PROTOCOL_VERSION);
 
-  // Shim chatter goes to fd2 only, and names the official pinned child.
   const traced = stderr.join('');
   assert.match(traced, START);
   assert.doesNotMatch(traced, /craft|storytold/i, 'no Craft Anything behavior on the MCP path');

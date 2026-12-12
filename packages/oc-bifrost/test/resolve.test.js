@@ -16,7 +16,6 @@ import {
 
 const DIR = path.resolve("some", "session", "dir")
 
-/* ---- regression surface: every input that worked in 0.1.0 ---- */
 
 test("resolveSpec: absolute path becomes a file URL (regression)", () => {
   const abs = path.resolve(os.tmpdir(), "plugin.ts")
@@ -43,10 +42,6 @@ test("resolveSpec: file:// passes through unchanged (regression)", () => {
 })
 
 test("resolveSpec: bare package names resolve to the registry kind (installed from the npm registry)", () => {
-  // Changed in the registry slice: a bare name used to pass through to
-  // `import()`, which failed deep in the loader, then was refused honestly.
-  // Now it installs from the registry into a bifrost-owned cache; see
-  // src/registry.ts and test/registry.test.js.
   assert.deepEqual(resolveSpec("some-plugin-package", DIR), {
     kind: "registry",
     spec: { manager: "npm", bare: "some-plugin-package", name: "some-plugin-package" },
@@ -80,9 +75,6 @@ test("defaultHostStoreRoot: the npm SIBLING of the oc-bifrost cache under the sh
   assert.equal(defaultHostStoreRoot(home, {}), path.join(plain, "npm"))
   const xdg = path.join(home, "xdg-cache")
   assert.equal(defaultHostStoreRoot(home, { XDG_CACHE_HOME: xdg }), path.join(xdg, "opencode", "npm"))
-  // Ruling R-2: the store root is the cache root's npm SIBLING - derived from
-  // the same base as githubCacheRoot - NOT github's parent (the oc-bifrost
-  // dir itself, the known-wrong guess the plan file was corrected against).
   assert.equal(
     path.join(path.dirname(path.dirname(githubCacheRoot(home, {}))), "npm"),
     path.join(plain, "npm"),
@@ -111,7 +103,6 @@ test("provisionMode: an invalid value is a loud refusal naming the valid modes, 
   assert.throws(() => provisionMode("bogus", {}), /invalid provision mode/)
 })
 
-/** A fake npm CLI entry run via `process.execPath`: writes a marker + its args, then exits with `exitCode`. */
 function installFakeNpmCli(shimDir, { marker, argsFile, exitCode = 0 }) {
   fs.mkdirSync(shimDir, { recursive: true })
   const cli = path.join(shimDir, "npm-cli.js")
@@ -124,7 +115,6 @@ function installFakeNpmCli(shimDir, { marker, argsFile, exitCode = 0 }) {
   return cli
 }
 
-/** Point `npm_execpath` at the fake CLI entry for the duration of `fn`, restoring afterwards. */
 async function withNpmCli(cli, fn) {
   const saved = process.env.npm_execpath
   process.env.npm_execpath = cli
@@ -137,9 +127,6 @@ async function withNpmCli(cli, fn) {
 }
 
 test("OC_BIFROST_PROVISION=npm drives the npm install fallback through the real resolve path", async () => {
-  // A warm, hash-verified snapshot whose manifest declares a dep the empty
-  // host store cannot serve. The env var must be the ONLY input that flips
-  // the mode to npm - the option is deliberately omitted.
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "oc-bifrost-resolve-provision-"))
   try {
     const spec = { owner: "acme", repo: "widget" }

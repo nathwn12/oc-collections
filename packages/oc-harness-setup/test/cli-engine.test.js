@@ -1,8 +1,3 @@
-/**
- * Engine fixes: evolve journaling, legacy plan listing, downgrade guard,
- * --purge-backups, doctor passthrough, exit-code header honesty.
- * Real CLI into temp config dirs only, hermetic fake opencode on PATH.
- */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
@@ -59,7 +54,6 @@ function cleanPermissions() {
   ];
 }
 
-/* 1 — evolve journaling: uninstall restores the exact pre-evolve tree. */
 test('evolve writes are journaled; uninstall restores the pre-evolve tree', { skip: WIN_SKIP, timeout: 300000 }, () => {
   const f = fixture('oc-engine-evolve-');
   try {
@@ -90,7 +84,6 @@ test('evolve writes are journaled; uninstall restores the pre-evolve tree', { sk
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });
 
-/* 2 — legacy listing in plan output, including --dry-run / --ci. */
 test('plan names unlisted legacy paths under --dry-run and --ci, writes nothing', { skip: WIN_SKIP, timeout: 120000 }, () => {
   const f = fixture('oc-engine-legacy-');
   try {
@@ -114,7 +107,6 @@ test('plan names unlisted legacy paths under --dry-run and --ci, writes nothing'
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });
 
-/* 3 — downgrade guard. */
 test('downgrade aborts pre-write naming both versions; --allow-downgrade proceeds', { skip: WIN_SKIP, timeout: 300000 }, () => {
   const f = fixture('oc-engine-downgrade-');
   try {
@@ -147,7 +139,6 @@ function recordPriorBackup(cfg, recordedPath) {
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
-/* 4 — --purge-backups: recorded chain only, opt-in. */
 test('--purge-backups deletes manifest-recorded backups only when flagged', { skip: WIN_SKIP, timeout: 300000 }, () => {
   for (const purge of [false, true]) {
     const f = fixture(purge ? 'oc-engine-purge-yes-' : 'oc-engine-purge-no-');
@@ -174,7 +165,6 @@ test('--purge-backups deletes manifest-recorded backups only when flagged', { sk
   }
 });
 
-/* 4b — purge never rmSyncs through a junction (choice: skip + warn). */
 test('--purge-backups skips a junction backup and warns; sentinel survives', { skip: WIN_SKIP, timeout: 300000 }, () => {
   const f = fixture('oc-engine-purge-junction-');
   try {
@@ -191,7 +181,6 @@ test('--purge-backups skips a junction backup and warns; sentinel survives', { s
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });
 
-/* 5 — doctor passthrough: exit 0 clean / 1 FAIL / 2 DRIFT, writes nothing. */
 test('doctor subcommand propagates 0/1/2 and writes nothing', { skip: WIN_SKIP, timeout: 300000 }, () => {
   const f = fixture('oc-engine-doctor-');
   try {
@@ -217,7 +206,6 @@ test('doctor subcommand propagates 0/1/2 and writes nothing', { skip: WIN_SKIP, 
     const fail = runDoctor();
     assert.equal(fail.status, 1, `missing AGENTS.md exit ${fail.status}\n${fail.stdout}\n${fail.stderr}`);
     writeFileSync(path.join(cfg, 'AGENTS.md'), '# test contract\n');
-    // DRIFT: the delegated CLI answers an unrecognised shape.
     const driftBin = path.join(f.base, 'driftbin');
     mkdirSync(driftBin, { recursive: true });
     writeFileSync(path.join(driftBin, 'fake-drift.mjs'), [
@@ -238,7 +226,6 @@ test('doctor subcommand propagates 0/1/2 and writes nothing', { skip: WIN_SKIP, 
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });
 
-/* 1b — evolve downgrade guard + journal entry merge. */
 function cleanTree(f) {
   const cfg = makeDoctorFixture(f.base, { permissions: cleanPermissions() });
   mkdirSync(path.join(cfg, '.docs'), { recursive: true });
@@ -300,7 +287,6 @@ test('evolve journal merge preserves prior entry fields (newPath/archivedTo/prev
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });
 
-/* 2b — doctor -ConfigDir=<path> form and trailing valueless form. */
 test('doctor honors -ConfigDir=<path> and rejects a trailing valueless -ConfigDir with exit 2', { skip: WIN_SKIP, timeout: 300000 }, () => {
   const f = fixture('oc-engine-doctor-forms-');
   try {
@@ -331,7 +317,6 @@ test('doctor honors -ConfigDir=<path> and rejects a trailing valueless -ConfigDi
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });
 
-/* 7 — atomicInstall rollback failure names the surviving aside copy. */
 test('rollback rename failure names aside path + original cause; aside bytes intact, dest missing', { skip: WIN_SKIP, timeout: 300000 }, () => {
   const f = fixture('oc-engine-rollback-');
   try {
@@ -373,10 +358,6 @@ test('rollback rename failure names aside path + original cause; aside bytes int
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });
 
-/* 6 — exit-code semantics by executed behavior (no header-text asserts).
- * Mapping: usage surfaces (unknown stage id, unknown argument) exit 2;
- * abort/failure surfaces (uninstall with no manifest) exit 1;
- * doctor surfaces (0/1/2) are asserted in the doctor tests above. */
 test('exit codes by behavior: usage errors 2, aborts 1, version 0', { skip: WIN_SKIP, timeout: 120000 }, () => {
   const f = fixture('oc-engine-exitcodes-');
   try {

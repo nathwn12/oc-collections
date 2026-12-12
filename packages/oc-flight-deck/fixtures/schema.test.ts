@@ -5,10 +5,6 @@ import { DEFAULT_CONFIG, DEFAULT_GO_PANEL_LOOK, DEFAULT_TPS_DISPLAY, DEFAULT_TPS
 import { parseJsonc } from "../src/tui/file-config.js";
 import { STAT_FIELDS } from "../src/tui/stats.js";
 
-// The schema is how an AI is expected to discover this plugin's settings, so it
-// has to be true. A schema that quietly drifts from the code is worse than no
-// schema at all: it is documentation that lies, and it lies to the one reader
-// that cannot tell.
 
 const root = join(import.meta.dir, "..");
 const schema = JSON.parse(readFileSync(join(root, "flight-deck.schema.json"), "utf8")) as {
@@ -20,8 +16,6 @@ const example = readFileSync(join(root, "flight-deck.example.jsonc"), "utf8");
 
 describe("the schema describes the real config", () => {
   test("every top-level key in the code is documented", () => {
-    // The load-bearing one: a new option cannot be added without appearing in
-    // the schema, so an AI can never be reading a stale list of knobs.
     const documented = new Set(Object.keys(props));
     for (const key of Object.keys(DEFAULT_CONFIG)) {
       expect(documented.has(key)).toBe(true);
@@ -44,7 +38,6 @@ describe("the schema describes the real config", () => {
     ]);
     expect(props["sidebar"]!.properties.footer.properties.go.default).toBe(DEFAULT_CONFIG.sidebar.footer.go);
     expect(props["sidebar"]!.properties.footer.properties.go.default).toBe(false);
-    // Boolean or object: `true` keeps the default look, an object customises it.
     const goBranches = props["sidebar"]!.properties.footer.properties.go.anyOf as Array<any>;
     expect(goBranches.some((branch) => branch.type === "boolean")).toBe(true);
     const goObject = goBranches.find((branch) => branch.type === "object");
@@ -62,8 +55,6 @@ describe("the schema describes the real config", () => {
     expect(goObject.properties.align.default).toBe(DEFAULT_GO_PANEL_LOOK.align);
     expect(goObject.properties.align.default).toBe("right");
     expect(goObject.properties.align.enum).toEqual(["left", "right", "center"]);
-    // The signature look: renameable lowercase labels, a breathing mark, a
-    // bounded breath. The label column is a minimum now, not a fixed width.
     expect(goObject.properties.labels.properties.rolling.default).toBe(
       DEFAULT_GO_PANEL_LOOK.labels.rolling,
     );
@@ -120,9 +111,6 @@ describe("the schema describes the real config", () => {
     expect(props["layout"]!.properties.barWidth.default).toBe(DEFAULT_CONFIG.layout.barWidth);
     expect(props["layout"]!.properties.sparkWidth.default).toBe(DEFAULT_CONFIG.layout.sparkWidth);
 
-    // The `updated` row's presentation: every key is optional, and the two
-    // style ladders are the code's own lists. The locale and zone defaults are
-    // the empty string, which the config reads as "the host's own".
     const timestamp = props["format"]!.properties.timestamp;
     expect(timestamp.default).toEqual(DEFAULT_CONFIG.format.timestamp);
     expect(timestamp.properties.dateStyle.default).toBe(DEFAULT_CONFIG.format.timestamp.dateStyle);
@@ -228,12 +216,6 @@ describe("the example config points at the schema", () => {
   });
 });
 
-// A dependency-free walk of the shipped schema: enough to prove the shipped
-// example is schema-valid and that hostile values are not. A validation
-// library would do more, but it would also be a new install for something the
-// schema's own subset (objects, booleans, strings, integers, arrays, enums,
-// ranges, `additionalProperties: false`) already expresses — and nothing here
-// may ship at runtime.
 interface SchemaNode {
   readonly type?: string;
   readonly anyOf?: readonly SchemaNode[];
@@ -253,8 +235,6 @@ interface SchemaNode {
 function schemaErrors(node: SchemaNode, value: unknown, path: string): string[] {
   const at = path === "" ? "config" : path;
   if (node.anyOf !== undefined) {
-    // Valid when any branch validates cleanly; otherwise the first branch's
-    // errors, so the message still names the offending key.
     for (const branch of node.anyOf) {
       if (schemaErrors(branch, value, path).length === 0) return [];
     }
@@ -332,7 +312,6 @@ describe("the shipped example validates against the shipped schema", () => {
   test("the example parses and every key, type and default checks out", () => {
     const parsed = parseJsonc(example) as Record<string, unknown>;
     expect(schemaErrors(schema as unknown as SchemaNode, parsed, "")).toEqual([]);
-    // The new knobs are written out at their defaults, like every other key.
     const sidebar = parsed["sidebar"] as Record<string, unknown>;
     expect(sidebar["persist"]).toBe(true);
     expect(sidebar["placeholder"]).toBe("0");
@@ -341,9 +320,6 @@ describe("the shipped example validates against the shipped schema", () => {
     const style = parsed["style"] as Record<string, unknown>;
     expect(resolveConfig(parsed).config.style).toEqual(DEFAULT_CONFIG.style);
     expect(style["rows"]).toEqual({ "*": { color: "subdued", attributes: [] } });
-    // The timestamp presentation is written out at its defaults too: the empty
-    // locale and zone are the file's spelling of "the host's own", which the
-    // config resolves to the same absence as an omitted key.
     const format = parsed["format"] as Record<string, unknown>;
     expect(format["duration"]).toBe("spaced");
     expect(format["timestamp"]).toEqual({ locale: "", dateStyle: "short", timeStyle: "medium" });
@@ -351,22 +327,18 @@ describe("the shipped example validates against the shipped schema", () => {
   });
 
   test("hostile values are rejected by the schema or normalized safely by parseConfig", () => {
-    // Wrong type: the schema rejects it, and the config falls back loudly.
     const persist = { sidebar: { persist: "yes" } };
     expect(schemaErrors(schema as unknown as SchemaNode, persist, "")).not.toEqual([]);
     const persistResolution = resolveConfig(persist);
     expect(persistResolution.config.sidebar.persist).toBe(true);
     expect(persistResolution.issues.join(" ")).toContain("sidebar.persist");
 
-    // The schema cannot ban control characters, so the config is the net:
-    // it normalizes the escape away and reports it, never throwing.
     const placeholder = { sidebar: { placeholder: "x\u001b[31my" } };
     const placeholderResolution = resolveConfig(placeholder);
     expect(placeholderResolution.config.sidebar.placeholder).toBe("x [31my");
     expect(placeholderResolution.issues.join(" ")).toContain("sidebar.placeholder");
     expect(placeholderResolution.issues.join(" ")).toContain("control characters");
 
-    // A non-string row entry fails the rows enum, and is skipped loudly.
     const rows = { sidebar: { rows: [42] } };
     expect(schemaErrors(schema as unknown as SchemaNode, rows, "")).not.toEqual([]);
     const rowsResolution = resolveConfig(rows);
@@ -379,8 +351,6 @@ describe("the shipped example validates against the shipped schema", () => {
     expect(maxLinesResolution.config.sidebar.maxLines).toBe(DEFAULT_CONFIG.sidebar.maxLines);
     expect(maxLinesResolution.issues.join(" ")).toContain("sidebar.maxLines");
 
-    // The timestamp styles are an enum in the schema too, so `"long"` is
-    // rejected by an editor and falls back loudly in the config.
     const timestampStyle = { format: { timestamp: { dateStyle: "long" } } };
     expect(schemaErrors(schema as unknown as SchemaNode, timestampStyle, "")).not.toEqual([]);
     const timestampStyleResolution = resolveConfig(timestampStyle);
@@ -388,30 +358,21 @@ describe("the shipped example validates against the shipped schema", () => {
       DEFAULT_CONFIG.format.timestamp.dateStyle,
     );
     expect(timestampStyleResolution.issues.join(" ")).toContain("format.timestamp.dateStyle");
-    // A zone is a free string in the schema (the IANA list is runtime data),
-    // so the config probe is the net: a Windows zone id is rejected there and
-    // the host zone is used.
     const windowsZone = { format: { timestamp: { timeZone: "Pacific Standard Time" } } };
     expect(schemaErrors(schema as unknown as SchemaNode, windowsZone, "")).toEqual([]);
     const windowsZoneResolution = resolveConfig(windowsZone);
     expect(windowsZoneResolution.config.format.timestamp.timeZone).toBeUndefined();
     expect(windowsZoneResolution.issues.join(" ")).toContain("format.timestamp.timeZone");
 
-    // The footer's Go panel flag is a boolean-or-object in the schema too, so
-    // a typo is rejected by the editor's validator and corrected loudly by
-    // the config.
     const footerGo = { sidebar: { footer: { go: "yes" } } };
     expect(schemaErrors(schema as unknown as SchemaNode, footerGo, "")).not.toEqual([]);
     const footerGoResolution = resolveConfig(footerGo);
     expect(footerGoResolution.config.sidebar.footer.go).toBe(DEFAULT_CONFIG.sidebar.footer.go);
     expect(footerGoResolution.issues.join(" ")).toContain("sidebar.footer.go");
 
-    // The object form validates: a full look passes, an unknown key or a
-    // mistyped knob does not, and the config still normalises safely.
     const goObject = { sidebar: { footer: { go: { header: true, barWidth: 10, labelWidth: 8 } } } };
     expect(schemaErrors(schema as unknown as SchemaNode, goObject, "")).toEqual([]);
     expect(resolveConfig(goObject).issues).toEqual([]);
-    // The new knobs validate too: a rename, a blink toggle and a breath.
     const goNew = {
       sidebar: { footer: { go: { labels: { weekly: "this week" }, blink: false, blinkMs: 1000 } } },
     };
@@ -419,21 +380,15 @@ describe("the shipped example validates against the shipped schema", () => {
     expect(resolveConfig(goNew).issues).toEqual([]);
     const goExtra = { sidebar: { footer: { go: { header: true, colour: "red" } } } };
     expect(schemaErrors(schema as unknown as SchemaNode, goExtra, "")).not.toEqual([]);
-    // Unknown rename keys are rejected the same way, and the config ignores
-    // them forward-compatibly.
     const goLabelExtra = { sidebar: { footer: { go: { labels: { weekly: "ok", yearly: "no" } } } } };
     expect(schemaErrors(schema as unknown as SchemaNode, goLabelExtra, "")).not.toEqual([]);
     expect(resolveConfig(goLabelExtra).issues).toEqual([]);
-    // A breath outside 200-5000 fails the schema, and the config falls back
-    // loudly rather than breathing at flicker or frozen rates.
     const goBreath = { sidebar: { footer: { go: { blinkMs: 6000 } } } };
     expect(schemaErrors(schema as unknown as SchemaNode, goBreath, "")).not.toEqual([]);
     expect(resolveConfig(goBreath).issues.join(" ")).toContain("sidebar.footer.go.blinkMs");
     const goWide = { sidebar: { footer: { go: { barWidth: 100 } } } };
     expect(schemaErrors(schema as unknown as SchemaNode, goWide, "")).not.toEqual([]);
     expect(resolveConfig(goWide).issues.join(" ")).toContain("sidebar.footer.go.barWidth");
-    // The trailing-cell align validates too: only the three exact strings
-    // pass, and the config falls back loudly on anything else.
     const goAlign = { sidebar: { footer: { go: { align: "middle" } } } };
     expect(schemaErrors(schema as unknown as SchemaNode, goAlign, "")).not.toEqual([]);
     expect(resolveConfig(goAlign).issues.join(" ")).toContain("sidebar.footer.go.align");
@@ -441,8 +396,6 @@ describe("the shipped example validates against the shipped schema", () => {
     expect(schemaErrors(schema as unknown as SchemaNode, goAlignOk, "")).toEqual([]);
     expect(resolveConfig(goAlignOk).issues).toEqual([]);
 
-    // The tps scope is an enum in the schema too, so a typo is rejected by
-    // the editor's validator and corrected loudly by the config.
     const tpsScope = { sidebar: { tps: { scope: "swarm" } } };
     expect(schemaErrors(schema as unknown as SchemaNode, tpsScope, "")).not.toEqual([]);
     const tpsScopeResolution = resolveConfig(tpsScope);
@@ -452,8 +405,6 @@ describe("the shipped example validates against the shipped schema", () => {
     expect(schemaErrors(schema as unknown as SchemaNode, tpsScopeOk, "")).toEqual([]);
     expect(resolveConfig(tpsScopeOk).issues).toEqual([]);
 
-    // The display knob is an enum in the schema too, and it merges leaf by
-    // leaf: a file scope plus a host display keep each other.
     const tpsDisplay = { sidebar: { tps: { display: "turbo" } } };
     expect(schemaErrors(schema as unknown as SchemaNode, tpsDisplay, "")).not.toEqual([]);
     const tpsDisplayResolution = resolveConfig(tpsDisplay);

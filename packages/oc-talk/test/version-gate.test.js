@@ -1,6 +1,3 @@
-// Release-gate regression. release.yml rewrites packages/oc-talk/package.json to
-// the derived version before it runs the test step, so neither the shipped code
-// nor the tests may carry a version literal. Both checks here are offline.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -19,7 +16,6 @@ test('a bumped manifest version is read from the file at call time', () => {
     const bumped = path.join(dir, 'package.json');
     fs.writeFileSync(bumped, JSON.stringify({ name: 'oc-talk', version: '0.7.0' }));
     assert.equal(readManifestVersion(pathToFileURL(bumped)), '0.7.0');
-    // The shipped manifest stays the source of truth for the normal path.
     assert.equal(readManifestVersion(pathToFileURL(PKG)), JSON.parse(fs.readFileSync(PKG, 'utf8')).version);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

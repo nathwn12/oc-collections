@@ -1,6 +1,3 @@
-// Focused seam tests for the server-side lenses. Sockets are used only where a
-// header, a cookie, an upgrade or a bind cannot be proved through __test alone.
-//   node --test plugin/oc-phone-link/beacon.test.mjs
 import { test, describe, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
@@ -15,10 +12,6 @@ import { performance } from "node:perf_hooks";
 import { spawnSync } from "node:child_process";
 
 const DIR = mkdtempSync(join(tmpdir(), "ocpl-test-"));
-// Windows can reserve 49500-49504 in an excluded port range: netstat reports
-// the ports free but listen() fails EACCES. Keep the pinned block when it is
-// usable, and otherwise use one fixed fallback block so back-to-back runs
-// still exercise the same ports and reveal a leaked listener.
 async function blockBindable(base) {
   const held = [];
   try {
@@ -46,8 +39,6 @@ process.env.OC_PHONE_LINK_PASSWORD = "test-password-never-in-json";
 process.env.OC_PHONE_LINK_NO_UDP = "1";
 process.env.OC_PHONE_LINK_TEST = "1";
 
-// Lifecycle spies are installed before beacon.mjs loads so the real
-// module-level agent and every server are observed through their prototypes.
 let agentDestroyCalls = 0;
 const realAgentDestroy = HttpAgent.prototype.destroy;
 HttpAgent.prototype.destroy = function (...args) {
@@ -87,7 +78,6 @@ async function seed() {
   st.keys = [{ h: __test.sha256hex(KEY), issued: nowMs(), lastUsed: nowMs(),
     lastIp: null, device: "phone-a", name: "Pixel 9" }];
   __test.setState(st);
-  // startBeacon() loads state from disk: keep the fixture deterministic there too.
   writeFileSync(__test.paths.state, JSON.stringify(st));
   __test.clearLimits();
   __test.setClock();

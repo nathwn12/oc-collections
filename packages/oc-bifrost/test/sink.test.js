@@ -13,20 +13,11 @@ import {
   MAX_REPORT_BYTES,
 } from "../dist/sink.js"
 
-/**
- * The durable report sink.
- *
- * The mount report is oc-bifrost's proof surface, but the host discards stdout
- * when it runs as a managed background service or a stdio server. These tests
- * prove the file mirror: it exists, it carries the SAME lines the console gets,
- * it never leaks an environment secret, and its size is hard-capped.
- */
 
 function tempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "bifrost-sink-"))
 }
 
-/** Minimal V2 context; mirrors multi-plugin.test.js. */
 function fakeContext() {
   const ctx = {
     location: { directory: process.cwd(), project: { id: "test" } },
@@ -47,7 +38,6 @@ function fakeContext() {
   return { ctx }
 }
 
-/** A V1 plugin that mounts one full hook and one refused hook, so both appear. */
 function writeFixture(dir) {
   const file = path.join(dir, "legacy.mjs")
   fs.writeFileSync(
@@ -109,12 +99,10 @@ test("sink: enforces the size cap, rolling over to keep the newest bytes", () =>
     assert.ok(fs.existsSync(file), "the file is created on first write")
     assert.ok(fs.statSync(file).size <= 64)
 
-    // A single block larger than the cap: only the newest tail survives.
     sink.write(`${"x".repeat(200)}\n`)
     assert.ok(fs.statSync(file).size <= 64, "a single oversized block must not exceed the cap")
     assert.match(fs.readFileSync(file, "utf8"), /x/)
 
-    // A normal block that would cross the cap rolls the file over first.
     fs.writeFileSync(file, `${"a".repeat(60)}\n`)
     createReportSink({ path: file, maxBytes: 64 }).write("newest block\n")
     assert.equal(fs.readFileSync(file, "utf8"), "newest block\n")
@@ -220,7 +208,6 @@ test("sink: the no-plugins notice is durable, and OC_BIFROST_REPORT=off disables
     assert.match(fs.readFileSync(reportFile, "utf8"), /no plugins configured/)
     on()
 
-    // Off switch: a fresh path must never be created.
     const offFile = path.join(dir, "disabled.log")
     const off = withEnv("OC_BIFROST_REPORT", "off")
     const { ctx: ctx2 } = fakeContext()

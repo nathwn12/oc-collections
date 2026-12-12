@@ -1,28 +1,3 @@
-/**
- * Host-schema proof for oc-harness-setup. Every config shape this package emits
- * is round-tripped through the INSTALLED OpenCode CLI and compared back: the
- * 2.2.0 config schema STRIPS a key it does not know, so a key that disappears
- * from `opencode debug config`'s `info` is a key the host would silently ignore.
- *
- * Facts this file pins (host probes run offline; object shape from the live
- * config.json schema, Config.Plugin.EntryEncoded):
- *   - `plugins` is the canonical key; `plugin` / `permission` singular are the
- *     1.x dialect the host migrates away from.
- *   - a `plugins` entry is a specifier STRING or a V2 {package, options}
- *     object; the 1.x [specifier, options] tuple and other non-object values
- *     are DROPPED by the host schema.
- *   - `policies` entries are filtered by a known-action enum: `tool.use`
- *     survives, an unknown action is dropped (`policies: []`).
- *   - `permissions` is an array of {action, resource, effect} and its actions
- *     are NOT filtered.
- *   - `mcp.<name>` and `mcp.servers.<name>` are both accepted; the host
- *     normalizes to `mcp.servers`.
- *
- * Nothing here touches the live user config: every probe writes under
- * os.tmpdir() and reads only its own probe document out of `debug config`.
- * The suite SKIPS when the host on PATH is not 2.2.0 or newer (the shapes
- * cannot be proven against a dialect the package does not target).
- */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -39,8 +14,6 @@ const CLI = path.join(PKG_ROOT, 'bin', 'cli.js');
 function hostVersion() {
   const r = spawnSync('opencode', ['--version'], { encoding: 'utf8', timeout: 60000 });
   if (r.error || r.status !== 0) return null;
-  // The real 2.2.0 CLI prints `opencode v2.2.0`; a fake on PATH prints a bare
-  // version, so this also refuses to grade a test double.
   const m = String(r.stdout || '').trim().match(/^opencode v(\d+)\.(\d+)\.(\d+)/);
   return m ? { raw: `${m[1]}.${m[2]}.${m[3]}`, major: Number(m[1]), minor: Number(m[2]) } : null;
 }
@@ -79,9 +52,6 @@ function readDistroConfig() {
 }
 
 
-// Write `configObject` as a PROJECT config (cwd) — the one surface 2.2.0 reads
-// from an arbitrary directory with no env var and no touch to the live config —
-// then ask the host to parse it and hand back the document it actually kept.
 function probeHost(configObject) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'oc-host-probe-'));
   const cfg = path.join(dir, 'opencode.json');
@@ -99,11 +69,6 @@ function probeHost(configObject) {
   return { dir, info: doc.info ?? {} };
 }
 
-// What the schema LOST: a key it did not keep, or array entries it discarded.
-// A scalar the host REWRITES is the opposite of a loss — 2.2.0 normalizes what
-// it understood (`model: "p/m"` → `{providerID, model}`, `warming.interval`
-// "5 minutes" → "300000 millis"), so a changed scalar is reported separately
-// and is never a failure.
 function dropped(inNode, outNode, at = '$', hits = []) {
   if (Array.isArray(inNode)) {
     if (!Array.isArray(outNode)) { hits.push(`${at} (array rejected)`); return hits; }
@@ -122,14 +87,10 @@ function dropped(inNode, outNode, at = '$', hits = []) {
     }
     return hits;
   }
-  return hits; // scalar: a rewrite is normalization, not loss
+  return hits;
 }
 
 
-// The installer must reach a 2.2.0-shaped host while the probe below reaches
-// the real one, so the CLI child gets a PATH whose `opencode` is this shim.
-// Outputs mirror the real v2.2.0 commands the installer and doctor consume:
-// `--version` prints `v2.2.0`, `plugin list` prints the ID/VERSION/SOURCE table.
 function writeFakeOpencode(binDir) {
   const lines = [
     "const cfg = process.env.FAKE_OPENCODE_CONFIG ?? '';",
@@ -151,29 +112,25 @@ function writeFakeOpencode(binDir) {
   writeFileSync(path.join(binDir, 'opencode.cmd'), '@echo off\r\nnode "%~dp0fake-opencode.mjs" %*\r\n');
 }
 
-// PATH minus every directory holding a real opencode, so the shim is the only
-// `opencode` the installer can reach (a real exe would create its config dir).
 function fakePath(fakeBin) {
   const dirs = (process.env.PATH || '').split(path.delimiter).filter((d) => {
     if (!d) return false;
     for (const n of ['opencode.exe', 'opencode.cmd', 'opencode']) {
       try {
         if (statSync(path.join(d, n)).isFile()) return false;
-      } catch { /* absent — keep the dir */ }
+      } catch {  }
     }
     return true;
   });
   return `${fakeBin}${path.delimiter}${dirs.join(path.delimiter)}`;
 }
 
-/* -------------------------------- test 1 ------------------------------ */
 
 test(`the shipped opencode.jsonc round-trips through OpenCode ${HOST ? HOST.raw : '(absent)'} with nothing dropped`, { skip: SKIP }, () => {
   const distro = readDistroConfig();
   const { dir, info } = probeHost(distro);
   try {
     assert.deepEqual(dropped(distro, info), [], 'every key/value the package ships survives the host schema');
-    // Shape pins on the blocks the harness's guarantees ride on.
     assert.ok(Array.isArray(info.permissions), 'permissions is an array in 2.2.0');
     assert.equal(info.permissions.length, distro.permissions.length, 'no permission rule was dropped');
     for (const rule of info.permissions) {
@@ -190,10 +147,6 @@ test(`the shipped opencode.jsonc round-trips through OpenCode ${HOST ? HOST.raw 
 });
 
 test('the host drops a 1.x plugins tuple, and keeps every plain specifier', { skip: SKIP }, () => {
-  // The regression this pins: a 1.x `[specifier, options]` entry is not merely
-  // ignored by 2.2.0 — it is dropped, so the plugin never loads. Plain
-  // specifiers in every 2.2.0 form (npm name, name@version, github:…, local
-  // path) survive untouched.
   const { dir, info } = probeHost({
     plugins: [
       ['tuple-only'],
@@ -223,11 +176,6 @@ test('a CLI-merged config with a 1.x tuple plugin is host-valid and keeps the pl
   mkdirSync(fakeBin, { recursive: true });
   writeFakeOpencode(fakeBin);
 
-  // A 1.x-era adopter config: the retired distro plugin, a tuple-form plugin,
-  // and a canonical string plugin. The merge must emit strings for all of them.
-  // `model` is a real `provider/model` specifier: 2.2.0 keeps a string only in
-  // that form (it normalizes to {providerID, model} and drops a bare word), so
-  // the round-trip below grades the merge, not the fixture.
   writeFileSync(path.join(cfg, 'opencode.jsonc'), JSON.stringify({
     model: 'adopter/model-1',
     plugins: [['legacy-tuple', { opt: 1 }], 'adopter-plugin'],
@@ -240,8 +188,6 @@ test('a CLI-merged config with a 1.x tuple plugin is host-valid and keeps the pl
     PATH: fakePath(fakeBin),
   };
   try {
-    // Spread process.env: PATHEXT/SystemRoot/ComSpec must survive or PowerShell
-  // cannot resolve the `opencode.cmd` shim and every CLI law drifts.
   const r = spawnSync(process.execPath, [CLI, 'setup'], {
     encoding: 'utf8', input: 'y\n', cwd: cfg, env: { ...process.env, ...env },
   });
@@ -263,13 +209,7 @@ test('a CLI-merged config with a 1.x tuple plugin is host-valid and keeps the pl
   }
 });
 
-/* -------------------------------- test 4 ------------------------------ */
 
-// The installer's own merge must carry a V2 plugin object through byte for
-// byte. Live config.json defines plugins[] items as string or
-// Config.Plugin.EntryEncoded = { package: string (required), options?: object,
-// additionalProperties: false }. A specifier-only reducer silently erases the
-// adopter's options, so this drives the real mergeJsonc path in a scratch dir.
 test('the CLI merge preserves valid V2 plugin objects and their options', { timeout: 300000 }, () => {
   const base = mkdtempSync(path.join(os.tmpdir(), 'oc-plugin-object-'));
   const cfg = path.join(base, 'cfg');
@@ -284,8 +224,8 @@ test('the CLI merge preserves valid V2 plugin objects and their options', { time
       withOptions,
       'plain-plugin',
       ['legacy-tuple', { opt: 1 }],
-      'options-plugin', // same identity as the object — deduped by package, not by JS form
-      { package: 'options-plugin', options: { agent: 'reviewer', strict: true } }, // duplicate object
+      'options-plugin',
+      { package: 'options-plugin', options: { agent: 'reviewer', strict: true } },
     ],
   }, null, 2));
 
@@ -296,8 +236,6 @@ test('the CLI merge preserves valid V2 plugin objects and their options', { time
     PATH: fakePath(fakeBin),
   };
   try {
-    // Spread process.env so PATHEXT/SystemRoot/ComSpec keep the fake .cmd shim
-    // resolvable on Windows. No network, no live config, no external install.
     const r = spawnSync(process.execPath, [CLI, 'setup'], {
       encoding: 'utf8', input: 'y\n', cwd: cfg, env: { ...process.env, ...env },
     });
@@ -315,12 +253,7 @@ test('the CLI merge preserves valid V2 plugin objects and their options', { time
   }
 });
 
-/* -------------------------------- test 5 ------------------------------ */
 
-// mergeJsonc unions [distro, adopter]. On a package collision the adopter's
-// entry must win, in the distro entry's slot: a surviving distro string is how
-// an adopter's {options} silently disappear. The shipped distro ships no
-// plugins, so a scratch COPY of the package supplies both sides of the union.
 test('an adopter plugin object wins a package collision with a distro entry', { timeout: 300000 }, () => {
   const base = mkdtempSync(path.join(os.tmpdir(), 'oc-plugin-precedence-'));
   try {
@@ -360,11 +293,7 @@ test('an adopter plugin object wins a package collision with a distro entry', { 
   }
 });
 
-/* -------------------------------- test 6 ------------------------------ */
 
-// A versioned specifier and a versionless object name ONE plugin:
-// pluginIdOf('foo@1.2.3') === 'foo'. Dedupe on the trimmed specifier leaves
-// both in the array and declares foo twice.
 test('a versioned specifier and a V2 object for one package collapse to one entry', { timeout: 300000 }, () => {
   const base = mkdtempSync(path.join(os.tmpdir(), 'oc-plugin-identity-'));
   try {
@@ -381,8 +310,6 @@ test('a versioned specifier and a V2 object for one package collapse to one entr
     const env = {
       OPENCODE_CONFIG_DIR: cfg,
       FAKE_OPENCODE_CONFIG: cfg,
-      // The registry lists both IDs so Law 6 grades the merge, not the fixture:
-      // pre-fix both entries survive, post-fix only the object (id foo) does.
       FAKE_OPENCODE_PLUGINS: 'foo foo@1.2.3',
       PATH: fakePath(fakeBin),
     };

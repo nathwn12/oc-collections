@@ -6,9 +6,6 @@ import { formatDuration } from "../src/tui/format.js";
 import { sidebarLines } from "../src/tui/presentation.js";
 import { statLine } from "../src/tui/stats.js";
 
-// The `elapsed` row's join style is a display option, so both styles have to
-// render the same measured duration — only the separators differ. `spaced` is
-// the shipped default from `format.duration`; `compact` is the opt-in hug.
 
 const CASES: ReadonlyArray<{ ms: number; compact: string; spaced: string }> = [
   { ms: 0, compact: "0s", spaced: "0s" },
@@ -35,8 +32,6 @@ describe("duration styles", () => {
   });
 
   test("the formatter's own default stays compact, so direct callers are unchanged", () => {
-    // The rail's shipped default is `spaced` and comes from `format.duration`;
-    // the pure formatter keeps its historical one-argument contract.
     expect(formatDuration(2 * 3_600_000 + 14 * 60_000 + 37_000)).toBe("2h14m37s");
   });
 
@@ -52,8 +47,6 @@ describe("format.duration config", () => {
     const { config, issues } = resolveConfig({});
     expect(issues).toEqual([]);
     expect(config.format.duration).toBe("spaced");
-    // `format` also carries the `updated` row's timestamp presentation, which
-    // keeps its own defaults here: a short date and a time with seconds.
     expect(DEFAULT_CONFIG.format).toEqual({
       duration: "spaced",
       timestamp: { dateStyle: "short", timeStyle: "medium" },
@@ -86,10 +79,8 @@ describe("format.duration config", () => {
 
   test("the configured style reaches the rendered rail", () => {
     const ms = 2 * 3_600_000 + 14 * 60_000 + 37_000;
-    // Default rail: spaced.
     expect(sidebarLines(resolveConfig({}).config, { elapsedMs: ms })).toContain("elapsed   2h 14m 37s");
 
-    // Opt-in hug: compact.
     const { config } = resolveConfig({ format: { duration: "compact" } });
     expect(sidebarLines(config, { elapsedMs: ms })).toContain("elapsed   2h14m37s");
   });

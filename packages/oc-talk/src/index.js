@@ -1,16 +1,3 @@
-// oc-talk — cross-session talk for any OpenCode harness.
-//
-// Two tools, and only two, for a default install: `talk_send` puts one message
-// into another session and `talk_inbox` reads what a session has said. A host
-// that opts in with the `boardFile` option (or `board: true`) also gets the
-// board pair, `talk_board` and `talk_claim`, for its own coordination board;
-// that convention belongs to the host, not to this package. The other eleven
-// lifecycle verbs are gone: this package talks, it does not manage sessions.
-//
-// The backend is the harness's own local service, reached over HTTP with the
-// credential the service already publishes. No CLI child per call, no shell, no
-// secret crossing this module's public surface: `transport.mjs` resolves the
-// endpoint once and is the only file that speaks to the wire.
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { Plugin } from '@opencode/plugin';
@@ -21,49 +8,22 @@ import { call as httpCall } from './transport.mjs';
 
 const READ_DEFAULT_LIMIT = 20;
 const READ_MAX_LIMIT = 100;
-// The version stamped into the machine-readable envelope. It comes from the
-// shipped manifest, never a literal: release.yml rewrites package.json to the
-// derived version before it runs the tests, so a baked-in version goes stale
-// exactly when a release is derived. No new dependency, no network, no cache.
 export function readManifestVersion(manifest) {
   const value = JSON.parse(fs.readFileSync(manifest, 'utf8')).version;
   if (typeof value !== 'string' || !value) throw new Error('package.json has no version');
   return value;
 }
 const VERSION = readManifestVersion(new URL('../package.json', import.meta.url));
-// The envelope travels in `text`, not only in metadata: metadata is not guaranteed
-// to reach the model's context. A text that already opens this way is passed on
-// byte for byte, so a relayed message is never wrapped a second time.
 const ENVELOPE_PREFIX = '[oc-talk] from ';
 const REPLY_LIMIT = 20;
-// Bounded block for `wait`: how long a caller may hold a turn waiting for the
-// peer's turn boundary, and how often the newest message is re-read while it does.
 const WAIT_DEFAULT_SECONDS = 0;
 const WAIT_MAX_SECONDS = 600;
 const POLL_INTERVAL_MS = 250;
 
-// Delivery. There is one lane: `steer` puts the message into the target's
-// current turn at its next step boundary, which is where a correction or a new
-// instruction belongs when the peer is mid-task. `queue` is gone: a message that
-// waits for a turn to end is a message the sender did not need yet, and the
-// server's own queue is not this plugin's to schedule. The field is kept so a
-// caller written against 0.4 can be told plainly that the lane was removed.
 const DELIVERY = 'steer';
 const DELIVERY_VALUES = [DELIVERY];
-// A leading `[steer]` or `STEER:` in any case, with its surrounding whitespace.
-// The marker is stripped from whatever is delivered, because a model that writes
-// it means it as routing and not as content. It counts only when whitespace or
-// the end of the text follows the token, so a Markdown link like
-// `[steer](https://example.com)` stays content and arrives intact. `[queue]` is
-// not a marker any more: it is ordinary text and is delivered as written.
 const MARKER_RE = /^\s*(?:\[steer\]|steer\s*:)(?=\s|$)\s*/i;
 
-// Pure routing for one send: no I/O, no clock, exported so the contract is proved
-// offline. It no longer picks a lane — there is only one — so it has two jobs
-// left: strip a leading marker, and report why the lane was what it was.
-// `delivery` is the caller's argument, already validated as the one lane or
-// absent. A `wait` is not a parameter: it is a poll that runs after the send and
-// cannot change what was sent.
 function classifyDelivery(text, delivery) {
   const raw = typeof text === 'string' ? text : '';
   const marker = MARKER_RE.exec(raw);
@@ -73,19 +33,9 @@ function classifyDelivery(text, delivery) {
   return { delivery: DELIVERY, reason: 'default', text: body };
 }
 
-// One live tool-transform registration per host location, keyed by location.
-// The host boots this plugin once per location (workspace + directory) and each
-// boot has its own tool domain, so a single module-level handle was the bug: the
-// second location's setup disposed the first location's transform, and the first
-// location's sessions were left with zero oc-talk tools. A reload re-runs setup
-// for the same location on this cached module instance, so the map — not a
-// one-shot boolean — is the truth about what is live: setup disposes only its own
-// location's handle before re-registering, never another location's.
 const FALLBACK_KEY = ':';
 const registrations = new Map();
 
-// The location a ctx belongs to. A ctx without a location keeps one stable
-// fallback key, so a single-location host behaves exactly as before.
 function locationKey(ctx) {
   const loc = ctx && ctx.location;
   if (!loc) return FALLBACK_KEY;
@@ -111,9 +61,6 @@ function done(value) {
   return { content: JSON.stringify(value) };
 }
 
-// Every backend call goes through this seam so the offline suite can swap in a
-// recording backend and prove the exact payload without a peer. Production never
-// calls setApiRunner, so the runner is always the HTTP transport there.
 let apiRunner = httpCall;
 
 function runApi(args, opts) {
@@ -124,11 +71,7 @@ function setApiRunner(fn) {
   apiRunner = typeof fn === 'function' ? fn : httpCall;
 }
 
-// The board file is a seam for the same reason as apiRunner: the offline suite
-// points the real tools at a fixture, while production always reads the current
-// repo's `.nstack/board.yaml`. No row is held in module state — the file is the
-// only truth, re-read on every call.
-let boardFileOverride = null; // the offline suite's seam; production never sets it
+let boardFileOverride = null;
 
 function setBoardFile(file) {
   boardFileOverride = typeof file === 'string' && file ? file : null;
@@ -138,8 +81,6 @@ function boardFileFor(directory) {
   return boardFileOverride || defaultBoardFile(directory);
 }
 
-// The board's public row: exactly the five fields the contract names, whatever
-// extra keys a human kept in the file.
 function boardRow(row) {
   const out = {};
   for (const field of BOARD_FIELDS) out[field] = row[field] || '';
@@ -147,8 +88,6 @@ function boardRow(row) {
 }
 
 const ID_RE = /^ses_/;
-// Resolution follows at most this many search pages: past that the scan reports
-// truncated:true instead of claiming not-found or a complete candidate set.
 const SESSION_PAGE_LIMIT = 100;
 const RESOLVE_MAX_PAGES = 20;
 
@@ -182,7 +121,6 @@ async function authorizeTarget(callerID, target, signal) {
   return { ok: true, caller };
 }
 
-// The service omits parentID for a primary session, so an absent value means primary.
 function mapSession(s) {
   return {
     id: s.id,
@@ -193,8 +131,6 @@ function mapSession(s) {
   };
 }
 
-// Display listing: the server's default page (newest 50) unless the caller
-// passes limit/cursor. A parentID narrows the page to one dispatcher's workers.
 async function listSessions(opts) {
   const args = ['session.list'];
   if (opts && opts.limit !== undefined) {
@@ -216,17 +152,12 @@ async function listSessions(opts) {
   return { ok: true, sessions: rows.map(mapSession), cursor };
 }
 
-// Direct id lookup: GET /api/session/{id}. No list, no pagination. A 404 is a
-// truthful session_not_found; anything else is reported as it came back.
 async function getSession(id, opts) {
   const r = await runApi(['session.get', '--param', 'sessionID=' + id], { signal: opts && opts.signal });
   if (!r.ok) return r;
   return { ok: true, session: mapSession(r.json.data || {}) };
 }
 
-// Substring resolution through the route that actually matches titles: the host
-// silently ignores `?title=`, `search` is the key. Pages keep the same search
-// term; a page that still has a next cursor marks the scan truncated.
 async function scanSessions(query, opts) {
   const all = [];
   let cursor = null;
@@ -251,16 +182,6 @@ function nearMisses(sessions, query) {
   return hits.concat(rest).slice(0, 5).map((s) => ({ id: s.id, title: s.title }));
 }
 
-// One shared resolver. Id-shaped `session` (/^ses_/) resolves by a direct
-// GET /api/session/{id}: never a search, never ambiguous. Anything else is an
-// exact-substring title match (case-sensitive) over the server's search pages:
-// zero hits fail with nearMisses, several fail with candidates, and a scan that
-// hit its page cap refuses with ambiguous_scan even on a single hit — an
-// unscanned session may match too, so uniqueness is unproven. Never guesses, and
-// the candidate list comes back as data rather than as a throw.
-//
-// `scan` and `get` are injectable so resolution can be proved offline; the tools
-// always call them with the real backend.
 async function resolveTarget(session, scan = scanSessions, get = getSession, opts = {}) {
   if (typeof session !== 'string' || !session) {
     return { ok: false, error: 'bad_request', reason: 'session must be a session id or title substring' };
@@ -278,9 +199,6 @@ async function resolveTarget(session, scan = scanSessions, get = getSession, opt
   if (opts.signal && opts.signal.aborted) return { ok: false, error: 'cancelled', reason: 'request cancelled' };
   if (!scanned.ok) return { ok: false, error: scanned.code, reason: 'search failed: ' + scanned.detail };
   const hits = scanned.sessions.filter((s) => s.title.includes(session));
-  // A capped scan cannot prove uniqueness: an unscanned session may match too,
-  // so even a single hit is not an authorization. Refuse and hand back what was
-  // seen. The id path above never scans, so it is unaffected.
   if (scanned.truncated && hits.length > 0) {
     return {
       ok: false,
@@ -309,8 +227,6 @@ async function resolveTarget(session, scan = scanSessions, get = getSession, opt
   };
 }
 
-// Assistant text lives in `content[]` parts of type text, and the user echo does
-// too; a flat `text` field wins when the host sends one.
 function messageText(m) {
   if (typeof m.text === 'string') return m.text;
   if (Array.isArray(m.content)) {
@@ -322,8 +238,6 @@ function messageText(m) {
   return '';
 }
 
-// Tool calls ride the same envelope as text: one row per `content[]` part of
-// type tool, named the way the part names it, with its status when it has one.
 function messageTools(m) {
   if (!Array.isArray(m.content)) return [];
   return m.content
@@ -336,9 +250,6 @@ function messageTools(m) {
     });
 }
 
-// One inbox row: who said it, what it said, which tools ran, when. `role` is the
-// message's own type where the host names it, so `idle` stays visible as the turn
-// boundary rather than being flattened into a user or assistant row.
 function messageRow(m) {
   return {
     id: m.id,
@@ -349,9 +260,6 @@ function messageRow(m) {
   };
 }
 
-// Two header lines, one blank line, then the caller's text verbatim. The peer
-// needs the sender id and title to address a reply, and the explicit reply line
-// makes that channel discoverable without metadata.
 function envelopeText(text, callerID, callerTitle) {
   return (
     ENVELOPE_PREFIX + callerID + ' "' + callerTitle + '"\n' +
@@ -360,8 +268,6 @@ function envelopeText(text, callerID, callerTitle) {
   );
 }
 
-// Newest-first page -> fresh rows after baseline, returned oldest-first, capped.
-// If baseline is not on the page, the whole page is newer; cap after filtering own ids.
 function replyRowsFromNewest(messages, baselineID, ownIDs) {
   const desc = Array.isArray(messages) ? messages : [];
   const at = baselineID ? desc.findIndex((m) => m && m.id === baselineID) : -1;
@@ -373,8 +279,6 @@ function replyRowsFromNewest(messages, baselineID, ownIDs) {
     .map((m) => ({ role: m.role || m.type, text: messageText(m) }));
 }
 
-// `wait` is seconds, default 0 (never block). A non-negative number is the only
-// accepted spelling; anything else is a typed refusal, never a fallback.
 function parseWait(value, fallback) {
   if (value === undefined) return { ok: true, value: fallback };
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
@@ -390,10 +294,6 @@ function sleep(ms, signal) {
       if (signal) signal.removeEventListener('abort', finish);
       resolve();
     };
-    // No unref: a sleep is the work a wait is doing, so it must hold the loop
-    // open until it fires. An unref'd timer here lets a process with nothing
-    // else pending exit mid-wait, and a pending promise that no handle keeps
-    // alive is a hang, not a wait.
     const t = setTimeout(finish, ms);
     if (signal) {
       if (signal.aborted) finish();
@@ -402,8 +302,6 @@ function sleep(ms, signal) {
   });
 }
 
-// A deadline that keeps the loop alive while it is pending, for the same reason
-// as sleep(). `AbortSignal.timeout()` is unref'd by definition.
 function deadlineSignal(ms) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => {
@@ -413,9 +311,6 @@ function deadlineSignal(ms) {
   return ctrl.signal;
 }
 
-// The id of the newest message in a session, or '' when it has none. Captured
-// before a send or a blocking read: the turn boundary that follows must be a
-// message this capture did not see.
 async function newestMessageID(sessionID, opts) {
   const r = await runApi(['session.message.list', '--param', 'sessionID=' + sessionID, '--param', 'limit=1'], { signal: opts && opts.signal });
   if (!r.ok) return { ok: false, code: r.code || 'backend_error', detail: r.detail || 'read failed' };
@@ -423,12 +318,6 @@ async function newestMessageID(sessionID, opts) {
   return { ok: true, id: (rows[0] && rows[0].id) || '' };
 }
 
-// The turn boundary, read rather than guessed: a message that was not there
-// before the caller acted, of type `idle`, marks the end of the turn that action
-// started. A bare `idle` is not enough — the session's previous boundary marker
-// is still the newest message until the new turn produces anything, and accepting
-// it would report a completion that never happened. Poll until both hold or the
-// budget runs out; a peer that never idles reports timedOut:true.
 async function waitForIdle(sessionID, waitMs, sinceID, opts = {}) {
   const start = Date.now();
   const deadline = start + waitMs;
@@ -460,10 +349,6 @@ async function waitForIdle(sessionID, waitMs, sinceID, opts = {}) {
   }
 }
 
-// Canonical internal order is chronological ascending (oldest first):
-// the first page asks order=asc explicitly and cursor pages follow with the
-// cursor alone (the cursor preserves that order; cursor+order is 400), so the
-// accumulation is oldest-to-newest with no reversal anywhere on this path.
 async function collectMessages(sessionID, perPage, maxPages, signal) {
   const asc = [];
   let cursor = null;
@@ -482,11 +367,6 @@ async function collectMessages(sessionID, perPage, maxPages, signal) {
   return { ok: true, messages: asc };
 }
 
-// Dispose one location's live registration, if any, and forget it. Only that
-// key's transform is touched: another location's registration is live for its
-// own sessions. Safe to call when there is none, and safe to call on a
-// registration the host already disposed on unload (the host's dispose is an
-// idempotent finalizer).
 function dropRegistration(key) {
   const current = registrations.get(key);
   registrations.delete(key);
@@ -496,22 +376,13 @@ function dropRegistration(key) {
 
 async function ensureTools(ctx) {
   const installDir = (ctx && ctx.location && ctx.location.directory) || undefined;
-  // The board path is configured, not guessed: cwd, session directory and project
-  // root all disagree in a harness whose board lives one level down from home.
   const optionFile = ctx && ctx.options && typeof ctx.options.boardFile === 'string' ? ctx.options.boardFile : undefined;
-  // Board coordination is opt-in. An empty options object is the public default:
-  // no board path is guessed, no board tool is registered, and no host-only
-  // convention is advertised to a consumer who never configured one.
   const boardOptIn = !!(optionFile || (ctx && ctx.options && ctx.options.board === true));
   const canonical = (ctx && ctx.location && ctx.location.project && ctx.location.project.canonical) || undefined;
   const resolveBoard = () => boardFileOverride || optionFile || defaultBoardFile(canonical || installDir);
   const transform = ctx && ctx.tool && ctx.tool.transform;
   if (typeof transform !== 'function') return null;
   const key = locationKey(ctx);
-  // Dispose this location's previous registration before re-registering: a reload,
-  // or the server path after setup, must replace that location's transform instead
-  // of stacking a second one or skipping the call. Another location's transform is
-  // a different key and stays live.
   await dropRegistration(key);
   const registration = await transform((tools) => {
     tools.add({
@@ -538,18 +409,12 @@ async function ensureTools(ctx) {
           return fail('bad_request', 'text must be a non-empty string');
         }
         if (args.delivery !== undefined && (typeof args.delivery !== 'string' || !DELIVERY_VALUES.includes(args.delivery))) {
-          // The removed lane is refused in its own words. Steering a caller who
-          // asked to queue would change the meaning of what they wrote, so the
-          // request fails instead of being quietly reinterpreted.
           if (args.delivery === 'queue') return fail('bad_request', 'queue removed; oc-talk is steer-only');
           return fail('bad_request', 'delivery must be steer; queue removed, oc-talk is steer-only');
         }
         const w = parseWait(args.wait, WAIT_DEFAULT_SECONDS);
         if (!w.ok) return fail(w.error, w.reason);
         const route = classifyDelivery(args.text, args.delivery);
-        // A marker is routing, so a message that is only a marker leaves nothing
-        // to deliver: fail here, before any backend call, instead of admitting an
-        // empty body into the peer.
         if (!route.text) return fail('bad_request', 'text is only a delivery marker, so there is nothing to deliver');
         const signal = context && context.signal;
         const t = await resolveTarget(args.session, scanSessions, getSession, { signal });
@@ -559,8 +424,6 @@ async function ensureTools(ctx) {
         const access = await authorizeTarget(callerID, t, signal);
         if (!access.ok) return access.response;
         const callerTitle = access.caller.title || '';
-        // The baseline is read before the send: the turn boundary this call waits
-        // for must be a message that did not exist when the message was sent.
         let baseline = '';
         if (w.value > 0) {
           const before = await newestMessageID(t.id, { signal });
@@ -572,17 +435,10 @@ async function ensureTools(ctx) {
           baseline = before.id;
         }
         if (signal && signal.aborted) return fail('cancelled', 'request cancelled');
-        // The service types this field as a message id (`msg_...`): a fresh one per
-        // send keeps the admission idempotent without ever replaying a real one.
         const clientID = 'msg_' + randomUUID().replaceAll('-', '');
-        // Never double-wrap a message that already carries an envelope: a peer
-        // relaying a note back keeps the original sender and reply target.
         const addressed = route.text.startsWith(ENVELOPE_PREFIX)
           ? route.text
           : callerID ? envelopeText(route.text, callerID, callerTitle) : route.text;
-        // Synthetic input is the host's stealth lane: it reaches the model as
-        // injected session input and is filed as type `synthetic`, never as a user
-        // turn. `resume` is omitted on purpose so the host schedules execution.
         const r = await runApi(['post', '/api/session/' + t.id + '/synthetic', '--data', JSON.stringify({
           text: addressed,
           delivery: route.delivery,
@@ -595,9 +451,6 @@ async function ensureTools(ctx) {
           return fail(r.code, 'send failed: ' + r.detail);
         }
         const d = r.json.data || {};
-        // The lane and the reason for it are reported, not assumed: a reader has
-        // to be able to see that the message steered, and why the text was what
-        // it was. `deliveryReason` is `explicit`, `marker` or `default`.
         const out = {
           id: d.id || '',
           sessionID: d.sessionID || t.id,
@@ -686,8 +539,6 @@ async function ensureTools(ctx) {
         let inboxWaitTimer;
         try {
           if (w.value > 0) {
-            // Same baseline rule as a blocking send: the boundary must be a message
-            // this call did not already see.
             const before = await newestMessageID(t.id, { signal });
             if (signal && signal.aborted) return fail('cancelled', 'request cancelled');
             if (!before.ok) {
@@ -706,11 +557,6 @@ async function ensureTools(ctx) {
             }
             out.timedOut = waited.timedOut;
           }
-          // Dispatch on shape, never on absence: a `msg_` value is a message id and
-          // must be found on the page it is read against - silently treating a
-          // missing id as a cursor pages somewhere the caller never asked for.
-          // Anything else is an opaque cursor and goes to the server verbatim, with
-          // the same `type` filter, never combined with `order`.
           const isMessageID = args.since !== undefined && /^msg_/.test(args.since);
           const listArgs = ['session.message.list', '--param', 'sessionID=' + t.id, '--param', 'limit=' + limit];
           if (args.type !== undefined) listArgs.push('--param', 'type=' + args.type);
@@ -835,8 +681,6 @@ async function ensureTools(ctx) {
         if (args.reason !== undefined && typeof args.reason !== 'string') return fail('bad_request', 'reason must be a string');
         const file = resolveBoard();
         if (signal && signal.aborted) return fail('cancelled', 'request cancelled');
-        // A takeover needs a real liveness answer taken before the lock. Bind
-        // that answer to the holder we saw; plan refuses if the holder changed.
         let liveness;
         if (args.takeover === true) {
           const pre = readBoard(file);
@@ -847,8 +691,6 @@ async function ensureTools(ctx) {
           if (signal && signal.aborted) return fail('cancelled', 'request cancelled');
           liveness = { session: holder.session, live: looked.ok, code: looked.code || '' };
         }
-        // One lock covers read, decide and write, so two claims cannot both see
-        // a free seam. Row keys on (session, seam): a session may hold two seams.
         const result = await claim(file, (rows) => plan(rows, { caller, seam, state, ticket: args.ticket, takeover: args.takeover, reason: args.reason, liveness }));
         if (!result.ok) return fail(result.error, result.reason);
         return done(boardRow(result.row));
@@ -873,16 +715,6 @@ export {
   waitForIdle,
 };
 
-// V2 plugin definition, and the only shape the V2 host executes: a V1 object
-// export is loaded (it appears in `opencode plugin list`) but its `setup` is
-// never called, which is exactly how this package registered zero tools. The
-// V1 `server` fallback is gone for the same reason: a V1 implementation does not
-// run in V2, so it was dead weight that also misread as a live path.
-//
-// `setup` returns void by design: `ensureTools` keeps one live registration per
-// location and disposes only that location's own registration before
-// re-registering, so a reload replaces the transform instead of stacking a
-// second one, and a second location never disposes the first location's tools.
 export default Plugin.define({
   id: 'oc-talk',
   async setup(ctx) {

@@ -2,9 +2,6 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-// Windows has no Node Job Object API. This in-process PowerShell helper uses
-// only process/job handles; it never opens credentials or alternate tokens.
-// The server is born suspended and cannot run before assignment to our job.
 const supervisor = String.raw`
 using System;
 using System.ComponentModel;
@@ -120,7 +117,6 @@ export function ownedProcessCacheFile(): string {
   return join(directory, hash + ".dll");
 }
 
-/** Start a private native process enclosed in an owned Windows job. */
 export function ownedProcess(command: string, args: string[], ownerPid = process.pid): { command: string; args: string[] } {
   const encoded = (value: string) => Buffer.from(value).toString("base64");
   const decode = (value: string) => `[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded(value)}'))`;

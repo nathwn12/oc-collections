@@ -1,5 +1,3 @@
-// Regressions for confirmed bugs B1, B2, B4, B5, B6 and B7.
-// Each test reproduces the exact condition that produced the wrong title.
 
 import { expect, test } from "bun:test";
 import plugin from "../index.js";
@@ -15,7 +13,6 @@ function mount(ctx) {
 const lastFor = (ctx, sessionID) =>
   ctx.updates.filter((u) => u.sessionID === sessionID).at(-1)?.title;
 
-// B1: a compaction event is not a state change.
 test("B1: session.compaction.started leaves an unstamped parked title alone", async () => {
   const ctx = createFakeCtx();
   ctx.seed("b1", { title: "parked: my scope", time: { busy: 10, idle: 5 } });
@@ -30,7 +27,6 @@ test("B1: session.compaction.started leaves an unstamped parked title alone", as
   expect(ctx.record("b1").title).toBe("parked: my scope");
 });
 
-// B2: a whole-title state word is a marker, not body text.
 test("B2: a bare closed title never reopens as active: closed", async () => {
   const ctx = createFakeCtx();
   ctx.seed("b2", { title: "closed", time: { busy: 10, idle: 5 } });
@@ -50,7 +46,6 @@ test("B2: a bare parked title keeps its exact text when its state is confirmed",
   expect(ctx.record("b2p").metadata["oc-title"].state).toBe("parked");
 });
 
-// B4: a repeated created event is not a lifecycle state change.
 test("B4: a duplicate session.created does not reactivate a stamped parked session", async () => {
   const ctx = createFakeCtx();
   ctx.seed("b4", {
@@ -80,7 +75,6 @@ test("B4: the writer guards created against a stamped parked session", async () 
   expect(ctx.record("b4w").title).toBe("parked: my scope");
 });
 
-// B5: the applied-seq watermark must survive a writer reload.
 test("B5: a stale seq is dropped after a writer reload", async () => {
   const ctx = createFakeCtx();
   ctx.seed("b5", { title: "fresh" });
@@ -94,7 +88,6 @@ test("B5: a stale seq is dropped after a writer reload", async () => {
   expect(ctx.record("b5").title).toBe("active: fresh");
 });
 
-// B6: a failed host update must not consume its seq.
 test("B6: a failed host update leaves the event retryable at the same seq", async () => {
   const ctx = createFakeCtx();
   ctx.seed("b6", { title: "fresh" });
@@ -113,7 +106,6 @@ test("B6: a failed host update leaves the event retryable at the same seq", asyn
   expect(ctx.record("b6").title).toBe("parked: fresh");
 });
 
-// B7: invalid config must not disable the cap or emit an empty body.
 test("B7: invalid maxLength and blank fallbackTitle fall back to safe values", () => {
   expect(normalizeTitle("abcdef", "active", { maxLength: -1 })).toBe("active: abcdef");
   expect(normalizeTitle("a".repeat(300), "active", { maxLength: -1 })).toBe(
