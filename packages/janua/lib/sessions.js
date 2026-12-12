@@ -1116,6 +1116,11 @@ export class SessionManager {
 
       const reply = this.#readReply(session, requested, maxBytes, raw);
       const atDeadline = Date.now() >= deadline;
+      // Snapshot "window full" with the reply, before the match await below:
+      // output arriving while the worker evaluates would otherwise make a
+      // reply that consumed everything buffered look full, and the read
+      // would return early with matched: false instead of waiting on.
+      const windowFullAtReply = reply.cursor < session.ring.total && !reply.incomplete;
       const matched = pattern === null
         ? true
         : await this.#matchRuntime.test(pattern.source, reply.data);
@@ -1138,8 +1143,13 @@ export class SessionManager {
         // returned cursor, so a pattern past the window is not silently lost.
         // A tail held before an unfinished character is not a full window: its
         // remaining bytes can still complete the pattern, so keep waiting.
-        const windowFull = reply.cursor < session.ring.total && !reply.incomplete;
-        if (result.matched || result.exited || atDeadline || windowFull) return result;
+        if (result.matched || result.exited || atDeadline || windowFullAtReply) return result;
+        // Output that arrived while the match was evaluating is not in this
+        // reply, but waiting here would park on a change that already
+        // happened: loop and re-read from the caller's cursor instead. An
+        // incomplete tail is excluded, since re-reading it unchanged would
+        // spin; that case waits for the bytes that complete it.
+        if (!reply.incomplete && session.ring.total > reply.cursor) continue;
         await waitForChange(session, deadline - Date.now());
         continue;
       }
