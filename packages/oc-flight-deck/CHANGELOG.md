@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The sidebar ticker no longer writes its frame store to the host at the configured refresh while a session is busy: the busy interval is floored at 250ms, so the default 100ms refresh writes 4 times a second instead of 10 against the host effect queue. Idle cadence is unchanged (one write a second), and no row, label or figure changed.
+
 ## [0.25.14] - 2026-12-12
 
 ### Fixed

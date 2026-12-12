@@ -22,6 +22,11 @@ interface Ticker {
 
 export const TICKER_KEY = "flight-deck.frame";
 
+// Busy sessions write the frame store on the ticker interval; the caller
+// floors the interval at this value so a fast refresh cannot turn
+// into a write flood (10Hz at the 100ms default).
+export const TICKER_FLOOR_MS = 250;
+
 const IDLE_REFRESH_MS = 1_000;
 
 function readFrame(store: FrameStore | undefined): number {
