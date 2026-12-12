@@ -7,7 +7,7 @@
 // shape is what the host executes either way.
 
 import { createClient } from "./ipc.mjs";
-import { resolveOpenedAtWithStorage, defaultStateFile } from "./epoch.mjs";
+import { resolveOpenedAtMemory, defaultStateFile } from "./epoch.mjs";
 import { buildActivity, planAction, gateAfterAction, normalizeInterval } from "./presence.mjs";
 import { createState, applyEvent, selectSnapshot, revisionOf } from "./state.mjs";
 
@@ -66,6 +66,7 @@ let epochPid = process.pid;
 let epochStateFile = defaultStateFile();
 let epochRead;
 let epochWrite;
+let epochMemoryStore;
 
 /** @param {(opts: object) => object} fn */
 export function __setClientFactory(fn) {
@@ -109,7 +110,8 @@ let catalogSizes = () => ({ catalogs: 0, catalogAttempts: 0 });
 export function __catalogCacheSizes() { return catalogSizes(); }
 
 /** @param {{uptime?: () => number, pid?: number, stateFile?: string,
- *   read?: (file: string) => any, write?: (file: string, record: object) => void}} [options] */
+ *   read?: (file: string) => any, write?: (file: string, record: object) => void,
+ *   memoryStore?: object}} [options] */
 export function __setEpochEnv(options) {
   epochUptime = typeof options?.uptime === 'function' ? options.uptime : () => process.uptime();
   epochPid = Number.isFinite(options?.pid) ? options.pid : process.pid;
@@ -117,6 +119,7 @@ export function __setEpochEnv(options) {
     ? options.stateFile : defaultStateFile();
   epochRead = typeof options?.read === 'function' ? options.read : undefined;
   epochWrite = typeof options?.write === 'function' ? options.write : undefined;
+  epochMemoryStore = options?.memoryStore && typeof options.memoryStore === 'object' ? options.memoryStore : undefined;
 }
 
 /** @param {{now?: () => number, setTimeout?: Function, clearTimeout?: Function}} [options] */
@@ -240,14 +243,13 @@ export default {
 
       // Once per setup, never per turn: a fresh record (or, failing that, the
       // host process start time) survives /reload, so Discord keeps counting.
-      const openedAt = await resolveOpenedAtWithStorage({
+      const openedAt = resolveOpenedAtMemory({
         now: () => clock(),
         uptime: epochUptime,
         pid: epochPid,
         stateFile: epochStateFile,
-        read: epochRead,
         write: epochWrite,
-        storage: ctx.storage,
+        memoryStore: epochMemoryStore,
         trace,
       });
       const directory = ctx.location && typeof ctx.location.directory === 'string' && ctx.location.directory

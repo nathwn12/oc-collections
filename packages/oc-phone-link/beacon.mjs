@@ -3,7 +3,7 @@ import { request as httpRequest, Agent as HttpAgent, createServer as createHttpS
 import { createServer as createHttpsServer } from "node:https";
 import { connect } from "node:net";
 import { networkInterfaces, hostname } from "node:os";
-import { spawnSync } from "node:child_process";
+import { spawnSync, spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pbkdf2 as cryptoPbkdf2, randomBytes, createHash, timingSafeEqual } from "node:crypto";
@@ -41,6 +41,13 @@ const KEY_COOKIE_MAX_AGE = 180 * 24 * 60 * 60; // matches KEY_TTL
 const KEY_PERSIST_MS = 60 * 1000;
 const KEY_CAP = 16;
 const UPSTREAM_TIMEOUT_MS = 5000;
+const MAX_CONNECTIONS = 512;
+const PORT_POS_TTL_MS = 30000;
+const PORT_NEG_TTL_MS = 30000;
+const BIND_RETRY_MS = 2000;
+let upstreamTimeoutMs = UPSTREAM_TIMEOUT_MS;
+let bindRetryMs = BIND_RETRY_MS;
+let portNegTtlMs = PORT_NEG_TTL_MS;
 const UPSTREAM_PROBE_MS = 400;
 const PIN_ITER = 600000;
 const DERIVE_MAX = 2;
@@ -51,8 +58,49 @@ let now = () => Date.now();
 const AUTH_FAIL_MAX = 5; // wrong PINs per source before a lockout
 const AUTH_WINDOW_MS = 5 * 60 * 1000; // window those wrong PINs are counted in
 const AUTH_LOCKOUT_MS = 15 * 60 * 1000; // lockout after the fifth wrong PIN
+const AUTH_GLOBAL_FAIL_MAX = 10; // wrong PINs across all sources before a global lockout
+const AUTH_GLOBAL_WINDOW_MS = 15 * 60 * 1000; // window global wrong PINs are counted in
+const AUTH_GLOBAL_LOCKOUT_MS = 15 * 60 * 1000; // global lockout; never shorter than the per-IP lockout
 const AUTH_MAP_MAX = 1024;
 const authFails = new Map(); // ip -> { count, first, until }
+const authGlobalFails = { count: 0, first: 0, until: 0 };
+
+function resetAuthGlobalFails() {
+  authGlobalFails.count = 0;
+  authGlobalFails.first = 0;
+  authGlobalFails.until = 0;
+}
+
+function authGlobalBlocked() {
+  if (!authGlobalFails.count && !authGlobalFails.until) return 0;
+  const t = now();
+  if (authGlobalFails.until) {
+    if (t < authGlobalFails.until) return Math.max(1, Math.ceil((authGlobalFails.until - t) / 1000));
+    resetAuthGlobalFails();
+    return 0;
+  }
+  if (t - authGlobalFails.first >= AUTH_GLOBAL_WINDOW_MS) resetAuthGlobalFails();
+  return 0;
+}
+
+function noteAuthGlobalFail() {
+  const t = now();
+  if (authGlobalFails.until) {
+    if (t < authGlobalFails.until) return false;
+    resetAuthGlobalFails();
+  }
+  if (!authGlobalFails.count || t - authGlobalFails.first >= AUTH_GLOBAL_WINDOW_MS) {
+    authGlobalFails.count = 0;
+    authGlobalFails.first = t;
+  }
+  authGlobalFails.count += 1;
+  if (authGlobalFails.count < AUTH_GLOBAL_FAIL_MAX) return false;
+  authGlobalFails.until = t + AUTH_GLOBAL_LOCKOUT_MS;
+  authGlobalFails.count = 0;
+  authGlobalFails.first = 0;
+  log("auth global lockout", AUTH_GLOBAL_FAIL_MAX, "wrong PINs in", (AUTH_GLOBAL_WINDOW_MS / 60000) + "m; locked", (AUTH_GLOBAL_LOCKOUT_MS / 60000) + "m");
+  return true;
+}
 
 function capAuthFails(t) {
   if (authFails.size <= AUTH_MAP_MAX) return;
@@ -69,16 +117,17 @@ function capAuthFails(t) {
 }
 
 function authBlocked(ip) {
+  const globalWait = authGlobalBlocked();
   const e = authFails.get(ip);
-  if (!e) return 0;
+  if (!e) return globalWait;
   const t = now();
   if (e.until) {
-    if (t < e.until) return Math.max(1, Math.ceil((e.until - t) / 1000));
+    if (t < e.until) return Math.max(globalWait, Math.ceil((e.until - t) / 1000));
     authFails.delete(ip);
-    return 0;
+    return globalWait;
   }
-  if (t - e.first >= AUTH_WINDOW_MS) { authFails.delete(ip); return 0; }
-  return 0;
+  if (t - e.first >= AUTH_WINDOW_MS) { authFails.delete(ip); return globalWait; }
+  return globalWait;
 }
 
 // Only a wrong PIN counts as a guess. beginGuess is the in-flight lockout gate;
@@ -96,10 +145,12 @@ function noteAuthFail(ip) {
   authFails.set(ip, e);
   capAuthFails(t);
   if (armed) log("auth lockout", ip, AUTH_FAIL_MAX, "wrong PINs in", (AUTH_WINDOW_MS / 60000) + "m; locked", (AUTH_LOCKOUT_MS / 60000) + "m");
-  return armed;
+  const globalArmed = noteAuthGlobalFail();
+  return armed || globalArmed;
 }
 
 function beginGuess(ip) {
+  if (authGlobalBlocked()) return false;
   const t = now();
   const e = authFails.get(ip);
   if (e && e.until) {
@@ -109,7 +160,10 @@ function beginGuess(ip) {
   return true;
 }
 
-const noteAuthOk = (ip) => authFails.delete(ip);
+function noteAuthOk(ip) {
+  authFails.delete(ip);
+  resetAuthGlobalFails();
+}
 
 const AUTH_INFLIGHT_MAX = 6;
 const AUTH_INFLIGHT_TOTAL = 32;
@@ -602,30 +656,67 @@ function ensureCert() {
   return true;
 }
 
-const run = (args) => {
-  const r = spawnSync("opencode", args, { encoding: "utf8", windowsHide: true, timeout: 20000 });
-  return { ok: r.status === 0, out: (r.stdout || "").trim(), err: (r.stderr || "").trim() };
-};
+function spawnText(cmd, args, timeoutMs) {
+  return new Promise((resolve) => {
+    let done = false;
+    let timer = null;
+    const finish = (v) => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      resolve(v);
+    };
+    let child;
+    try {
+      child = spawn(cmd, args, { windowsHide: true });
+    } catch (e) {
+      finish({ ok: false, out: "", err: String((e && e.message) || e) });
+      return;
+    }
+    timer = setTimeout(() => {
+      try { child.kill(); } catch {}
+      finish({ ok: false, out: "", err: "timeout" });
+    }, timeoutMs);
+    if (timer.unref) timer.unref();
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d) => { if (out.length < 1000000) out += d; });
+    child.stderr.on("data", (d) => { if (err.length < 1000000) err += d; });
+    child.on("error", (e) => finish({ ok: false, out: out.trim(), err: String((e && e.message) || e) }));
+    child.on("close", (code) => finish({ ok: code === 0, out: out.trim(), err: err.trim() }));
+  });
+}
+
+const runAsync = (args) => spawnText("opencode", args, 20000);
 
 let cache = { at: 0, password: "" };
-function password() {
+let passwordFlight = null;
+async function resolvePassword() {
   const fromEnv = process.env.OC_PHONE_LINK_PASSWORD || process.env.OPENCODE_SERVER_PASSWORD || "";
   if (fromEnv) { cache = { at: Date.now(), password: fromEnv }; return fromEnv; }
   if (Date.now() - cache.at < PASSWORD_NEG_TTL) return cache.password;
-  const r = run(["service", "get", "password"]);
-  const value = r.ok && r.out ? r.out.split(/\r?\n/).pop().trim() : "";
-  cache = { at: Date.now(), password: value };
-  return value;
+  if (passwordFlight) return passwordFlight;
+  passwordFlight = (async () => {
+    try {
+      const r = await runAsync(["service", "get", "password"]);
+      const value = r.ok && r.out ? r.out.split(/\r?\n/).pop().trim() : "";
+      cache = { at: Date.now(), password: value };
+      return value;
+    } finally {
+      passwordFlight = null;
+    }
+  })();
+  return passwordFlight;
 }
 
 const BEACON_PORTS = new Set([UDP_PORT, HTTPS_PORT, PROXY_PORT, LOOPBACK_PORT, EXPOSED_PORT]);
 
-function selfPort() {
-  const r = spawnSync("netstat", ["-ano", "-p", "TCP"], { encoding: "utf8", windowsHide: true, timeout: 15000 });
-  if (r.status !== 0) return 0;
+async function resolveSelfPort() {
+  const r = await spawnText("netstat", ["-ano", "-p", "TCP"], 15000);
+  if (!r.ok) return 0;
   const own = String(process.pid);
   const found = new Set();
-  for (const line of (r.stdout || "").split(/\r?\n/)) {
+  for (const line of r.out.split(/\r?\n/)) {
     const m = line.match(/^\s*TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)\s*$/i);
     if (!m || m[2] !== own) continue;
     const p = Number(m[1]);
@@ -640,28 +731,44 @@ function selfPort() {
 
 let optsPort = 0;
 let portCache = { at: 0, port: 0, ttl: 0 };
-function port() {
+let portFlight = null;
+function cachedPort() { return portCache.port || OPENCODE_PORT; }
+async function resolvePort() {
   if (portCache.port && Date.now() - portCache.at < portCache.ttl) return portCache.port;
-  let p = 0;
-  let source = "default";
-  if (Number.isFinite(optsPort) && optsPort > 0) { p = optsPort; source = "ctx"; }
-  else if (Number(process.env.OC_PHONE_LINK_UPSTREAM || 0) > 0) {
-    p = Number(process.env.OC_PHONE_LINK_UPSTREAM); source = "env";
-  } else {
-    const sp = selfPort();
-    if (sp) { p = sp; source = "selfPort"; }
-    else {
-      const s = run(["service", "status"]);
-      const m = s.out.match(/:(\d+)\s*$/m);
-      if (m) { p = Number(m[1]); source = "opencode service status"; }
-    }
+  if (Number.isFinite(optsPort) && optsPort > 0) {
+    portCache = { at: Date.now(), port: optsPort, ttl: PORT_POS_TTL_MS };
+    log("upstream port", portCache.port, "source", "ctx");
+    return portCache.port;
   }
-  portCache = { at: Date.now(), port: p || OPENCODE_PORT, ttl: p ? 30000 : 2000 };
-  log("upstream port", portCache.port, "source", source);
-  return portCache.port;
+  if (portFlight) return portFlight;
+  portFlight = (async () => {
+    try {
+      let p = 0;
+      let source = "default";
+      const envPort = Number(process.env.OC_PHONE_LINK_UPSTREAM || 0);
+      if (envPort > 0) {
+        p = envPort;
+        source = "env";
+      } else {
+        const sp = await resolveSelfPort();
+        if (sp) { p = sp; source = "selfPort"; }
+        else {
+          const s = await runAsync(["service", "status"]);
+          const m = s.out.match(/:(\d+)\s*$/m);
+          if (m) { p = Number(m[1]); source = "opencode service status"; }
+        }
+      }
+      portCache = { at: Date.now(), port: p || OPENCODE_PORT, ttl: p ? PORT_POS_TTL_MS : portNegTtlMs };
+      log("upstream port", portCache.port, "source", source);
+      return portCache.port;
+    } finally {
+      portFlight = null;
+    }
+  })();
+  return portFlight;
 }
 
-function publicInfo() {
+function infoFields(resolvedPort) {
   const addrs = lanAddresses();
   const primary = addrs[0] ? addrs[0].address : "127.0.0.1";
   return {
@@ -671,23 +778,27 @@ function publicInfo() {
     name: hostname(),
     url: "https://" + primary + ":" + PROXY_PORT,
     agentUrl: "https://" + primary + ":" + HTTPS_PORT,
-    port: port(),
+    port: resolvedPort,
     hosts: addrs.map((a) => a.address),
     fingerprint: tls.fingerprint,
     ts: Date.now(),
   };
 }
 
-function privateInfo() { return { ...publicInfo(), devices: state.keys.length }; }
+function publicInfo() { return infoFields(cachedPort()); }
+
+async function publicInfoAsync() { return infoFields(await resolvePort()); }
+
+async function privateInfoAsync() { return { ...(await publicInfoAsync()), devices: state.keys.length }; }
 
 // A phone with no device key can call /info?pair=1 to learn every endpoint it
 // needs without UDP discovery. It never returns the PIN, its hash or any key.
-function pairingInfo() {
+async function pairingInfoAsync() {
   const addrs = lanAddresses();
   const proxyUrls = addrs.map((a) => "https://" + a.address + ":" + PROXY_PORT);
   const agentUrls = addrs.map((a) => "https://" + a.address + ":" + HTTPS_PORT);
   return {
-    ...publicInfo(),
+    ...(await publicInfoAsync()),
     urls: proxyUrls.length ? proxyUrls : ["https://127.0.0.1:" + PROXY_PORT],
     agentUrls: agentUrls.length ? agentUrls : ["https://127.0.0.1:" + HTTPS_PORT],
     httpsPort: HTTPS_PORT,
@@ -695,7 +806,10 @@ function pairingInfo() {
     pinRequired: !(state.pin && state.pin.hash),
   };
 }
-function payload() { return Buffer.from(JSON.stringify(publicInfo())); }
+function payload() {
+  void resolvePort();
+  return Buffer.from(JSON.stringify(publicInfo()));
+}
 
 const LOOPBACK_ORIGIN = /^https?:\/\/(127\.0\.0\.1|\[::1\]|localhost)(:\d+)?$/i;
 
@@ -769,8 +883,9 @@ const esc = (s) => String(s === undefined || s === null ? "" : s).replace(/[&<>"
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const stamp = (v) => Number.isFinite(v) ? new Date(v).toLocaleString() : "\u2014";
 
-function loopPage() {
-  const ready = password() !== "";
+async function loopPage() {
+  const [pw, resolvedPort] = await Promise.all([resolvePassword(), resolvePort()]);
+  const ready = pw !== "";
   const hasPin = !!(state.pin && state.pin.hash);
   const pinBlock = hasPin
     ? '<p class="dim">PIN set (' + (Number.isInteger(state.pin.len) ? state.pin.len : 4) + ' digits). Enter it once on the phone.</p>'
@@ -803,7 +918,7 @@ function loopPage() {
     '  button.danger{background:#3a1418;color:#ffb3b3}\n' +
     '</style>\n<main>\n  <h1>oc-phone-link</h1>\n' +
     '  <div class="dim">beacon ' + esc(VERSION) + ' \u00b7 OpenCode ' +
-    '<span class="' + (ready ? "ok" : "bad") + '">' + (ready ? "ready (:" + port() + ")" : "not ready") + '</span></div>\n' +
+    '<span class="' + (ready ? "ok" : "bad") + '">' + (ready ? "ready (:" + resolvedPort + ")" : "not ready") + '</span></div>\n' +
     '  <h2>PIN</h2>\n  ' + pinBlock + claimLine + '\n' +
     '  <h2>Devices</h2>\n' +
     '  <table><tr><th>Name</th><th>Device</th><th>Issued</th><th>Last used</th><th>Last IP</th><th></th></tr>' +
@@ -858,14 +973,14 @@ function stripBeaconParams(path) {
   } catch { return path; }
 }
 
-function forwardedHeaders(req) {
-  const fwd = { ...req.headers, host: "127.0.0.1:" + port() };
+async function forwardedHeaders(req) {
+  const fwd = { ...req.headers, host: "127.0.0.1:" + (await resolvePort()) };
   for (const k of Object.keys(fwd)) {
     // A key bootstrapped from ?ocpl_key= must not ride along in a Referer.
     if (/^x-ocpl-/i.test(k) || /^refer(?:r)?er$/i.test(k)) delete fwd[k];
   }
   if (!fwd.authorization || !String(fwd.authorization).length) {
-    const pw = password();
+    const pw = await resolvePassword();
     if (pw) fwd.authorization = "Basic " + Buffer.from("opencode:" + pw).toString("base64");
   }
   if (fwd.cookie) {
@@ -879,17 +994,25 @@ function forwardedHeaders(req) {
 
 const agent = new HttpAgent({ keepAlive: true, maxSockets: 32 });
 
-function proxy(req, res) {
+async function proxy(req, res) {
   const why = gate(req);
   if (why) {
     log("proxy gated", (req.socket && req.socket.remoteAddress) || "?", why, (req.url || "/").split("?")[0]);
     return json(req, res, 401, { ok: false, error: why });
   }
-  const fwd = forwardedHeaders(req);
+  let fwd;
+  let upstreamPort;
+  try {
+    fwd = await forwardedHeaders(req);
+    upstreamPort = await resolvePort();
+  } catch (e) {
+    log("proxy resolve failed", e.message);
+    return json(req, res, 502, { ok: false, error: "upstream" });
+  }
   const ak = req[ACTIVE_KEY] || activeKey(req);
   const upstream = httpRequest({
     host: "127.0.0.1",
-    port: port(),
+    port: upstreamPort,
     method: req.method,
     path: stripBeaconParams(req.url),
     headers: fwd,
@@ -911,7 +1034,7 @@ function proxy(req, res) {
   });
   // Connect/first-header deadline only. Once headers arrive the response may
   // stream (SSE, logs) or hold open (WebSocket) for as long as it needs.
-  const timer = setTimeout(() => upstream.destroy(new Error("upstream-no-headers")), UPSTREAM_TIMEOUT_MS);
+  const timer = setTimeout(() => upstream.destroy(new Error("upstream-no-headers")), upstreamTimeoutMs);
   if (timer.unref) timer.unref();
   const failUpstream = () => {
     clearTimeout(timer);
@@ -922,7 +1045,7 @@ function proxy(req, res) {
   req.pipe(upstream);
 }
 
-function upgradeProxy(req, clientSocket, head, sockets) {
+async function upgradeProxy(req, clientSocket, head, sockets) {
   if (sockets) {
     sockets.add(clientSocket);
     clientSocket.once("close", () => sockets.delete(clientSocket));
@@ -939,14 +1062,22 @@ function upgradeProxy(req, clientSocket, head, sockets) {
     } catch {}
     return;
   }
-  const fwd = forwardedHeaders(req);
+  let fwd;
+  let upstreamPort;
+  try {
+    fwd = await forwardedHeaders(req);
+    upstreamPort = await resolvePort();
+  } catch (e) {
+    try { clientSocket.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n"); } catch {}
+    return;
+  }
   const line = (req.method || "GET") + " " + stripBeaconParams(req.url) +
     " HTTP/" + (req.httpVersion || "1.1") + "\r\n";
   const headerBytes = Object.keys(fwd).map((k) => {
     const v = Array.isArray(fwd[k]) ? fwd[k].join(", ") : fwd[k];
     return k + ": " + v + "\r\n";
   }).join("");
-  const upstream = connect({ host: "127.0.0.1", port: port() });
+  const upstream = connect({ host: "127.0.0.1", port: upstreamPort });
   if (sockets) {
     sockets.add(upstream);
     upstream.once("close", () => sockets.delete(upstream));
@@ -972,7 +1103,7 @@ function upgradeProxy(req, clientSocket, head, sockets) {
       try { clientSocket.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n"); } catch {}
       try { upstream.destroy(); } catch {}
     }
-  }, UPSTREAM_TIMEOUT_MS);
+  }, upstreamTimeoutMs);
   if (timer.unref) timer.unref();
   upstream.once("data", () => clearTimeout(timer));
   upstream.on("error", () => {
@@ -989,14 +1120,15 @@ function upgradeProxy(req, clientSocket, head, sockets) {
   upstream.on("close", () => { clearTimeout(timer); try { clientSocket.destroy(); } catch {} });
 }
 
-function upstreamState(cb) {
-  const sock = connect({ host: "127.0.0.1", port: port(), timeout: UPSTREAM_PROBE_MS });
+async function upstreamState(cb) {
+  const resolvedPort = await resolvePort();
+  const sock = connect({ host: "127.0.0.1", port: resolvedPort, timeout: UPSTREAM_PROBE_MS });
   let done = false;
   const finish = (stateName) => {
     if (done) return;
     done = true;
     try { sock.destroy(); } catch {}
-    cb(stateName);
+    cb(stateName, resolvedPort);
   };
   sock.once("connect", () => finish("up"));
   sock.once("timeout", () => finish("down"));
@@ -1013,8 +1145,8 @@ async function handleAgent(req, res, opts) {
       return json(req, res, 404, { ok: false, error: "not-here" });
     }
     if (req.method === "OPTIONS") { res.writeHead(204, cors(req)); res.end(); return; }
-    if (url.pathname === "/health") return upstreamState((upstream) => {
-      try { json(req, res, 200, { ok: true, agent: VERSION, upstream: upstream, port: port() }); }
+    if (url.pathname === "/health") return upstreamState((upstream, upstreamPort) => {
+      try { json(req, res, 200, { ok: true, agent: VERSION, upstream: upstream, port: upstreamPort }); }
       catch (e) { log("health error", e.message); }
     });
     if (url.pathname === "/auth" && req.method === "GET") {
@@ -1110,6 +1242,7 @@ async function handleAgent(req, res, opts) {
       }
       delete state.pinResetNeeded;
       authFails.clear();
+      resetAuthGlobalFails();
       setupRefused.clear();
       log("pin and device keys reset; owner kept");
       return json(req, res, 200, { ok: true });
@@ -1125,6 +1258,11 @@ async function handleAgent(req, res, opts) {
         if (req.resume) req.resume();
         return json(req, res, 429, { ok: false, error: "throttled", retryAfter: wait },
           { "Retry-After": String(wait) });
+      }
+      if (throttled(ip)) {
+        if (req.resume) req.resume();
+        return json(req, res, 429, { ok: false, error: "throttled", retryAfter: 1 },
+          { "Retry-After": "1" });
       }
       if (!authEnter(ip)) {
         if (req.resume) req.resume();
@@ -1152,6 +1290,12 @@ async function handleAgent(req, res, opts) {
       if (!pinPattern.test(pin)) {
         release();
         return json(req, res, 400, { ok: false, error: "pin-invalid" });
+      }
+      if (!beginGuess(ip)) {
+        const wait = authBlocked(ip);
+        release();
+        return json(req, res, 429, { ok: false, error: "throttled", retryAfter: wait },
+          { "Retry-After": String(wait) });
       }
       if (!await pinMatches(pin)) {
         noteAuthFail(ip);
@@ -1182,12 +1326,12 @@ async function handleAgent(req, res, opts) {
       return json(req, res, 200, { ok: true, key: key });
     }
     if (url.pathname === "/info" && url.searchParams.has("pair")) {
-      return json(req, res, 200, pairingInfo());
+      return json(req, res, 200, await pairingInfoAsync());
     }
     if (url.pathname === "/" || url.pathname === "/info") {
       const why = gate(req, { owner: true });
       if (why) return json(req, res, 401, { ok: false, error: why });
-      return json(req, res, 200, privateInfo());
+      return json(req, res, 200, await privateInfoAsync());
     }
     if (req.method === "POST" && url.pathname === "/request") {
       return json(req, res, 410, { ok: false, error: "retired" });
@@ -1276,6 +1420,7 @@ async function handleLoopback(req, res) {
       }
       delete state.pinResetNeeded;
       authFails.clear();
+      resetAuthGlobalFails();
       setupRefused.clear();
       log("pin and device keys reset; owner kept");
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -1302,7 +1447,7 @@ async function handleLoopback(req, res) {
         "X-Frame-Options": "DENY",
         "Content-Security-Policy": "frame-ancestors 'none'",
       });
-      res.end(loopPage());
+      res.end(await loopPage());
       return;
     }
     res.writeHead(404);
@@ -1375,23 +1520,26 @@ export function startBeacon(opts) {
   }
 
   const https = createHttpsServer({ key: tls.key, cert: tls.cert }, (req, res) => { handleAgent(req, res); });
-  const proxyServer = createHttpsServer({ key: tls.key, cert: tls.cert }, (req, res) => proxy(req, res));
+  https.maxConnections = MAX_CONNECTIONS;
+  const proxyServer = createHttpsServer({ key: tls.key, cert: tls.cert }, (req, res) => { proxy(req, res); });
+  proxyServer.maxConnections = MAX_CONNECTIONS;
   proxyServer.requestTimeout = 0;
   proxyServer.headersTimeout = 60000;
   proxyServer.on("upgrade", (req, socket, head) => upgradeProxy(req, socket, head, upgradeSockets));
   const loopback = createHttpServer((req, res) => { handleLoopback(req, res); });
+  loopback.maxConnections = MAX_CONNECTIONS;
 
   const servers = [];
   const upgradeSockets = new Set();
   const retryTimers = new Set();
   let stopping = false;
   const listen = (srv, portNum, host, tag) => {
-    let wait = 2000;
+    let wait = bindRetryMs;
     let retry = null;
     let tracked = false;
     srv.on("listening", () => {
       if (stopping) { try { srv.closeAllConnections(); } catch {} try { srv.close(); } catch {} return; }
-      wait = 2000;
+      wait = bindRetryMs;
       if (!tracked) { tracked = true; servers.push(srv); }
       log(tag + " listening", portNum);
     });
@@ -1424,6 +1572,7 @@ export function startBeacon(opts) {
 
   if (process.env.OC_PHONE_LINK_TRANSPORT === "tunnel") {
     const exposed = createHttpServer((req, res) => { handleAgent(req, res, { exposed: true }); });
+    exposed.maxConnections = MAX_CONNECTIONS;
     let exposedTracked = false;
     exposed.on("listening", () => {
       if (stopping) { try { exposed.closeAllConnections(); } catch {} try { exposed.close(); } catch {} return; }
@@ -1439,7 +1588,9 @@ export function startBeacon(opts) {
   }, 600000);
   if (aliveTimer.unref) aliveTimer.unref();
 
-  log("beacon up", VERSION, "port " + port(), "bind " + BIND_HOST,
+  void resolvePort();
+  void resolvePassword();
+  log("beacon up", VERSION, "port " + cachedPort(), "bind " + BIND_HOST,
     "udp " + (NO_UDP ? "off" : "on"), "fp " + tls.fingerprint.slice(0, 12));
   console.log(JSON.stringify({
     app: APP_ID,
@@ -1471,19 +1622,22 @@ export function startBeacon(opts) {
 
 const sha256hex = (s) => createHash("sha256").update(String(s)).digest("hex");
 
+const TEST_SEAM = !!process.env.OC_PHONE_LINK_TEST && process.env.OC_PHONE_LINK_TEST !== "0";
+const testSeam = (fn) => (TEST_SEAM ? fn : () => {});
+
 export const __test = {
   handleAgent,
   handleLoopback,
   loadState,
   stateAfterResetFlag,
-  getState: () => state,
-  setState: (s) => { state = s; },
+  getState: () => (TEST_SEAM ? state : structuredClone(state)),
+  setState: testSeam((s) => { state = s; }),
   freshState: blankState,
-  clearLimits: () => {
-    reqHits.clear(); authFails.clear(); setupRefused.clear(); unexpectedDiscoverySources.clear();
+  clearLimits: testSeam(() => {
+    reqHits.clear(); authFails.clear(); resetAuthGlobalFails(); setupRefused.clear(); unexpectedDiscoverySources.clear();
     authInFlight = 0; authInFlightByIp.clear();
-  },
-  setClock: (fn) => { now = typeof fn === "function" ? fn : () => Date.now(); },
+  }),
+  setClock: testSeam((fn) => { now = typeof fn === "function" ? fn : () => Date.now(); }),
   paths: { data: DATA_DIR, state: STATE, log: LOG, tls: TLS_DIR },
   pinHash,
   sha256hex,
@@ -1506,17 +1660,26 @@ export const __test = {
   discoveryRequest,
   pinPattern: pinPattern.source,
   shortFingerprint,
-  selfPort,
-  port,
-  password,
+  selfPort: resolveSelfPort,
+  resolveSelfPort,
+  port: cachedPort,
+  resolvePort,
+  cachedPort,
+  password: resolvePassword,
+  resolvePassword,
   deriveStats: () => ({ active: deriveActive, peak: derivePeak, queued: deriveQueue.length, total: deriveTotal }),
-  resetDeriveStats: () => { derivePeak = deriveActive; deriveTotal = 0; },
-  setUpstreamPort: (p) => { portCache = { at: Date.now(), port: p, ttl: 60000 }; },
+  resetDeriveStats: testSeam(() => { derivePeak = deriveActive; deriveTotal = 0; }),
+  setUpstreamPort: testSeam((p) => { portCache = { at: Date.now(), port: p, ttl: 60000 }; }),
+  setUpstreamTimeout: testSeam((ms) => { upstreamTimeoutMs = Number.isFinite(ms) && ms > 0 ? ms : UPSTREAM_TIMEOUT_MS; }),
+  setBindRetryDelay: testSeam((ms) => { bindRetryMs = Number.isFinite(ms) && ms > 0 ? ms : BIND_RETRY_MS; }),
+  setPortNegTtl: testSeam((ms) => { portNegTtlMs = Number.isFinite(ms) && ms > 0 ? ms : PORT_NEG_TTL_MS; }),
   cookieAttrs: KEY_COOKIE_ATTRS,
   ownerCookieAttrs: OWNER_COOKIE_ATTRS,
   constants: {
     STATE_VERSION, PIN_ITER, DERIVE_MAX, PASSWORD_NEG_TTL, KEY_TTL, KEY_ROTATE_AFTER,
-    KEY_COOKIE_MAX_AGE, KEY_CAP, UPSTREAM_TIMEOUT_MS, UPSTREAM_PROBE_MS, EXPOSED_PORT,
-    AUTH_FAIL_MAX, AUTH_WINDOW_MS, AUTH_LOCKOUT_MS, DISCOVERY_SOURCE_CAP, HTTPS_PORT, PROXY_PORT, UDP_PORT,
+    KEY_COOKIE_MAX_AGE, KEY_CAP, UPSTREAM_TIMEOUT_MS, BIND_RETRY_MS, UPSTREAM_PROBE_MS, EXPOSED_PORT,
+    MAX_CONNECTIONS, PORT_POS_TTL_MS, PORT_NEG_TTL_MS,
+    AUTH_FAIL_MAX, AUTH_WINDOW_MS, AUTH_LOCKOUT_MS,
+    AUTH_GLOBAL_FAIL_MAX, AUTH_GLOBAL_WINDOW_MS, AUTH_GLOBAL_LOCKOUT_MS, DISCOVERY_SOURCE_CAP, HTTPS_PORT, PROXY_PORT, UDP_PORT,
   },
 };

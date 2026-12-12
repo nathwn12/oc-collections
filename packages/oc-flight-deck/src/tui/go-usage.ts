@@ -67,7 +67,7 @@ function firstFinite(...candidates: readonly unknown[]): number | undefined {
  */
 function asInstantMs(value: unknown): number | undefined {
   const numeric = asFiniteNumber(value);
-  if (numeric !== undefined) return numeric;
+  if (numeric !== undefined) return numeric < 1e11 ? numeric * 1000 : numeric;
   const text = asText(value);
   if (text === undefined) return undefined;
   const parsed = Date.parse(text);
@@ -177,7 +177,7 @@ function normalizeWindowValue(value: unknown, idHint?: GoWindow["id"]): GoWindow
   const resetAtMs = firstInstant(record.resetAtMs, record.resetsAt, record.resetAt);
   // The verified live shape's `percent` is a usage fraction with no limit pair.
   const ratio = ratioFromPercent(record.percent);
-  const status = asText(record.status);
+  const status = record.limited === true ? "limited" : asText(record.status);
   return buildWindow(id, used, limit, resetAtMs, ratio, status);
 }
 

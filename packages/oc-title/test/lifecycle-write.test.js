@@ -21,13 +21,13 @@ test("one stamp on a leading-whitespace, stacked-prefix title is canonical and d
   await ctx.cleanup();
 });
 
-test("one stamp keeps the body after the last prefix byte-for-byte", async () => {
+test("one stamp normalizes the body after the last prefix under the no-caps invariant", async () => {
   const ctx = createFakeCtx();
   ctx.seed("b", stamped("  closed: active:  my  custom  name  ", "active"));
   const writer = createWriter(ctx, {});
   expect(await writer.stamp("b", "closed")).toBe("stamped");
-  expect(ctx.record("b").title).toBe("closed: my  custom  name  ");
-  expect(ctx.record("b").title.endsWith("  ")).toBe(true);
+  expect(ctx.record("b").title).toBe("closed: my custom name");
+  expect(ctx.record("b").title.endsWith(" ")).toBe(false);
   await ctx.cleanup();
 });
 
@@ -42,12 +42,12 @@ test("a lifecycle event after a byte-preserved stamp writes no title and no body
   await ctx.cleanup();
 });
 
-test("a lifecycle state change after a stamp rewrites only the prefix", async () => {
+test("a lifecycle state change after a stamp rewrites the prefix and normalizes the body", async () => {
   const ctx = createFakeCtx();
   ctx.seed("d", stamped("active:  my  custom  name  ", "active"));
   const writer = createWriter(ctx, {});
   expect(await writer.enqueue("d", "parked", 1)).toBe("wrote");
-  expect(ctx.record("d").title).toBe("parked: my  custom  name  ");
+  expect(ctx.record("d").title).toBe("parked: my custom name");
   await ctx.cleanup();
 });
 

@@ -136,6 +136,14 @@ export async function resolveOpenedAtWithStorage(options = {}) {
   const storage = cfg.storage;
   if (!storage || typeof storage.get !== 'function') return resolveOpenedAt(cfg);
 
+  const trace = typeof cfg.trace === 'function' ? cfg.trace : () => {};
+  function noteStorageFailure(op, err) {
+    try { trace('epoch storage ' + op + ' failed: ' + (err && err.message ? err.message : String(err))); } catch { /* a broken logger never blocks setup */ }
+  }
+  function runBestEffort(op, run) {
+    try { Promise.resolve(run()).catch((err) => noteStorageFailure(op, err)); }
+    catch (err) { noteStorageFailure(op, err); }
+  }
   const key = typeof cfg.storageKey === 'string' && cfg.storageKey
     ? cfg.storageKey : DEFAULT_STORAGE_KEY;
   const timeoutMs = finite(cfg.storageTimeoutMs) && cfg.storageTimeoutMs > 0
@@ -166,7 +174,7 @@ export async function resolveOpenedAtWithStorage(options = {}) {
       if (typeof storage.set === 'function') {
         // One-time upgrade: the old raw epoch becomes the storage record so a
         // later /reload finds it there without touching the state file again.
-        try { Promise.resolve(storage.set(key, raw)).catch(() => {}); } catch {}
+        runBestEffort('set', () => storage.set(key, raw));
       }
     }
   }
@@ -177,17 +185,54 @@ export async function resolveOpenedAtWithStorage(options = {}) {
   const write = hasStorageSet || hasInjectedWrite
     ? (_file, value) => {
         if (hasStorageSet) {
-          try { Promise.resolve(storage.set(key, value)).catch(() => {}); } catch {}
+          runBestEffort('set', () => storage.set(key, value));
         }
         if (hasInjectedWrite) {
-          try { Promise.resolve(cfg.write(_file, value)).catch(() => {}); } catch {}
+          runBestEffort('write', () => cfg.write(_file, value));
         }
       }
     : writeRecord;
   const openedAt = resolveOpenedAt({ ...cfg, read: () => record, write });
   if (!finite(openedAt) && typeof storage.remove === 'function') {
     // A broken clock must not leave an unusable record behind.
-    try { Promise.resolve(storage.remove(key)).catch(() => {}); } catch {}
+    runBestEffort('remove', () => storage.remove(key));
   }
+  return openedAt;
+}
+
+export const OPENED_AT_MEMORY_KEY = Symbol.for('oc-discord-rpc.openedAt.v1');
+
+export function resolveOpenedAtMemory(options = {}) {
+  const cfg = options && typeof options === 'object' ? options : {};
+  const now = typeof cfg.now === 'function' ? cfg.now : Date.now;
+  const uptime = typeof cfg.uptime === 'function' ? cfg.uptime : () => process.uptime();
+  const hostPid = finite(cfg.pid) ? cfg.pid : process.pid;
+  const stateFile = typeof cfg.stateFile === 'string' && cfg.stateFile
+    ? cfg.stateFile : defaultStateFile();
+  const write = typeof cfg.write === 'function' ? cfg.write : writeRecord;
+  const trace = typeof cfg.trace === 'function' ? cfg.trace : () => {};
+  const holder = cfg.memoryStore && typeof cfg.memoryStore === 'object'
+    ? cfg.memoryStore
+    : (globalThis[OPENED_AT_MEMORY_KEY] ??= {});
+  const at = now();
+  let openedAt;
+  let source;
+  if (finite(holder.openedAt)) {
+    openedAt = holder.openedAt;
+    source = 'process memory';
+  } else {
+    openedAt = at - Math.round(uptime() * 1000);
+    source = 'host uptime';
+  }
+  if (finite(openedAt)) {
+    holder.openedAt = openedAt;
+    holder.pid = hostPid;
+    try {
+      write(stateFile, { openedAt, hostPid, updatedAt: at, source });
+    } catch { /* mirror is best effort: never throw into the host */ }
+  }
+  try {
+    trace('presence clock from ' + source);
+  } catch { /* best effort: a broken logger never blocks setup */ }
   return openedAt;
 }

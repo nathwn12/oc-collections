@@ -1,6 +1,5 @@
-<p align="center"><img src="https://raw.githubusercontent.com/nathwn12/oc-collections/main/packages/oc-plugin-view/assets/icon.svg" width="120" height="120" alt="oc-plugin-view icon" /></p>
+<p align="center"><img src="assets/icon.svg" width="120" alt="oc-plugin-view icon" /></p>
 <h1 align="center">oc-plugin-view</h1>
-
 <p align="center"><strong>See every loaded OpenCode server plugin in the sidebar, without opening a dialog.</strong></p>
 
 <p align="center">
@@ -17,40 +16,37 @@ opencode plugin add oc-plugin-view
 
 Restart OpenCode. List this package before any other sidebar TUI plugin to keep its Plugins section above other rows:
 
+### Wire it yourself
+
 ```jsonc
 { "plugins": ["oc-plugin-view", "another-plugin"] }
 ```
 
-## First use
+## Use it
 
-The plugin manager hides its list behind a dialog. `oc-plugin-view` puts the loaded plugins in a sidebar section with their state, so you can see at a glance which ones the server actually mounted. It ships a no-op server entry next to the TUI export; that is what places the section in the plugin order.
+The plugin manager hides its list behind a dialog. `oc-plugin-view` puts the loaded plugins in a sidebar section with their state. It ships a no-op server entry next to the TUI export; that entry places the section in the plugin order.
 
-The section appears when at least one other package or local server plugin is installed. It excludes its own entries, so with no other plugin installed the section is hidden. Verify it after the restart: with another plugin installed, open a session and look for the Plugins section in the sidebar; each row shows a state:
+The section appears when at least one other package or local server plugin is installed. It excludes its own entries, so with no other plugin installed the section stays hidden.
 
-- **Active** — the server loaded the plugin; a green bullet.
-- **Error** — the server failed to load it; a red bullet.
+After the restart, open a session with another plugin installed and look for the Plugins section. Each row shows a state: Active (green bullet) means the server loaded the plugin; Error (red bullet) means the server failed to load it.
 
-Click a row to open OpenCode's native plugin manager at `plugins.list`. With more than two rows, click the section header to collapse or expand it. The collapsed header reads `Plugins (N active)` or `Plugins (N active, M errors)`, and the choice persists across restarts.
-
-Builtin and SDK entries are not listed; only package and local file sources are, excluding any id or path that names `oc-plugin-view`.
-
-### Configure it
-
-No config file. Order is set by where the entry sits in the `plugins` array. To disable, remove that entry and restart. To remove the package entirely, run `opencode plugin remove oc-plugin-view` and restart.
+Order comes from the position of the entry in the `plugins` array. There is no config file. To disable, remove the entry and restart. To remove the package, run `opencode plugin remove oc-plugin-view` and restart. The [guide](https://github.com/nathwn12/oc-collections/blob/main/packages/oc-plugin-view/docs/GUIDE.md) covers the rest.
 
 ## Requirements
 
-- OpenCode 2.2.6 V2 CLI and TUI.
+- Node 22 or newer.
+- OpenCode V2 CLI and TUI, with @opencode/plugin >=2.3.2.
 - `@opentui/core` and `@opentui/solid` 0.8.0 or newer; `solid-js` 1.9.0 or newer.
-- Node 22 or newer, or Bun 1.4 or newer.
+- Bun >=1.4.0.
+- Any platform the host runs on.
 
 ## Status
 
-**Unverified** — as-is, use at your own risk.
+**Maintenance** — works, changes only on breakage.
 
 ## Links
 
 - [Issues](https://github.com/nathwn12/oc-collections/issues)
 - [Releases](https://github.com/nathwn12/oc-collections/releases)
-- [Package source](https://github.com/nathwn12/oc-collections/tree/main/packages/oc-plugin-view)
+- [Guide](https://github.com/nathwn12/oc-collections/blob/main/packages/oc-plugin-view/docs/GUIDE.md)
 - [MIT licence](https://github.com/nathwn12/oc-collections/blob/main/LICENSE)

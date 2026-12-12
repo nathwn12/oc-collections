@@ -78,13 +78,13 @@ test("an unchanged scope writes nothing", async () => {
   expect(updates(ctx, "g").length).toBe(0);
 });
 
-test("a child refresh stays a bare title with preserved metadata", async () => {
+test("parent-only: a child refresh is refused with no title or metadata write", async () => {
   const ctx = createFakeCtx();
   ctx.seed("h", { ...stamped("old scope", "parked"), parentID: "parent" });
-  await run(ctx, "h", "New Scope");
-  expect(updates(ctx, "h")[0].title).toBe("new scope");
-  expect(updates(ctx, "h")[0].title).not.toContain(":");
-  expect(updates(ctx, "h")[0].metadata["oc-title"].state).toBe("parked");
+  const { outcome } = await run(ctx, "h", "New Scope");
+  expect(outcome).toBe("child has no lifecycle prefix");
+  expect(updates(ctx, "h").length).toBe(0);
+  expect(ctx.record("h").title).toBe("old scope");
 });
 
 test("a refresh respects the body cap", async () => {

@@ -2,10 +2,40 @@
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-11
+
+### Changed
+
+- Upstream pin: `rea-agents@7.0.0` to `rea-agents@7.1.0` (npm latest, verified 2026-12-11). Real stdio handshake through the shim: `serverInfo {"name":"rea","version":"7.1.0"}`, protocol `2025-06-18`, 285 tools, exit 0. Node range unchanged and identical to upstream 7.1.0.
+- Keywords: added `model-context-protocol`, `decompiler`, `binary-analysis`. No `mcpName` is declared: upstream's own registration is `io.github.morluto/rea`, and no verified registration exists for this package.
+- Docs: README and guide examples pin `rea-shim@0.5.3` instead of `@latest`. Guide adds a why-shim vs direct `npx rea-agents mcp` table, copy-paste configs for Claude Code, Claude Desktop, Cursor and VS Code, and a worked static-JavaScript first-investigation prompt.
+- Added `.github/workflows/rea-upstream-watch.yml`: weekly and on-demand check that opens a pin-bump PR only when npm `rea-agents` is newer than the `PIN` in `bin/rea-shim.js`. It merges and publishes nothing.
+
+### Notes
+
+- Root cause of the 0.5.x gap in this file: the release lane derives each version from the highest `rea-shim@<version>` tag, writes the derived version into the manifest, root index cell and lockfile, and closes `[Unreleased]` only inside the release job, then restores the tree. Main therefore kept manifest `0.4.2` and the restore text under `[Unreleased]` while tags and npm advanced to `0.5.2`. Sections `0.5.0` to `0.5.2` below reconstruct that record from tag history. This change sets the manifest to `0.5.3`; the root index cell is written by the release lane and must move with it.
+
+## [0.5.2] - 2026-12-05
+
+### Changed
+
+- Documentation only: npm-facing README refresh (#211). No runtime change.
 - npm metadata alignment: README wording and keywords refreshed (cosmetic).
+
+## [0.5.1] - 2026-12-05
+
+### Changed
+
+- OpenCode v2 conventions alignment (#210): removed the launcher `module.exports` line and the `opencode-plugin` keyword. No behaviour change.
+
+## [0.5.0] - 2026-11-30
+
+### Changed
+
 - Restored launcher: `rea-shim` returns to its original purpose, a thin builtins-only launcher for morluto/rea. It resolves the official pinned `rea-agents@7.0.0` with npx at run time and serves it over stdio (`cmd.exe /d /c npx -y rea-agents@7.0.0 mcp` on Windows, `npx -y rea-agents@7.0.0 mcp` elsewhere). stdout carries only the child's JSON-RPC frames, diagnostics go to stderr and the child's exit status is forwarded. `--doctor` is read-only. The legacy `--mcp` flag stays an alias.
 - Removed from active behavior: the Craft Anything archive pin and SHA-256, download, cache, marker, first-run config writer, window launch and CLI launch. No Ghidra/JDK discovery, bootstrap or environment injection remains: upstream 7.0.0 answers initialize and tools/list and lists 274 tools with `GHIDRA_INSTALL_DIR` and `JAVA_HOME` scrubbed, so that plumbing is not needed for the stdio entry.
 - Pin provenance: npm registry `rea-agents@7.0.0` and the `mcp.json` shipped by morluto/rea (`npx -y rea-agents@7.0.0 mcp`); upstream still accepts the historical `--mcp` flag. A controlled real handshake returned `serverInfo {"name":"rea","version":"7.0.0"}` and exit 0. No speed claim is made and leanrea stays a separate workflow skill.
+
 ## [0.4.2] - 2026-11-30
 
 ### Changed

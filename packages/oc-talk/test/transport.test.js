@@ -272,6 +272,32 @@ test('a response past the byte cap is refused as backend_error, not buffered', a
   }
 });
 
+test('a response aborted mid-body settles promptly as backend_error', async () => {
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.write('{"data":');
+    setTimeout(() => req.socket.destroy(), 10);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  try {
+    stateFile(JSON.stringify({ url: 'http://0.0.0.0:' + port, password: SECRET }));
+    const transport = await load();
+    let guard;
+    const guarded = new Promise((_, reject) => {
+      guard = setTimeout(() => reject(new Error('request did not settle within 2000ms')), 2000);
+    });
+    const r = await Promise.race([transport.request('GET', '/api/session'), guarded]).finally(() =>
+      clearTimeout(guard),
+    );
+    assert.equal(r.ok, false, 'an aborted body must settle as a failure: ' + JSON.stringify(r));
+    assert.equal(r.code, 'backend_error', 'an aborted body is a backend_error: ' + JSON.stringify(r));
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test('serviceEndpoint resolves XDG_STATE_HOME like OpenCode and OC_TALK_STATE_FILE wins', async () => {
   const emptyHome = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-talk-empty-home-'));
   const xdg = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-talk-xdg-'));

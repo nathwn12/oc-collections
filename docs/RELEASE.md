@@ -18,10 +18,11 @@ Per package, in its own job, in this order:
 3. skip the package when `<package>@<version>` already exists (a tag is never
    moved),
 4. install, then close the package changelog at the derived version,
-5. write the derived version into the package manifest, the root index cell and
-   the lockfile workspace entry,
+5. write the derived version into the package manifest and the lockfile
+   workspace entry (the root index is static),
 6. build, test, pack and cleanroom-install the tarballs,
-7. assert the three version cells,
+7. assert the manifest and lockfile cells carry the version and the root
+   index cell stays static (no version literal),
 8. tag `<package>@<version>` at the pushed commit,
 9. publish over OIDC with provenance,
 10. verify the version on the registry,
@@ -67,3 +68,26 @@ node scripts/derive-release.mjs --tag-exists '@nathwn12/janua@0.3.1'  # 0: exist
 node scripts/cleanroom.mjs --check         # harness green and red-on-broken
 npm run build && node scripts/cleanroom.mjs
 ```
+
+## Recovery checklist: orphan tag after a failed publish
+
+The lane tags `<package>@<version>` before it publishes (steps 8 and 9). A
+publish failure after step 8 leaves an orphan tag: the tag exists, but the
+registry does not have the version.
+
+1. `ENEEDAUTH` on publish means the release job's `setup-node` step lacks
+   `registry-url`. Keep that step on Node 24 as well: the Node 22 downgrade
+   shipped npm 10, which cannot do trusted publishing (`ENEEDAUTH` without
+   the registry URL, `E404` on the publish PUT with it). Node 24 ships npm 11
+   and published `oc-title@0.2.9` through the same lane.
+2. Delete the orphan tag before pushing the fix:
+   `git push origin :refs/tags/<package>@<version>`, delete the local tag with
+   `git tag -d <package>@<version>` if it exists, and confirm
+   `git ls-remote --tags origin refs/tags/<package>@<version>` prints nothing.
+3. Run `node scripts/derive-release.mjs --all` and confirm it derives the
+   intended version from the previous base tag. Then commit and push the fix
+   and watch the release run the push triggers.
+4. Never re-run or re-dispatch while the orphan tag exists: derivation skips
+   any package whose tag already exists, so the run goes green and releases
+   nothing.
+

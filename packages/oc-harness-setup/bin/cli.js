@@ -10,12 +10,14 @@
  *                         user-modified ones, print the backup restore path
  *   --version / -v        print the package version, touch nothing
  *
- * Exit codes are strictly 0 (ok / clean abort) or 1 (failure).
+ * Exit codes: 0 ok / clean abort · 1 failure (setup, evolve, uninstall) ·
+ * 2 usage errors and doctor DRIFT. The doctor subcommand preserves the
+ * doctor's own codes: 0 clean, 1 FAIL, 2 DRIFT.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync,
+  cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync,
   rmdirSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -199,7 +201,12 @@ function atomicInstall(tmp, dest) {
   } catch (err) {
     try {
       renameSync(aside, dest);
-    } catch {}
+    } catch (restoreErr) {
+      throw new Error(
+        `atomic install failed for ${dest}: ${err?.message ?? err}; rollback rename of ${aside} back to ${dest} also failed (${restoreErr?.message ?? restoreErr}) — your original file survives intact at ${aside} and ${dest} is currently MISSING; move ${aside} to ${dest} to recover`,
+        { cause: err }
+      );
+    }
     throw err;
   }
   rmSync(aside, { force: true });
@@ -222,6 +229,10 @@ usage:
   oc-harness-setup --dry-run            print the manifest only; touch nothing
   oc-harness-setup --ci                 print-only, refuse to mutate, exit 0
   oc-harness-setup setup --uninstall    remove exactly the manifest-listed files
+                                        --purge-backups also deletes sibling
+                                        <configDir>.bak-oc-harness-setup-* dirs
+  oc-harness-setup doctor [args]        run harness-doctor, forward args
+                                        (exit 0 clean · 1 FAIL · 2 DRIFT)
   oc-harness-setup --list-stages        print stage ids and titles, touch nothing
   oc-harness-setup setup --stage <id>   run through that stage, then stop
   oc-harness-setup setup --from <id>    start at that stage, run to the end
@@ -233,9 +244,14 @@ usage:
 }
 
 class Bail extends Error {}
+class UsageError extends Error {}
 function bail(msg) {
   console.error(`[error] ${msg}`);
   throw new Bail(msg);
+}
+function usageBail(msg) {
+  console.error(`[error] ${msg}`);
+  throw new UsageError(msg);
 }
 
 // Windows 10/11 only. This installer writes the Windows config home, runs
@@ -530,6 +546,11 @@ function classifyDest(f, srcHash, priorByPath, norm) {
   const destHash = sha256File(f.dest);
   if (destHash === srcHash) return { action: 'skip' };
   const prior = priorByPath.get(norm(f.rel));
+  if (prior && (prior.action === 'evolved' || prior.action === 'evolved-merged')) {
+    // Evolve-amended bytes are the adopter's live content, never an upgrade
+    // target: the pack version lands beside them as <name>.new instead.
+    return { action: 'kept', prevHash: destHash };
+  }
   if (prior && prior.hash && destHash === prior.hash) {
     return { action: 'overwritten', prevHash: destHash };
   }
@@ -618,6 +639,10 @@ function retireStale(configDir, prior, files, manifest) {
       // An earlier run already settled this path; its skill stays pruned.
       const settled = skillIdOf(rel);
       if (settled) retiredSkills.add(settled);
+      continue;
+    }
+    if (entry.action === 'evolved' || entry.action === 'evolved-merged') {
+      log('retire', `keep   ${rel} (evolved by the adopter after install — never retired)`);
       continue;
     }
     if (entry.action === 'kept') {
@@ -1003,7 +1028,50 @@ function runDoctor(configDir) {
 
 /* --------------------------- manifest print (gate) ------------------------- */
 
-function printManifest(configDir, files, backupPath, doctor, prior = null) {
+// Managed roots whose files this version ships (dest names; state-seed lands
+// as state/). A present file under one of these roots that neither this
+// version ships nor the prior manifest lists is unlisted legacy surface:
+// the installer cannot prove ownership, so it is named in the plan and
+// never auto-retired. Installer sidecars (.new, crash litter, the manifest,
+// the setup-state progress file, the legacy archive) are not legacy surface.
+const LEGACY_ROOTS = ['agents', 'commands', 'skills', 'reference', 'scripts', '.docs', 'state', 'playbooks'];
+const LEGACY_ROOT_FILES = ['AGENTS.md', 'GLOSSARY.md', '.gitignore'];
+
+function listUnlistedLegacy(configDir, files, prior) {
+  const norm = (x) => String(x).replace(/\\/g, '/');
+  const known = new Set((files || []).map((f) => norm(f.rel)));
+  if (prior && Array.isArray(prior.files)) {
+    for (const e of prior.files) {
+      if (e.path) known.add(norm(e.path));
+      if (e.newPath) known.add(norm(e.newPath));
+      if (e.archivedTo) known.add(norm(e.archivedTo));
+    }
+  }
+  const found = [];
+  const consider = (rel) => {
+    const n = norm(rel);
+    if (known.has(n)) return;
+    if (n === MANIFEST_FILE) return;
+    if (n.startsWith('state/archive/')) return;
+    if (n === 'state/setup-state.yaml') return;
+    if (n.endsWith('.new')) return;
+    if (n.includes('.oc-harness-setup-tmp-')) return;
+    found.push(n);
+  };
+  for (const root of LEGACY_ROOTS) {
+    const rootPath = path.join(configDir, root);
+    let isDir = false;
+    try { isDir = existsSync(rootPath) && statSync(rootPath).isDirectory(); } catch { isDir = false; }
+    if (!isDir) continue;
+    walkDir(rootPath, (full) => consider(path.relative(configDir, full)));
+  }
+  for (const name of LEGACY_ROOT_FILES) {
+    if (existsSync(path.join(configDir, name))) consider(name);
+  }
+  return found.sort();
+}
+
+function printManifest(configDir, files, backupPath, doctor, prior = null, legacy = []) {
   const newCount = files.filter((f) => !existsSync(f.dest)).length;
   const sameCount = files.length - newCount;
   const plan = planCounts(files, prior);
@@ -1017,6 +1085,10 @@ function printManifest(configDir, files, backupPath, doctor, prior = null) {
   console.log('                            + your keys kept, your value wins on a collision · permissions: harness allows, yours, harness denies last');
   console.log('  state-seed/ -> state/   : shipped seed maps to live state/ (an edited state file is kept, the seeded copy lands as <name>.new)');
   console.log(`  doctor plan            : harness-doctor, 19 laws — ${doctor}`);
+  if (legacy.length) {
+    console.log(`  unlisted legacy paths  : ${legacy.length} present in target — not shipped by this version and not in the prior manifest; NOT auto-retired, review manually:`);
+    for (const rel of legacy) console.log(`    - ${rel}`);
+  }
   console.log('----------------------------------------------------------------------------');
 }
 
@@ -1170,6 +1242,62 @@ function uninstall(configDir, opts = {}) {
       }
       continue;
     }
+    if (entry.action === 'evolved' || entry.action === 'evolved-merged') {
+      const evolveOriginal = entry.evolveBackup ? path.resolve(String(entry.evolveBackup)) : null;
+      const haveOriginal = evolveOriginal && existsSync(evolveOriginal);
+      if (!existsSync(resolved)) {
+        if (haveOriginal) {
+          if (preview) {
+            restored += 1;
+            log('uninstall', `would restore ${rel} (pre-evolve file, from ${entry.evolveBackup})`);
+          } else {
+            mkdirSync(path.dirname(resolved), { recursive: true });
+            cpSync(evolveOriginal, resolved, { force: true });
+            restored += 1;
+            log('uninstall', `restored ${rel} (pre-evolve file, from ${entry.evolveBackup})`);
+          }
+        } else {
+          missing += 1;
+        }
+        continue;
+      }
+      if (haveOriginal) {
+        if (!entry.hash || sha256File(resolved) !== entry.hash) {
+          if (preview) {
+            preserved += 1;
+            log('uninstall', `would keep ${path.relative(base, nextFreePath(`${resolved}.replaced-${tsStamp()}`))} (your post-evolve edits — would copy before restore)`);
+          } else {
+            const keep = nextFreePath(`${resolved}.replaced-${tsStamp()}`);
+            cpSync(resolved, keep);
+            preserved += 1;
+            log('uninstall', `kept   ${path.relative(base, keep)} (your post-evolve edits — copied before restore)`);
+          }
+        }
+        if (preview) {
+          restored += 1;
+          log('uninstall', `would restore ${rel} (pre-evolve file, from ${entry.evolveBackup})`);
+        } else {
+          cpSync(evolveOriginal, resolved, { force: true });
+          restored += 1;
+          log('uninstall', `restored ${rel} (pre-evolve file, from ${entry.evolveBackup})`);
+        }
+        continue;
+      }
+      if (entry.hash && sha256File(resolved) === entry.hash) {
+        if (preview) {
+          removed += 1;
+          log('uninstall', `would remove ${rel} (evolved file)`);
+        } else {
+          rmSync(resolved, { force: true });
+          removed += 1;
+          log('uninstall', `removed ${rel} (evolved file)`);
+        }
+      } else {
+        kept += 1;
+        log('uninstall', `kept   ${rel} (you modified the evolved file — hash differs)`);
+      }
+      continue;
+    }
     if (!existsSync(resolved)) {
       missing += 1;
       continue;
@@ -1246,6 +1374,51 @@ function uninstall(configDir, opts = {}) {
     rmSync(manifestPath, { force: true });
     log('uninstall', `removed ${removed}, restored ${restored} overwritten, kept ${kept} modified, preserved ${preserved} edit-copies, already-missing ${missing}`);
   }
+  if (!preview && opts.purgeBackups) {
+    const parent = path.dirname(base);
+    const prefix = `${path.basename(base)}.bak-oc-harness-setup-`;
+    const recorded = new Set();
+    const record = (candidate) => { if (candidate) recorded.add(path.resolve(String(candidate))); };
+    record(manifest.backupPath);
+    record(manifest.priorBackup);
+    for (const entry of files) {
+      if (!entry.evolveBackup || !entry.path) continue;
+      let dir = path.resolve(String(entry.evolveBackup));
+      for (const part of String(entry.path).split(/[\\/]/)) dir = path.dirname(dir);
+      record(dir);
+    }
+    let purged = 0;
+    for (const candidate of recorded) {
+      if (candidate === base || path.dirname(candidate) !== parent || !path.basename(candidate).startsWith(prefix)) {
+        log('uninstall', `keep   ${candidate} (recorded backup outside the sibling <configDir>.bak-oc-harness-setup-* slot — skipped)`);
+        continue;
+      }
+      try {
+        const st = lstatSync(candidate);
+        if (st.isSymbolicLink()) {
+          log('uninstall', `keep   ${candidate} (symlink/junction backup — skipped, never delete through a link)`);
+          continue;
+        }
+        if (!st.isDirectory()) continue;
+        rmSync(candidate, { recursive: true, force: true });
+        purged += 1;
+        log('uninstall', `purged backup ${candidate}`);
+      } catch (err) {
+        if (err.code === 'ENOENT') continue;
+        log('uninstall', `keep   ${candidate} (purge failed: ${err.message})`);
+      }
+    }
+    let siblings = [];
+    try { siblings = readdirSync(parent); } catch { siblings = []; }
+    for (const name of siblings) {
+      if (!name.startsWith(prefix)) continue;
+      const sibling = path.join(parent, name);
+      if (!recorded.has(path.resolve(sibling))) {
+        log('uninstall', `keep   ${sibling} (prefixed backup not recorded in the manifest chain — kept)`);
+      }
+    }
+    log('uninstall', `purged ${purged} recorded backup dir(s)`);
+  }
   console.log(`  backup (pre-install config dir): ${manifest.backupPath || '(none recorded)'}`);
   if (manifest.priorBackup) console.log(`  later snapshot (kept for the chain): ${manifest.priorBackup}`);
   console.log('  to restore it fully, replace the current config dir with that backup.');
@@ -1258,6 +1431,17 @@ function uninstall(configDir, opts = {}) {
 }
 
 /* ---------------------------------- setup ---------------------------------- */
+
+function assertNotDowngrade(prior, opts) {
+  if (!prior || !prior.version || (opts && opts.allowDowngrade)) return;
+  const priorVersion = String(prior.version);
+  const current = pkgVersion();
+  if (versionLess(current, priorVersion)) {
+    bail(
+      `refusing to downgrade: the prior install manifest is version ${priorVersion}, newer than this package (${current}) — nothing was written. Re-run with --allow-downgrade to override.`
+    );
+  }
+}
 
 function writeManifest(configDir, manifest) {
   mkdirSync(configDir, { recursive: true });
@@ -1300,7 +1484,8 @@ function carryForwardJournal(manifest, prior) {
   // for the same reason: its `.new` may still be beside it.
   const now = new Set(manifest.files.map((f) => norm(f.path)));
   for (const p of prior.files) {
-    const settled = p.action === 'retired' || p.action === 'archived' || p.action === 'kept';
+    const settled = p.action === 'retired' || p.action === 'archived' || p.action === 'kept' ||
+      p.action === 'evolved' || p.action === 'evolved-merged';
     if (settled && !now.has(norm(p.path))) {
       manifest.files.push(p);
       now.add(norm(p.path));
@@ -1507,6 +1692,7 @@ const STAGE_BODIES = {
   },
   plan: async (ctx) => {
     Object.assign(ctx, derivePlanInputs(ctx.configDir));
+    assertNotDowngrade(ctx.prior, ctx.opts);
     const hits = lintPackagedSource(ctx.files);
     if (hits.length) {
       for (const h of hits) console.error(`[lint] author-leak marker "${h.pattern}" found in ${h.file}`);
@@ -1515,7 +1701,7 @@ const STAGE_BODIES = {
     if (!ctx.prior) {
       console.warn('[warn] no prior install manifest — old 0.3.x files are not auto-retired; review them manually before relying on a clean tree.');
     }
-    printManifest(ctx.configDir, ctx.files, ctx.backupPath, doctorPlan(), ctx.prior);
+    printManifest(ctx.configDir, ctx.files, ctx.backupPath, doctorPlan(), ctx.prior, listUnlistedLegacy(ctx.configDir, ctx.files, ctx.prior));
     if (!(await confirmProceed(ctx.rl))) {
       console.log('[gate] aborted — nothing was modified.');
       return 0;
@@ -1598,7 +1784,7 @@ async function setup(opts) {
     const prior = readManifest(configDir); // read-only
     const newBackupPath = nextBackupPath(configDir);
     const backupPath = prior && prior.backupPath ? prior.backupPath : newBackupPath;
-    printManifest(configDir, files, backupPath, doctorPlan(), prior);
+    printManifest(configDir, files, backupPath, doctorPlan(), prior, listUnlistedLegacy(configDir, files, prior));
     if (opts.dryRun) {
       console.log('[dry-run] manifest only — nothing was touched.');
       return 0;
@@ -1623,7 +1809,10 @@ async function setup(opts) {
     // the same function the plan stage uses, with no print and no prompt.
     if (opts.from) {
       ctx.configDir = findConfigDir();
-      if (fromIdx > registry.ids.indexOf('plan')) Object.assign(ctx, derivePlanInputs(ctx.configDir));
+      if (fromIdx > registry.ids.indexOf('plan')) {
+        Object.assign(ctx, derivePlanInputs(ctx.configDir));
+        assertNotDowngrade(ctx.prior, opts);
+      }
     }
     let code;
     for (let i = fromIdx; i <= toIdx; i++) {
@@ -1650,14 +1839,68 @@ async function setup(opts) {
 
 // The engine owns the policy; the CLI only supplies real I/O. runDoctor's
 // existing {code, skipped} shape becomes the numeric code the engine expects.
+function recordEvolveWrites(configDir) {
+  return (writes) => {
+    let manifest = readManifest(configDir);
+    if (!manifest || typeof manifest !== 'object') {
+      manifest = {
+        package: PKG_NAME,
+        version: pkgVersion(),
+        created: new Date().toISOString(),
+        configDir,
+        files: [],
+      };
+    }
+    if (!Array.isArray(manifest.files)) manifest.files = [];
+    const norm = (x) => String(x).replace(/\\/g, '/');
+    let backupDir = null;
+    const backupCopy = (rel, original) => {
+      if (!backupDir) backupDir = nextFreePath(`${configDir}.bak-oc-harness-setup-evolve-${tsStamp()}`);
+      mkdirSync(backupDir, { recursive: true });
+      const dest = path.join(backupDir, rel);
+      mkdirSync(path.dirname(dest), { recursive: true });
+      writeFileSync(dest, original);
+      return dest;
+    };
+    let journaled = 0;
+    for (const w of writes) {
+      if (w.original !== null && w.original !== undefined && w.text === w.original) continue;
+      const rel = path.relative(configDir, w.path);
+      const priorEntry = manifest.files.find((e) => norm(e.path) === norm(rel));
+      const entry = {
+        ...(priorEntry || {}),
+        path: rel,
+        hash: sha256Text(w.text),
+        action: w.amend ? 'evolved-merged' : 'evolved',
+      };
+      if (w.original !== null && w.original !== undefined) {
+        entry.prevHash = priorEntry && priorEntry.prevHash ? priorEntry.prevHash : sha256Text(w.original);
+        entry.evolveBackup = backupCopy(rel, w.original);
+      } else {
+        if (!priorEntry || !priorEntry.prevHash) delete entry.prevHash;
+        delete entry.evolveBackup;
+      }
+      manifest.files = manifest.files.filter((e) => norm(e.path) !== norm(rel));
+      manifest.files.push(entry);
+      journaled += 1;
+    }
+    if (journaled) manifest.version = pkgVersion();
+    writeManifest(configDir, manifest);
+    log('evolve', `journaled ${writes.length} write(s) into ${path.join(configDir, MANIFEST_FILE)}`);
+  };
+}
+
 async function runEvolve(opts) {
+  const configDir = findConfigDir();
+  if (!opts.dryRun) assertNotDowngrade(readManifest(configDir), opts);
   const evolve = createEvolve({
     pkgRoot: PKG_ROOT,
-    configDir: findConfigDir(),
+    configDir,
     runDoctor: async (dir) => runDoctor(dir).code,
     readText: (p) => readFileSync(p, 'utf8'),
     writeText: (p, text) => installBytes(p, text),
     log: (line) => console.log(line),
+    recordWrites: recordEvolveWrites(configDir),
   });
   return evolve({
     kind: opts.kind,
@@ -1670,6 +1913,50 @@ async function runEvolve(opts) {
   });
 }
 
+/* --------------------------------- doctor --------------------------------- */
+
+function runDoctorPassthrough(args) {
+  const script = path.join(PKG_ROOT, 'scripts', 'harness-doctor.mjs');
+  if (!existsSync(script)) {
+    console.error(`[error] doctor script not found: ${script}`);
+    return 1;
+  }
+  const raw = [...(args || [])];
+  const forwarded = [];
+  let hasConfigDir = false;
+  for (let i = 0; i < raw.length; i++) {
+    const a = String(raw[i]);
+    const lower = a.toLowerCase();
+    if (lower.startsWith('-configdir=')) {
+      const value = a.slice('-configdir='.length);
+      if (!value) {
+        console.error('[error] doctor: -ConfigDir= needs a path value (usage: doctor -ConfigDir <path>)');
+        return 2;
+      }
+      forwarded.push('-ConfigDir', value);
+      hasConfigDir = true;
+      continue;
+    }
+    if (lower === '-configdir') {
+      if (i + 1 >= raw.length) {
+        console.error('[error] doctor: -ConfigDir needs a path value (usage: doctor -ConfigDir <path>)');
+        return 2;
+      }
+      forwarded.push(a, raw[++i]);
+      hasConfigDir = true;
+      continue;
+    }
+    forwarded.push(raw[i]);
+  }
+  if (!hasConfigDir) forwarded.push('-ConfigDir', findConfigDir());
+  const res = exec(process.execPath, [script, ...forwarded], false);
+  if (res.error) {
+    console.error(`[error] harness-doctor could not run: ${res.error.message}`);
+    return 1;
+  }
+  return typeof res.status === 'number' ? res.status : 1;
+}
+
 /* --------------------------------- entry ---------------------------------- */
 
 function parseArgs(argv) {
@@ -1677,12 +1964,18 @@ function parseArgs(argv) {
     command: 'setup', dryRun: false, ci: false, uninstall: false,
     listStages: false, stage: null, from: null, ask: false,
     kind: null, id: null, title: null, description: null, body: null, force: false,
+    allowDowngrade: false, purgeBackups: false, doctorArgs: null,
   };
   let evolveArgs = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     // One parser: evolve's two positionals are read in the same loop as the
     // existing switches, so every setup flag keeps its current meaning.
+    if (a === 'doctor' && !evolveArgs) {
+      opts.command = 'doctor';
+      opts.doctorArgs = argv.slice(i + 1);
+      break;
+    }
     if (a === 'evolve') {
       opts.command = 'evolve';
       evolveArgs = true;
@@ -1708,7 +2001,7 @@ function parseArgs(argv) {
       case '--body':
         if (!evolveArgs) {
           usage();
-          bail(`unknown argument: ${a}`);
+          usageBail(`unknown argument: ${a}`);
           return null;
         }
         if (a === '--force') opts.force = true;
@@ -1728,6 +2021,12 @@ function parseArgs(argv) {
       case '--uninstall':
         opts.uninstall = true;
         break;
+      case '--purge-backups':
+        opts.purgeBackups = true;
+        break;
+      case '--allow-downgrade':
+        opts.allowDowngrade = true;
+        break;
       case '--list-stages':
         opts.listStages = true;
         break;
@@ -1738,7 +2037,7 @@ function parseArgs(argv) {
       case '--from':
         if (i + 1 >= argv.length) {
           usage();
-          bail(`${a} needs a stage id`);
+          usageBail(`${a} needs a stage id`);
           return null;
         }
         if (a === '--stage') opts.stage = argv[++i];
@@ -1751,7 +2050,7 @@ function parseArgs(argv) {
         return null;
       default:
         usage();
-        bail(`unknown argument: ${a}`);
+        usageBail(`unknown argument: ${a}`);
         return null;
     }
   }
@@ -1761,6 +2060,11 @@ function parseArgs(argv) {
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (!opts) return;
+  if (opts.command === 'doctor') {
+    const code = runDoctorPassthrough(opts.doctorArgs);
+    if (code !== 0) process.exitCode = code;
+    return;
+  }
   if (opts.command === 'evolve') {
     if (!opts.kind) {
       usage();
@@ -1783,7 +2087,7 @@ async function main() {
       uninstall(configDir, { preview: true });
       return;
     }
-    uninstall(configDir);
+    uninstall(configDir, { purgeBackups: opts.purgeBackups });
     return;
   }
   const code = await setup(opts);
@@ -1791,6 +2095,10 @@ async function main() {
 }
 
 main().catch((err) => {
+  if (err instanceof UsageError) {
+    process.exitCode = 2;
+    return;
+  }
   if (!(err instanceof Bail)) console.error(`[fatal] ${err && err.stack ? err.stack : err}`);
   process.exitCode = 1;
 });

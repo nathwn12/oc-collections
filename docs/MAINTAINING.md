@@ -45,6 +45,6 @@ Direct workspace-runner checks use `--no-cache`; through a package manager set `
 
 ## Check status
 
-`bun run check` is the maintainer gate. `node docs-check.mjs --strict` is the separate phase-1 report-only check: its README version-literal findings conflict with required manifest pins, so record them rather than weakening the index contract. [ADR 0001](../adr/0001-vendor-docs-gate.yaml) owns that decision.
+`bun run check` is the maintainer gate. `node scripts/docs-check.mjs --strict` is the separate phase-1 report-only check: its README version-literal findings conflict with required manifest pins, so record them rather than weakening the index contract. [ADR 0001](adr/0001-vendor-docs-gate.yaml) owns that decision.
 
 [ARCHITECTURE.md](ARCHITECTURE.md) is a dated generated reference, not the live inventory. [MIGRATIONS.md](MIGRATIONS.md) records package history.

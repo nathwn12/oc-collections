@@ -236,6 +236,8 @@ export interface FetchResponseLike {
   url?: string
   /** Streaming body when the implementation exposes one; the size caps consume it incrementally. */
   body?: BodyLike | null
+  /** Response headers when the implementation exposes them (content-length precheck). */
+  headers?: { get(name: string): string | null } | Record<string, string>
   /** Binary body fallback for the tarball when no streaming body is exposed. */
   arrayBuffer?(): Promise<ArrayBuffer>
   text(): Promise<string>
@@ -1284,9 +1286,39 @@ async function readBodyCapped(response: FetchResponseLike, what: string): Promis
  * `ArchiveError("limit")` so the caller can degrade LOUDLY (single-file
  * fallback) instead of aborting; a read error is fail-closed as usual.
  */
+function declaredContentLength(response: FetchResponseLike): number | null {
+  const headers = response.headers
+  if (headers === undefined || headers === null) return null
+  let raw: unknown
+  const get = (headers as { get?: unknown }).get
+  if (typeof get === "function") {
+    try {
+      raw = (get as (name: string) => unknown).call(headers, "content-length")
+    } catch {
+      return null
+    }
+  } else {
+    for (const [key, value] of Object.entries(headers as Record<string, unknown>)) {
+      if (key.toLowerCase() === "content-length") {
+        raw = value
+        break
+      }
+    }
+  }
+  if (raw === undefined || raw === null) return null
+  const text = String(raw).trim()
+  if (!/^\d+$/.test(text)) return null
+  const declared = Number(text)
+  return Number.isSafeInteger(declared) ? declared : null
+}
+
 async function readBodyCappedBytes(response: FetchResponseLike, what: string, cap: number): Promise<Uint8Array> {
   const body = response.body
   if (body === null || body === undefined || typeof body.getReader !== "function") {
+    const declared = declaredContentLength(response)
+    if (declared !== null && declared > cap) {
+      throw new ArchiveError("limit", `the response for ${what} declares ${declared} bytes (content-length), larger than the ${cap}-byte cap`)
+    }
     if (typeof response.arrayBuffer !== "function") {
       fail(`could not read the binary response for ${what}: the fetch implementation exposed neither a streaming body nor arrayBuffer()`)
     }

@@ -24,11 +24,13 @@
  * reinterpreted; a refusal is a feature (`test/shell.test.js`).
  */
 import { spawn } from "node:child_process"
+import { constants } from "node:os"
 
 export interface ShellResult {
   stdout: string
   stderr: string
   exitCode: number
+  signal?: string
 }
 
 export interface Shell {
@@ -218,8 +220,18 @@ function makeShellPromise(
         }
         reject(error)
       })
-      child.on("close", (code) => {
-        const exitCode = code ?? 0
+      child.on("close", (code, signal) => {
+        if (signal !== null) {
+          const signum = constants.signals[signal]
+          const exitCode = typeof signum === "number" ? 128 + signum : 1
+          if (!current.nothrow) {
+            reject(new Error(`Command failed (signal ${signal}): ${command}\n${stderr}`))
+            return
+          }
+          resolve({ stdout, stderr, exitCode, signal })
+          return
+        }
+        const exitCode = code ?? 1
         if (exitCode !== 0 && !current.nothrow) {
           reject(new Error(`Command failed (exit ${exitCode}): ${command}\n${stderr}`))
           return

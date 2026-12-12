@@ -2,35 +2,99 @@
 
 ## [Unreleased]
 
+## [1.7.8] - 2026-12-11
 
-- npm metadata alignment: README wording and keywords refreshed (cosmetic).
 ### Changed
 
-- **The dev pin moved to `@opencode/plugin` `2.2.1` -> `2.2.2`, then to
-  `2.2.6` in the entry below** (`package.json`). The pin stays exact rather
-  than a caret or `latest` on purpose: it is the one SDK the types and the build
-  read. No runtime change - the package imports `Plugin` and nothing else from
-  it - and the peer floor this section ends on is `>=2.2.6 <3`.
+- Manifest version synced to the published line: npm latest and the
+  release tags are at `1.7.7`, so the manifest moves `1.7.4` -> `1.7.8`.
+  See the `1.7.5`-`1.7.7` entries for why the source stayed at `1.7.4`.
+- The `@opencode/plugin` dev pin moved `2.4.2` -> `2.4.5` together with
+  the repo-root `bun.lock` in this release. The peer range
+  `>=2.2.6 <3` is unchanged.
+- The fixes landed after `1.7.7` in #218 ship in this release: bounds
+  checks on the scan, registry, and provision paths, plus hardening in
+  the shell, GitHub, index, and TUI-wiring paths, with tests.
+- `engines.node` is now `^22.23.4 || ^24.22.1 || >=26.12.1` (was `>=22`).
+  README, INSTALL, and GUIDE state this range instead of "Node 22 or
+  newer".
+- Platform wording now matches the CI evidence: the package check runs
+  on `windows-latest`. Other host platforms are not CI-verified for
+  this package.
+- The vendored RTK pin stays at `v0.50.0`. Upstream latest is `v1.3.0`,
+  but `vendor-update --dry-run` refuses that candidate, so no refresh
+  was made. See `vendor/README.md` for the pin record.
 
-- **The host floor rises to `@opencode/plugin` `2.2.6`** (`package.json`): the
-  peer moves from the range `>=2.1.1 <3` to `>=2.2.6 <3`, and the dev pin from
-  `2.2.5` to `2.2.6`. The old range claimed host versions this bridge is no
-  longer typechecked or tested against; `2.2.6` is the release it builds and
-  tests against now. The API it registers against is unchanged - `Plugin`,
-  `Plugin.define` and the setup context keep the `2.2.5` shape, and the
-  `dist/promise` declarations the bridge imports are byte-identical - so this is
-  a declared-floor change, not a behaviour change. A host still on
-  `2.1.1`-`2.2.5` now gets a peer warning instead of an unsupported pairing.
-- Docs follow the manifest: `README.md` states the floor it now requires
-  (`2.2.6 or newer`, was `2.x`) and `INSTALL.md`'s preflight asks for `2.2.6`
-  or newer rather than any `2.x`.
+## [1.7.7] - 2026-12-04
 
+### Changed
+
+- Published from `1368566` (#212: treat package docs as patch releases),
+  including `d4c1fc7` (#211: craft npm-facing READMEs). npm `1.7.7` and
+  tag `@nathwn12/oc-bifrost@1.7.7` name this commit; the manifest in git
+  still read `1.7.4` because the release workflow writes the version in
+  the runner only.
+
+## [1.7.6] - 2026-12-04
+
+### Changed
+
+- Published from `7624023` (#210: align plugin packages with OpenCode v2
+  conventions), including `8c52192` (#197: deps-dev bump). The tag
+  manifest reads peer `>=2.2.6 <3` and dev pin `2.4.2`. Version written
+  in the runner only, as in `1.7.7`.
+
+## [1.7.5] - 2026-11-30
+
+### Changed
+
+- Published from `f1611bb` (#195: declare the host-runtime entry so
+  cleanroom audits it), including `9f73037` (#194: stop shipping a
+  duplicate host runtime). Version written in the runner only, as in
+  `1.7.6`.
 ## [1.7.4] - 2026-11-30
 
 ### Changed
 
 - Documentation only: the README now leads with the official `opencode plugin add` command, keeps the config-array route as an alternative, and states the Windows and macOS/Linux config paths once each. No runtime behaviour changed.
 
+## [1.7.3] - 2026-11-28
+
+### Changed
+
+- Lint, markdown, and docs cleanup (#152, #155, and the typos/oxlint
+  debt fix), plus a deps-dev bump (#138). No fuller changelog was
+  recorded at the time. Tag manifest: peer `>=2.2.6 <3`, dev pin `2.3.2`.
+
+## [1.7.2] - 2026-11-26
+
+### Changed
+
+- npm metadata and README alignment (the former `[Unreleased]` npm
+  metadata note closes here), plus the TypeScript 7 upgrade in this
+  span. Tag manifest: peer `>=2.2.6 <3`, dev pin `2.3.0`.
+
+## [1.7.1] - 2026-11-09
+
+### Changed
+
+- **The host floor rises to `@opencode/plugin` `2.2.6`** (`package.json`):
+  the peer moves from `>=2.1.1 <3` to `>=2.2.6 <3`, and the dev pin from
+  `2.2.5` to `2.2.6` (via `2.2.1` -> `2.2.2` in the former `[Unreleased]`
+  notes, which close here). The API the bridge registers against is
+  unchanged, so this is a declared-floor change, not a behaviour change.
+  A host still on `2.1.1`-`2.2.5` now gets a peer warning instead of an
+  unsupported pairing.
+- Docs follow the manifest: README states `2.2.6` or newer and INSTALL
+  preflight asks for `2.2.6` or newer.
+
+## [1.7.0] - 2026-11-01
+
+### Changed
+
+- Version bump for the monorepo release; no changelog detail was
+  recorded at the time. Tag manifest: peer `>=2.1.1 <3`, dev pin `2.2.5`,
+  engines `>=22`.
 ## [1.6.13] - 2026-10-29
 
 ### Changed

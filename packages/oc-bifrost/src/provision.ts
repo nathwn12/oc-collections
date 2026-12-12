@@ -72,11 +72,19 @@ export interface ProvisionAction {
   bytes?: number
 }
 
+/** Default bound for one spawned `npm install` in a provision pass. */
+export const NPM_INSTALL_TIMEOUT_MS = 300_000
+
+/** Default output bound for one spawned `npm install` in a provision pass. */
+export const NPM_INSTALL_MAX_BUFFER = 10 * 1024 * 1024
+
 /** The whole provisioning pass: one action per dependency, plus refusals. */
 export interface ProvisionReport {
   actions: ProvisionAction[]
   /** Bare specifiers that could not be satisfied, in declaration order. */
   refused: string[]
+  /** The spawned npm command and cause when the npm fallback failed; consumers may ignore it. */
+  npmError?: string
 }
 
 /** A parsed tree manifest: the declared dependencies and the entry path. */
@@ -457,7 +465,14 @@ function npmCliEntry(): string | undefined {
  * entry is found the npm fallback is unavailable on Windows (the `npm.cmd`
  * shim is never run through a shell); elsewhere `npm` is spawned directly.
  */
-function runNpmInstall(treeDir: string): boolean {
+function boundedPositiveNumber(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) && value > 0 ? value : fallback
+}
+
+function runNpmInstall(
+  treeDir: string,
+  opts: { timeoutMs?: number; maxBuffer?: number } = {},
+): { installed: boolean; error?: string } {
   const cli = npmCliEntry()
   let command: string
   let args: string[]
@@ -468,20 +483,45 @@ function runNpmInstall(treeDir: string): boolean {
     command = "npm"
     args = ["install", "--no-save", "--legacy-peer-deps", "--prefix", treeDir]
   } else {
-    return false
+    return { installed: false }
   }
+  const timeoutMs = boundedPositiveNumber(opts.timeoutMs, NPM_INSTALL_TIMEOUT_MS)
+  const maxBuffer = boundedPositiveNumber(opts.maxBuffer, NPM_INSTALL_MAX_BUFFER)
+  const commandLabel = `npm install --no-save --legacy-peer-deps --prefix ${sanitizeName(treeDir)}`
   const result = spawnSync(command, args, {
     encoding: "utf8",
     windowsHide: true,
     cwd: os.tmpdir(),
     shell: false,
+    timeout: timeoutMs,
+    maxBuffer,
   })
-  return result.status === 0
+  const spawnError = result.error as NodeJS.ErrnoException | undefined
+  if (spawnError !== undefined) {
+    const cause =
+      spawnError.code === "ETIMEDOUT"
+        ? `timed out after ${timeoutMs}ms (ETIMEDOUT)`
+        : spawnError.code === "ENOBUFS"
+          ? `output exceeded maxBuffer of ${maxBuffer} bytes (ENOBUFS)`
+          : `${spawnError.code !== undefined ? `${spawnError.code}: ` : ""}${spawnError.message}`
+    return { installed: false, error: `${commandLabel} failed: ${cause}` }
+  }
+  if (result.status !== 0) {
+    const detail = `exited ${String(result.status)}${result.signal !== null ? ` (signal ${result.signal})` : ""}`
+    return { installed: false, error: `${commandLabel} failed: ${detail}` }
+  }
+  return { installed: true }
 }
 
 export async function provisionTree(
   treeDir: string,
-  opts: { hostStores?: readonly string[]; npm?: boolean; dryRun?: boolean },
+  opts: {
+    hostStores?: readonly string[]
+    npm?: boolean
+    dryRun?: boolean
+    npmTimeoutMs?: number
+    npmMaxBuffer?: number
+  },
 ): Promise<ProvisionReport> {
   const manifest = readManifest(treeDir)
   const declared = manifest?.declared ?? []
@@ -524,7 +564,9 @@ export async function provisionTree(
     if (opts.dryRun === true) {
       installed = npmEnabled // dry run: project the npm intent without running it
     } else if (npmEnabled) {
-      installed = runNpmInstall(treeDir)
+      const npmResult = runNpmInstall(treeDir, { timeoutMs: opts.npmTimeoutMs, maxBuffer: opts.npmMaxBuffer })
+      installed = npmResult.installed
+      if (npmResult.error !== undefined) report.npmError = npmResult.error
     } else {
       installed = false
     }

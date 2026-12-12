@@ -568,6 +568,7 @@ export default Plugin.define({
       bridge?.dispose();
       goBridge?.dispose();
       dexBridge?.dispose();
+      lifetimeTotals.dispose();
       for (const release of releases) release();
     };
   },

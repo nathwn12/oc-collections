@@ -1,71 +1,126 @@
-// Pure title helpers: build the canonical `<state>: <text>` title without a ctx.
-
-export const STATES = ["active", "parked", "closed"]; // The only legal state words.
-
+export const STATES = ["active", "parked", "closed"];
 const DEFAULT_MAX_LENGTH = 200;
 const DEFAULT_FALLBACK = "untitled session";
-
-// validMaxLength: invalid caps must not silently disable the cap.
+const NO_CAP = 1000000000;
+const PREFIX = /^(active|parked|closed)\s*:\s*/i;
+const CONTROL = /[\u0000-\u001F\u007F-\u009F\u00AD\u0600-\u0605\u061C\u06DD\u070F\u0890-\u0891\u08E2\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D182}]/gu;
+const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+const TRAILING_ORPHAN = /^[\p{M}\u200D\uFE0F\uD83C\uDFFB-\uD83C\uDFFF]$/u;
+const SPECIAL_GRAPHEME = /\p{Regional_Indicator}|[\u{E0000}-\u{E007F}]|\u200D/u;
+const TAG_CHAR = /^[\u{E0000}-\u{E007F}]$/u;
+const REGIONAL_INDICATOR = /^\p{Regional_Indicator}$/u;
 function validMaxLength(value) {
   return Number.isInteger(value) && value > 0 ? value : DEFAULT_MAX_LENGTH;
 }
-
-// stateMarkerOf: a whole-title state word is a state marker, not body text.
+function stripFormat(value) {
+  return value.replace(CONTROL, "");
+}
+function cleanedText(value) {
+  return typeof value === "string" ? stripFormat(value.normalize("NFKC")) : "";
+}
+export function foldText(value) {
+  return typeof value === "string" ? value.normalize("NFKC").toLowerCase() : "";
+}
+export function hasCaps(value) {
+  return typeof value === "string" && foldText(value) !== value;
+}
 export function stateMarkerOf(title) {
   if (typeof title !== "string") return null;
-  const text = title.trim().toLowerCase();
+  const text = foldText(cleanedText(title).trim());
   return STATES.includes(text) ? text : null;
 }
-
-const PREFIX = /^(active|parked|closed)\s*:\s*/i; // One leading state prefix.
-const CONTROL = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g; // Invisible code points to drop.
-
-// stateOf: report the leading state so callers can compare without rebuilding a title.
 export function stateOf(title) {
   if (typeof title !== "string") return null;
-  const m = PREFIX.exec(title.trimStart());
-  return m ? m[1].toLowerCase() : null;
+  const m = PREFIX.exec(foldText(cleanedText(title).trimStart()));
+  return m ? m[1] : null;
 }
-
-// bodyOf: drop every leading state prefix and trim the remaining body.
+export function isClosedTitle(title) {
+  return stateMarkerOf(title) === "closed" || stateOf(title) === "closed";
+}
+export function hasStackedPrefix(title) {
+  if (typeof title !== "string") return false;
+  let rest = cleanedText(title).trimStart();
+  let count = 0;
+  let match;
+  while ((match = PREFIX.exec(rest))) {
+    count++;
+    rest = cleanedText(rest.slice(match[0].length)).trimStart();
+  }
+  return count >= 2;
+}
 export function bodyOf(title) {
-  let s = typeof title === "string" ? title : "";
+  let s = cleanedText(title).trimStart();
   let prev;
   do {
     prev = s;
-    s = s.replace(PREFIX, "");
+    s = cleanedText(s.replace(PREFIX, "")).trimStart();
   } while (s !== prev);
   return s.trim();
 }
-
-// LONE: a surrogate half with no partner, which no encoder can represent.
-const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
-
-// cleanBody: remove control points and stray halves, collapse whitespace and
-// cap the body. The cap counts code points: slicing UTF-16 units can cut an
-// emoji in half and leave a lone surrogate in the title.
+function dropPartialSpecialFallback(points, kept, cap) {
+  const next = points[cap];
+  if (next === undefined) return kept;
+  if (REGIONAL_INDICATOR.test(next)) {
+    let trailing = 0;
+    for (let i = kept.length - 1; i >= 0 && REGIONAL_INDICATOR.test(kept[i]); i--) trailing++;
+    if (trailing % 2 === 1) kept.pop();
+    return kept;
+  }
+  if (TAG_CHAR.test(next)) {
+    while (kept.length && TAG_CHAR.test(kept[kept.length - 1])) kept.pop();
+    if (kept.length && kept[kept.length - 1] === "\u{1F3F4}") kept.pop();
+    return kept;
+  }
+  return kept;
+}
+function capCodePoints(s, cap) {
+  const points = Array.from(s);
+  if (points.length <= cap) return s;
+  let kept = points.slice(0, cap);
+  if (typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
+    try {
+      const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+      let offset = 0;
+      for (const part of segmenter.segment(s)) {
+        const width = Array.from(part.segment).length;
+        const start = offset;
+        const end = offset + width;
+        if (start < cap && cap < end && SPECIAL_GRAPHEME.test(part.segment)) {
+          kept = points.slice(0, start);
+          break;
+        }
+        offset = end;
+        if (start >= cap) break;
+      }
+    } catch {
+      kept = dropPartialSpecialFallback(points, kept, cap);
+    }
+  } else {
+    kept = dropPartialSpecialFallback(points, kept, cap);
+  }
+  while (kept.length && TRAILING_ORPHAN.test(kept[kept.length - 1])) kept.pop();
+  return kept.join("");
+}
 export function cleanBody(title, maxLength = DEFAULT_MAX_LENGTH) {
   const s = bodyOf(title).replace(CONTROL, "").replace(LONE, "").replace(/\s+/g, " ").trim();
-  const cap = validMaxLength(maxLength);
-  const points = Array.from(s);
-  return points.length > cap ? points.slice(0, cap).join("") : s;
+  return capCodePoints(s, validMaxLength(maxLength));
 }
-
-// normalizeTitle: lowercase the cleaned body and prefix it only when a state is given.
+export function foldedBody(title) {
+  if (stateMarkerOf(title)) return "";
+  return foldText(cleanBody(title, NO_CAP));
+}
 export function normalizeTitle(title, state, { fallbackTitle = DEFAULT_FALLBACK, maxLength = DEFAULT_MAX_LENGTH } = {}) {
   const cap = validMaxLength(maxLength);
-  const cleaned = cleanBody(title, cap);
-  const fallback = typeof fallbackTitle === "string" ? cleanBody(fallbackTitle, cap) : "";
-  const body = (cleaned || fallback || DEFAULT_FALLBACK).toLowerCase(); // Never emit an empty body.
+  const marker = stateMarkerOf(title);
+  const cleaned = marker ? "" : cleanBody(title, NO_CAP);
+  const fallback = typeof fallbackTitle === "string" && !stateMarkerOf(fallbackTitle) ? cleanBody(fallbackTitle, NO_CAP) : "";
+  let body = capCodePoints(foldText(cleaned || fallback || DEFAULT_FALLBACK), cap).trimEnd();
+  if (!body) body = capCodePoints(foldText(fallback || DEFAULT_FALLBACK), cap).trimEnd() || DEFAULT_FALLBACK.slice(0, cap);
   return state == null ? body : `${state}: ${body}`;
 }
-
-// stampPrefix: replace every leading state prefix and leave the rest of the
-// title byte-for-byte alone. Used by the RPC so a body is never rewritten.
-export function stampPrefix(title, state) {
+export function stampPrefix(title, state, options = {}) {
   if (!STATES.includes(state)) return null;
-  let rest = typeof title === "string" ? title.trimStart() : "";
-  let match;
-  while ((match = PREFIX.exec(rest))) rest = rest.slice(match[0].length);
-  return `${state}: ${rest}`;
+  const marker = stateMarkerOf(title);
+  if (marker === state) return marker;
+  return normalizeTitle(title, state, options);
 }

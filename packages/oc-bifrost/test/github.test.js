@@ -941,6 +941,43 @@ test("resolveGithubPlugin: an oversized TARBALL is stopped mid-body, read increm
   }
 })
 
+test("resolveGithubPlugin: an oversized content-length in the no-stream fallback is rejected before the body is read", async () => {
+  const root = tmpRoot()
+  try {
+    let arrayBufferCalls = 0
+    const base = fakeFetch({ tree: TREE, raw: RAW })
+    const compressed = makeTarball(TREE)
+    const impl = async (url, init) => {
+      const response = await base(url, init)
+      if (!url.includes("codeload.github.com")) return response
+      return {
+        ...response,
+        body: null,
+        headers: {
+          get: (name) => (name.toLowerCase() === "content-length" ? "999999" : null),
+        },
+        arrayBuffer: async () => {
+          arrayBufferCalls++
+          return compressed.buffer.slice(compressed.byteOffset, compressed.byteOffset + compressed.byteLength)
+        },
+      }
+    }
+    const result = await resolveGithubPlugin(SPECS.bare, {
+      cacheRoot: root,
+      fetchImpl: impl,
+      trusted: true,
+      limits: { tarballBytes: 2048 },
+    })
+    assert.equal(result.meta.layout, "single-file", "the over-cap declared length must degrade loudly")
+    assert.match(result.meta.snapshotFallback, /exceeded the 2048-byte download cap/)
+    assert.equal(arrayBufferCalls, 0, "arrayBuffer must never be consumed when content-length already exceeds the cap")
+    assert.equal(fs.readFileSync(path.join(cacheDirFor(root, SPECS.bare), "plugin.ts"), "utf8"), SRC)
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+
 test("resolveGithubPlugin: cache writes are restrictive where the OS honours modes, and no temp file is left behind", async () => {
   const root = tmpRoot()
   try {

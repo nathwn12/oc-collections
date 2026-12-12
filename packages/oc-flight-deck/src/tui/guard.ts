@@ -81,6 +81,8 @@ export interface GuardHost {
 /** Injectable RPC accessor, so tests never need a real host client. */
 export interface GuardDeps {
   readonly status: (input: { readonly sessionID: string }) => Promise<unknown>;
+  /** Per-call bound in ms; tests shorten it, production uses GUARD_TIMEOUT_MS. */
+  readonly timeoutMs?: number;
 }
 
 interface GuardBridge {
@@ -116,6 +118,14 @@ export const GUARD_KEY = "flight-deck.guard";
  * location-free envelope.
  */
 export const GUARD_POLL_MS = 10_000;
+
+/**
+ * Hard bound on one status call. A call that never settles counts as a
+ * failed poll instead of stalling the bridge: the timer skips ticks while
+ * a poll is pending, so without this bound one hung RPC would pile up
+ * overlapping calls forever.
+ */
+export const GUARD_TIMEOUT_MS = 5_000;
 
 /**
  * Mirrored guard contract. See the module header for why it is mirrored.
@@ -329,15 +339,28 @@ export function startGuardBridge(
   let nextSeq = 0;
   let latestSeq = 0;
   let disposed = false;
+  let pendingPolls = 0;
 
   const stopTimer = () => {
     if (timer !== undefined) clearInterval(timer);
     timer = undefined;
   };
 
-  const poll = async (sessionID: string | undefined): Promise<void> => {
+  const requestedTimeout = deps?.timeoutMs;
+  const pollTimeoutMs =
+    typeof requestedTimeout === "number" && Number.isFinite(requestedTimeout) && requestedTimeout > 0
+      ? requestedTimeout
+      : GUARD_TIMEOUT_MS;
+
+  const poll = async (sessionID: string | undefined, force = false): Promise<void> => {
     if (disposed) return;
     if (sessionID === undefined || sessionID.length === 0) return;
+    // Timer ticks skip while a poll is pending, so a hung call cannot pile
+    // up overlaps. A forced poll (session change) supersedes instead; the
+    // seq guards below drop the stale response when it finally settles.
+    if (!force && pendingPolls > 0) return;
+    pendingPolls += 1;
+    try {
     const myGeneration = generation;
     const mySeq = ++nextSeq;
     latestSeq = mySeq;
@@ -351,9 +374,18 @@ export function startGuardBridge(
         if (!writeValue(opened, null)) stopTimer();
         return;
       }
-      raw = await statusFn({ sessionID });
+      let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+      const timedOut = new Promise<never>((_resolve, reject) => {
+        timeoutTimer = setTimeout(() => reject(new Error("guard status poll timed out")), pollTimeoutMs);
+      });
+      try {
+        raw = await Promise.race([statusFn({ sessionID }), timedOut]);
+      } finally {
+        clearTimeout(timeoutTimer);
+      }
     } catch {
-      // `refused`, unavailable, or any transport failure: no data, not an error.
+      // `refused`, unavailable, timed out, or any transport failure: no
+      // data, not an error. A timeout counts as a failed poll.
       // Abort check below still applies so a late session change wins.
       if (!stillCurrent()) return;
       if (currentSessionID !== sessionID) return;
@@ -373,6 +405,9 @@ export function startGuardBridge(
       normalized = null;
     }
     if (!writeValue(opened, normalized)) stopTimer();
+    } finally {
+      pendingPolls -= 1;
+    }
   };
 
   // No host subscription: `context.data.on` / `data.listen` carry server
@@ -413,7 +448,8 @@ export function startGuardBridge(
           stopTimer();
           return;
         }
-        void poll(next);
+        // Forced: the session changed, so supersede any pending poll.
+        void poll(next, true);
       } catch {
         // Following a session must never break the render that reported it.
       }
