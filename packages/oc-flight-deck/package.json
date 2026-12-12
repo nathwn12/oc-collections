@@ -58,7 +58,7 @@
     "typecheck": "tsc --noEmit",
     "test": "bun test",
     "compile": "bun scripts/build.ts",
-    "check": "bun run typecheck && bun test",
+    "check": "bun run typecheck && bun test && bun run check:dist",
     "check:dist": "bun run compile && git diff --exit-code -- dist",
     "check:pack": "node scripts/check-pack.mjs",
     "prepublishOnly": "node ../../scripts/check-version-cell.mjs . && bun run check && bun run compile"
