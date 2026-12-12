@@ -37,7 +37,7 @@
     },
     "packages/oc-discord-rpc": {
       "name": "oc-discord-rpc",
-      "version": "0.4.4",
+      "version": "0.4.9",
     },
     "packages/oc-flight-deck": {
       "name": "oc-flight-deck",
