@@ -112,7 +112,7 @@ describe("flight deck plugin", () => {
     for (const hostModule of ["@opencode/plugin", "@opentui/core", "@opentui/solid", "jsonc-parser"]) {
       expect(dependencies[hostModule], hostModule).toBeUndefined();
     }
-    expect(packageJson.devDependencies?.["@opencode/plugin"]).toBe("2.4.2");
+    expect(packageJson.devDependencies?.["@opencode/plugin"]).toBe("2.4.6");
   });
 
   test("ships a live readout with no orchestration surface", async () => {
