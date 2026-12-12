@@ -34,6 +34,38 @@ jobs:
       # so there is no patched version to move to yet (transitive: tinyglobby >
       # node-gyp > @opencode/util). Scoped to that advisory only; remove this
       # ignore once picomatch > 4.0.7 ships and the lockfile can take it.
-      - run: bun audit --audit-level=high --ignore=GHSA-fc5q-39xc-vjpf
+      # node-tar: the high advisories ignored below are fixed only in
+      # tar >= 8.0.2, but every tar copy in this tree must stay on 7.x:
+      # pacote (via @opencode/util > @npmcli/arborist > @npmcli/run-script >
+      # node-gyp, and pacote itself) declares tar ^7, and pacote's extraction
+      # pipeline crashes against tar 8 streams (minipass Pipe dest.on
+      # TypeError; reproduced on tar 8.0.2 and 8.1.8). Latest pacote still
+      # declares tar ^7.4.3, so no compatible patched tar exists today.
+      # Root package.json overrides pin the newest 7.x patch (7.5.24).
+      # Remove these ignores once the @opencode/util chain allows tar >= 8.0.2.
+      - run: |
+          bun audit --audit-level=high \
+            --ignore=GHSA-fc5q-39xc-vjpf \
+            --ignore=GHSA-25mm-r35j-6hgm \
+            --ignore=GHSA-wpwg-r92p-fjjh \
+            --ignore=GHSA-rgjp-p5j7-w36x \
+            --ignore=GHSA-qv2w-fc3h-pm27 \
+            --ignore=GHSA-mpg7-vg3p-wc3m \
+            --ignore=GHSA-mhqm-9wj8-w7r4 \
+            --ignore=GHSA-jmj2-9c5q-vw73 \
+            --ignore=GHSA-hqgx-p3r3-2cfg \
+            --ignore=GHSA-gvrf-jx37-rjv5 \
+            --ignore=GHSA-6wwr-g865-f46r \
+            --ignore=GHSA-4pf9-5fpx-xmr6 \
+            --ignore=GHSA-3wwj-8j6r-q339 \
+            --ignore=GHSA-98v3-7xjr-fg83 \
+            --ignore=GHSA-ffhw-4r4q-5cwv \
+            --ignore=GHSA-7c32-79xj-j3jp \
+            --ignore=GHSA-72fp-85cc-g945 \
+            --ignore=GHSA-xm6h-2993-3ch9 \
+            --ignore=GHSA-9hmx-4f52-v64x \
+            --ignore=GHSA-9239-v992-p74f \
+            --ignore=GHSA-5qxq-cgm8-6j7r \
+            --ignore=GHSA-343g-5v7x-x325
       # The Rust engines keep their own repositories and Cargo locks, so this
       # index has no Cargo lockdir to audit. See docs/MIGRATIONS.md.
