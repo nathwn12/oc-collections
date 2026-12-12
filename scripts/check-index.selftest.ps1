@@ -24,6 +24,9 @@
 #     target from the cells, resolving a scoped published name from its manifest,
 #   * a shelf row whose pinned version is not published fails,
 #   * a shelf row with no version pin and no artifact kind is skipped, not failed,
+#   * a static-index row (`-` cell, artifact kind) is an installation target
+#     whose claimed version is its manifest version, and that version must be
+#     on the registry,
 #   * --package for an absent package exits 1, and for a row that is not an
 #     installation target exits 1 with that reason.
 # The registry cases run the real script bytes against registry documents in
@@ -299,7 +302,7 @@ try {
         '| oc-bifrost | plugin | `1.6.13` | Scoped fixture row. | Add `@nathwn12/oc-bifrost` to your `plugins`. |',
         '| oc-flight-deck | plugin | `0.21.0` | Fixture row with a published pin. | Add `oc-flight-deck` to your `plugins`. |',
         '| oc-harness-setup | CLI | `1.0.0` | Fixture row. | `npx -y oc-harness-setup setup` |',
-        '| oc-talk | plugin | not published | Private fixture row. | Nothing installs it. |',
+        '| oc-talk | private | not published | Private fixture row. | Nothing installs it. |',
         '| oc-collections | repo | — | The index itself. | — |',
         ''
     )
@@ -322,6 +325,34 @@ try {
     Set-RegistryDoc 'nathwn12__oc-bifrost.json' '@nathwn12/oc-bifrost' '1.6.13'
     Set-RegistryDoc 'oc-flight-deck.json' 'oc-flight-deck' '0.21.0'
     Set-RegistryDoc 'oc-harness-setup.json' 'oc-harness-setup' '1.0.0'
+
+    # The static-index shape: no cell pin anywhere, so the claimed version is
+    # the manifest version. The registry document therefore carries the real
+    # oc-title manifest version, read back here rather than frozen, so a
+    # release bump needs no edit to this self-test. No rea-shim document is
+    # written, so the stale static row below must fail its registry lookup.
+    $staticFixture = Join-Path $temp 'static-index.md'
+    Set-Content -LiteralPath $staticFixture -Encoding utf8 -Value @(
+        '# Static index',
+        '',
+        '| Package | Kind | Version | What it does | Install |',
+        '| --- | --- | --- | --- | --- |',
+        '| oc-title | plugin | - | Static fixture row. | Add `oc-title` to your `plugins`. |',
+        '| oc-collections | repo | — | The index itself. | — |',
+        ''
+    )
+    $ocTitleManifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'packages' 'oc-title' 'package.json') -Raw | ConvertFrom-Json
+    Set-RegistryDoc 'oc-title.json' 'oc-title' $ocTitleManifest.version
+    $staticStaleFixture = Join-Path $temp 'static-index-stale.md'
+    Set-Content -LiteralPath $staticStaleFixture -Encoding utf8 -Value @(
+        '# Static index, one row missing from the registry',
+        '',
+        '| Package | Kind | Version | What it does | Install |',
+        '| --- | --- | --- | --- | --- |',
+        '| rea-shim | CLI | - | Static fixture row. | `npx -y rea-shim` |',
+        '| oc-collections | repo | — | The index itself. | — |',
+        ''
+    )
 
     $staleFixture = Join-Path $temp 'shelf-stale.md'
     Set-Content -LiteralPath $staleFixture -Encoding utf8 -Value (Set-VersionCell $shelfText 'oc-flight-deck' '`9.9.9`')
@@ -375,8 +406,35 @@ try {
                 Summary = $null
                 Needles = @('not an installation target')
             }
+            [pscustomobject]@{
+                Key     = 5
+                What    = 'static index, manifest version published'
+                Path    = $staticFixture
+                Args    = @()
+                Exit    = 0
+                Summary = '^registry: checked=1 failed=0$'
+                Needles = @('PASS oc-title', 'SKIP oc-collections')
+            }
+            [pscustomobject]@{
+                Key     = 6
+                What    = 'static index, --package names a static row'
+                Path    = $staticFixture
+                Args    = @('--package', 'oc-title')
+                Exit    = 0
+                Summary = '^registry: checked=1 failed=0$'
+                Needles = @('PASS oc-title')
+            }
+            [pscustomobject]@{
+                Key     = 7
+                What    = 'static index, manifest version absent from registry'
+                Path    = $staticStaleFixture
+                Args    = @('--package', 'rea-shim')
+                Exit    = 1
+                Summary = $null
+                Needles = @('FAIL rea-shim.*HTTP 404')
+            }
         )
-        # The five shelf-registry checks are independent once their fixtures
+        # The shelf-registry checks are independent once their fixtures
         # exist (read-only documents plus the synthetic checker and one
         # process-wide fixtures variable), so they run concurrently and are
         # re-emitted in table order with identical assertions.

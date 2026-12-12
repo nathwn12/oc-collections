@@ -13,14 +13,17 @@
 #   --registry (network, post-publish)
 #     Package identity is read from the table's own cells -- the Package cell for
 #     the label, the Kind cell for whether it is an install target, the Version
-#     cell for the claimed pin -- and the published name is resolved from the
-#     workspace manifest where one exists. Link syntax is never consulted: the
+#     cell for a claimed pin when it carries one -- and the published name and,
+#     for a static row, the claimed version are resolved from the workspace
+#     manifest: the index is static, so a `-` Version cell on an artifact-kind
+#     row claims the manifest's version, which is where version truth lives.
+#     Link syntax is never consulted: the
 #     README is a shelf page, so a row's links cannot decide whether it counts.
 #     Every installation target resolves on the npm registry and every claimed
-#     version is published; a row the table declares non-installable (a kind that
-#     ships no artifact, or a Version cell with no pin) is skipped with its
-#     reason, never counted as a publish failure. A package declared omitted is
-#     never queried.
+#     version is published; a row the table declares non-installable (a kind
+#     that ships no artifact, or no cell pin and no manifest version) is
+#     skipped with its reason, never counted as a publish failure. A package
+#     declared omitted is never queried.
 #     Packages released from this monorepo (the table in
 #     scripts/index-registry.ps1) must also name `nathwn12/oc-collections` in
 #     their registry `repository` metadata; a package classified `external`
@@ -87,8 +90,9 @@ $ua = @{ 'User-Agent' = 'oc-collections-index-check/1.0' }
 # for a future private package a stranger cannot install.
 $Omitted = @{}
 
-# Kinds whose row ships an npm artifact, so a row of that kind with a version
-# pin is an installation target. `repo` is deliberately absent: the index's own
+# Kinds whose row ships an npm artifact, so a row of that kind with a claimed
+# version (a cell pin, or the manifest version on a static row) is an
+# installation target. `repo` is deliberately absent: the index's own
 # row names this monorepo's private root manifest, which is never published.
 $ArtifactKinds = @('plugin', 'cli', 'mcp', 'mcp-server', 'server', 'library', 'tool')
 
@@ -104,7 +108,8 @@ function Get-PackageLabel([string]$name) {
 # The workspace inventory, by the rule both halves need: the root manifest plus
 # every packages/* (and archive/*) manifest that has one. Structural mode
 # compares version cells against it; registry mode resolves a row's published
-# name from it, because a table label is only the unscoped half of it.
+# name and, for a static row, its claimed version from it, because a table
+# label is only the unscoped half of it and the index carries no literal.
 function Get-WorkspaceInventory {
     $rootDir = Join-Path $PSScriptRoot '..'
     $names = New-Object System.Collections.Generic.List[string]
@@ -283,7 +288,9 @@ $matched = 0
 $filterLabel = if ($packageFilter) { Get-PackageLabel $packageFilter } else { $null }
 # A table label is the unscoped half of the published name; the full name comes
 # from the workspace manifest where this monorepo releases the package.
-$manifests = (Get-WorkspaceInventory).Manifests
+$inventory = Get-WorkspaceInventory
+$manifests = $inventory.Manifests
+$manifestVersions = $inventory.Versions
 
 foreach ($row in $rows) {
     $label = Get-PackageLabel $row.Name
@@ -291,15 +298,19 @@ foreach ($row in $rows) {
 
     $kindCell    = if ($row.Cells.Count -ge 2) { $row.Cells[1].Trim() } else { '' }
     $versionCell = if ($row.Cells.Count -ge 3) { $row.Cells[2].Trim() } else { '' }
-    # The Version cell is the table's own claim about published bytes, so its
-    # backticked pin is what gets asserted -- never a link. A row carrying no pin
-    # is not an installation target: `oc-collections` (kind `repo`, this
-    # monorepo's private root manifest) says so in its own cell, so no name
-    # list is needed. A
-    # released package that drops its pin is caught the other way in the
-    # committed tree: structural mode fails any version literal in its cell,
-    # and the release runner writes the pin back only for its own verify step.
+    # The claimed version is what gets asserted -- never a link. A backticked
+    # cell pin is the claim when the cell carries one. The committed index is
+    # static (no version literal anywhere), so a pinless artifact-kind row
+    # claims its workspace manifest's version instead: version truth lives in
+    # the manifest, and the release runner writes the derived version there
+    # before it publishes, so this still asserts the exact bytes released.
+    # A row with neither a pin nor a manifest version, or a non-artifact kind
+    # (`oc-collections`, kind `repo`, this monorepo's private root manifest),
+    # is not an installation target and is skipped below.
     $pin = if ($versionCell -match '`([^`]+)`') { $Matches[1].Split('@')[-1] } else { $null }
+    if (-not $pin -and ($ArtifactKinds -contains $kindCell) -and $manifestVersions.ContainsKey($label)) {
+        $pin = $manifestVersions[$label]
+    }
     if (-not $pin -or ($ArtifactKinds -notcontains $kindCell)) {
         Write-Output ("SKIP {0,-16} kind={1} version-cell='{2}'  not an installation target" -f $label, $kindCell, $versionCell)
         continue
@@ -351,7 +362,7 @@ if ($packageFilter -and $matched -eq 0) {
     # failure from a missing row. Both exit 1.
     $known = @($rows | Where-Object { (Get-PackageLabel $_.Name) -eq $filterLabel }).Count
     if ($known -gt 0) {
-        Write-Output ("FAILED: row for package '{0}' is not an installation target (no version pin)" -f $packageFilter)
+        Write-Output ("FAILED: row for package '{0}' is not an installation target (no version pin or manifest version)" -f $packageFilter)
     } else {
         Write-Output ("FAILED: no index row for package '{0}'" -f $packageFilter)
     }
