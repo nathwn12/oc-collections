@@ -15,6 +15,10 @@
   "workspaces": [
     "packages/*"
   ],
+  "overrides": {
+    "cross-spawn": "^7.1.1",
+    "tar": "^7.5.24"
+  },
   "scripts": {
     "preflight": "node scripts/preflight.mjs",
     "check": "node scripts/check-vocabulary.mjs && node scripts/check-launchers.mjs && pwsh -NoProfile -File scripts/check-index.ps1 --structural && pwsh -NoProfile -File scripts/check-index.selftest.ps1 && node scripts/check-docs.mjs && node scripts/check-docs.selftest.mjs && node scripts/check-host-deps.mjs && node scripts/check-host-deps.mjs --selftest && node scripts/workspace-run.mjs check",
