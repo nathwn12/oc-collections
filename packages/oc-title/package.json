@@ -49,6 +49,7 @@
     "assets"
   ],
   "scripts": {
+    "check": "node --check index.js && node --check rpc.js && node --check refresh.js && node --check state.js && node --check title.js && node --check write.js && bun test .",
     "test": "bun test ."
   },
   "engines": {

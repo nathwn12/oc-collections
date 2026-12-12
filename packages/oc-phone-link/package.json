@@ -41,6 +41,7 @@
     "assets"
   ],
   "scripts": {
+    "check": "node --check index.js && node --check beacon.mjs && node --test beacon.test.mjs",
     "test": "node --test beacon.test.mjs"
   },
   "peerDependencies": {
