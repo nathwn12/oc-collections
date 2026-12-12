@@ -15,9 +15,6 @@ await build({
   },
 })
 
-// The host compiles its own Solid into the binary. A second `solid-js` module
-// instance in the bundle means control-flow components read host-owned stores
-// through foreign tracking, so the host render never re-runs (dead header click).
 const bundled = await Bun.file(`${root}/dist/tui.js`).text()
 const foreign = bundled.match(/(?:from|require\()\s*["']solid-js(?:\/store)?["']/)
 if (foreign) {

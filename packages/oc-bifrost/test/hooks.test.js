@@ -4,7 +4,6 @@ import { registerV1Hooks } from "../dist/hooks.js"
 import { COMPAT_MATRIX } from "../dist/compat-matrix.js"
 import { createReporter } from "../dist/report.js"
 
-/** Minimal V2 context that records every registration. */
 function fakeContext() {
   const registered = new Map()
   const record = (key, callback) => {
@@ -54,10 +53,6 @@ function fakeContext() {
   return { ctx, registered, fire, subscriptions, pushEvent }
 }
 
-/**
- * A refused hook must be reported as unsupported out loud and must register
- * nothing on the V2 context — refusing is valid, faking is not.
- */
 async function assertRefused(hook) {
   const { ctx, registered } = fakeContext()
   const reporter = createReporter(`refuse-${hook}`, {})
@@ -69,10 +64,6 @@ async function assertRefused(hook) {
 }
 
 test("bridge: tool.execute.before mutates the executed input", async () => {
-  // Mirrors RTK's real plugin (`vendor/rtk.ts:20-21`): both-arms gate on the
-  // tool name, then rewrite the command in place. The V1 hook sees `bash`
-  // (the V1-era name) for a V2 `shell` execution, so the real vendor gate
-  // matches.
   const { ctx, fire } = fakeContext()
   await registerV1Hooks(
     ctx,
@@ -112,10 +103,6 @@ test("bridge: a V2 shell execution presents input.tool as the V1 bash name and t
 })
 
 test("bridge: tool.execute.before writes a reassigned input.tool back onto the V2 event", async () => {
-  // V2 reads `event.tool` back after the hook to select the executed tool
-  // (`packages/core/src/tool.ts:271-280`: `input.definitions?.get(event.tool)`,
-  // then `requested?.name ?? event.tool`), so a V1 `input.tool` reassignment
-  // must land on the event - otherwise it is silently lost.
   const { ctx, fire } = fakeContext()
   await registerV1Hooks(
     ctx,
@@ -148,8 +135,6 @@ test("bridge: tool.execute.before maps a reassigned bash back onto the V2 shell 
 })
 
 test("bridge: tool.execute.before leaves event.tool alone when the V1 hook does not reassign it", async () => {
-  // The V1 hook sees the aliased `bash` for a V2 `shell` execution; stamping
-  // the presented name back unconditionally would corrupt `shell` into `bash`.
   const { ctx, fire } = fakeContext()
   await registerV1Hooks(
     ctx,
@@ -199,9 +184,6 @@ test("bridge: tool.execute.after writes result.output and metadata", async () =>
 })
 
 test("bridge: tool.execute.after writes error.message and metadata on failure", async () => {
-  // The V2 error branch carries a Tool.Error ({ message, metadata? } -
-  // packages/schema/src/tool.ts:61-65), so the V1 string output lands on
-  // error.message. Title has no destination on either branch.
   const { ctx, fire } = fakeContext()
   await registerV1Hooks(
     ctx,
@@ -220,7 +202,6 @@ test("bridge: tool.execute.after writes error.message and metadata on failure", 
   assert.deepEqual(event.error.metadata, { seen: true })
   assert.equal(event.title, undefined, "V1 title has no error-shape destination")
 
-  // A no-op hook leaves the error untouched.
   const idleCtx = fakeContext()
   await registerV1Hooks(idleCtx.ctx, { "tool.execute.after": async () => {} }, createReporter("after", {}))
   const idle = { tool: "shell", id: "c", input: {}, status: "error", error: { message: "keep" } }
@@ -340,7 +321,6 @@ test("bridge: chat.message registers a prompt hook", async () => {
     {
       "chat.message": async (input, output) => {
         seen.push(input)
-        // The V1 hook sees the message text pre-filled as a text part.
         const part = output.parts.find((entry) => entry.type === "text")
         if (part) part.text = "rewritten"
       },
@@ -352,7 +332,6 @@ test("bridge: chat.message registers a prompt hook", async () => {
   assert.equal(seen.length, 1)
   assert.equal(seen[0].sessionID, "s")
   assert.equal(seen[0].messageID, "m")
-  // The V1 text rewrite lands on the V2 prompt event: changed text parts are joined.
   assert.equal(event.prompt.text, "rewritten")
   assert.equal(event.parts, undefined, "the V1 parts envelope itself is not injected")
 })
@@ -403,9 +382,6 @@ test("bridge: chat.message ignores a non-text write-back", async () => {
 })
 
 test("bridge: chat.message writes prompt files, agents and skills", async () => {
-  // V2 carries attachments on the prompt event (packages/core/src/session/
-  // prompt.ts:40-52). The V1 hook sees them pre-filled on the synthetic message;
-  // a reassignment lands back on the prompt, a no-op writes nothing.
   const { ctx, fire } = fakeContext()
   const seen = []
   await registerV1Hooks(
@@ -438,7 +414,6 @@ test("bridge: chat.message writes prompt files, agents and skills", async () => 
   assert.deepEqual(event.prompt.agents, [{ id: "agent-1" }])
   assert.deepEqual(event.prompt.skills, [{ id: "skill-1" }])
 
-  // An in-place push shares the pre-filled array, so it lands with no write-back.
   const pushCtx = fakeContext()
   await registerV1Hooks(
     pushCtx.ctx,
@@ -453,7 +428,6 @@ test("bridge: chat.message writes prompt files, agents and skills", async () => 
   await pushCtx.fire("session:prompt", pushed)
   assert.deepEqual(pushed.prompt.files, [{ uri: "file:///b.ts" }])
 
-  // A no-op hook is idempotent across every prompt field.
   const idleCtx = fakeContext()
   await registerV1Hooks(idleCtx.ctx, { "chat.message": async () => {} }, createReporter("message", {}))
   const idle = {
@@ -595,15 +569,10 @@ test("bridge: terminal execution events are synthesised to the V1 session.idle e
     createReporter("idle", {}),
   )
 
-  // Every terminal execution event is the V2 idle signal - the same three
-  // events the client itself converges on (packages/client/src/solid/data.ts:
-  // 1025-1028, and packages/schema/src/session-event.ts:246-257).
   pushEvent({ id: "evt_done", created: 1, type: "session.execution.succeeded", data: { sessionID: "ses_a" } })
   pushEvent({ id: "evt_fail", created: 2, type: "session.execution.failed", data: { sessionID: "ses_b", error: { message: "boom" } } })
   pushEvent({ id: "evt_stop", created: 3, type: "session.execution.interrupted", data: { sessionID: "ses_a", reason: "user" } })
-  // The deprecated session.idle event is still emitted and keeps its own name.
   pushEvent({ id: "evt_legacy", created: 4, type: "session.idle", data: { sessionID: "ses_c" } })
-  // Anything else passes through untouched: only idle has a V1 name to land on.
   pushEvent({ id: "evt_started", created: 5, type: "session.execution.started", data: { sessionID: "ses_a" } })
   await all
 
@@ -654,8 +623,6 @@ test("bridge: string[] system transform round-trips", async () => {
 })
 
 test("bridge: system transform preserves untouched parts", async () => {
-  // V2 parts may carry enrichment (cache/metadata) or a non-text shape; the
-  // index-aligned write-back keeps whatever the V1 hook did not touch whole.
   const { ctx, fire } = fakeContext()
   const seen = []
   const enriched = { type: "text", text: "alpha", cache: { key: "k" }, metadata: { source: "t" } }
@@ -679,9 +646,6 @@ test("bridge: system transform preserves untouched parts", async () => {
 })
 
 test("bridge: system transform removal degrades to plain parts instead of misattributing originals", async () => {
-  // Duplicate strings prove the pairing: two identical texts carry different
-  // enrichment, so same-index mapping would hand the survivor the REMOVED
-  // part's object. A shorter shape is never index-paired.
   const { ctx, fire } = fakeContext()
   const enriched = { type: "text", text: "dup", cache: { key: "k" }, metadata: { source: "t" } }
   await registerV1Hooks(
@@ -746,10 +710,6 @@ test("bridge: tool.execute.before warns on a non-string input.tool reassignment"
 })
 
 test("bridge: messages transform round-trips the V1 {info,parts} envelope", async () => {
-  // Mirrors BOTH real V1 plugins at once — model-announcer unshifts a synthetic
-  // part onto the last USER message's parts; agent-identity pairs messages.transform
-  // (stores info.agent by session) with system.transform (appends the identity
-  // line) and depends on messages firing FIRST in V1.
   const { ctx, fire } = fakeContext()
   const seen = []
   const models = []
@@ -792,8 +752,6 @@ test("bridge: messages transform round-trips the V1 {info,parts} envelope", asyn
   const event = {
     sessionID: "s",
     agent: "build",
-    // The real V2 Model.Ref shape (packages/schema/src/model.ts:18-22): `id` is
-    // the BARE model id; the provider is the separate `providerID` field.
     model: { id: "deepseek-v4-flash", providerID: "opencode-go", variant: "max" },
     messages: v2Messages,
     system: [],
@@ -805,22 +763,17 @@ test("bridge: messages transform round-trips the V1 {info,parts} envelope", asyn
     { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
     "Model.Ref providerID + bare id must pre-fill info.model",
   )
-  // Write-back: the synthetic part landed on the LAST USER message's content.
   assert.equal(event.messages[1].content[0].text, "[SYSTEM: CURRENT_MODEL_ANNOUNCEMENT - You are opencode-go/deepseek-v4-flash.]")
   assert.equal(event.messages[1].content[0].synthetic, true)
   assert.equal(event.messages[1].content[0].type, "text")
-  // The assistant message is untouched — parts round-trip in place.
   assert.equal(event.messages[0].id, "assistant-1")
   assert.equal(event.messages[0].role, "assistant")
   assert.deepEqual(event.messages[0].content, [{ type: "text", text: "hi" }])
-  // V1 fire order: messages.transform runs before system.transform.
   assert.deepEqual(order.slice(0, 2), ["messages", "system"], "messages.transform must register before system.transform")
-  // The system write-back carried the agent stored by messages.transform.
   assert.deepEqual(event.system, [
     { type: "text", text: 'You are currently operating as the "build" agent.' },
   ])
 
-  // Fallback: a string-only id still splits on the first '/' (nested ids keep the rest).
   const stringOnlyEvent = {
     sessionID: "s",
     agent: "build",
@@ -840,9 +793,6 @@ test("bridge: messages transform round-trips the V1 {info,parts} envelope", asyn
 })
 
 test("bridge: messages transform removal degrades to plain messages instead of misattributing originals", async () => {
-  // Duplicate texts prove the pairing: two messages with identical parts carry
-  // different V2-side fields, so same-index mapping would hand the survivor the
-  // REMOVED message's object. A shorter shape is never index-paired.
   const { ctx, fire } = fakeContext()
   const enriched = {
     role: "user",
@@ -877,10 +827,6 @@ test("bridge: messages transform removal degrades to plain messages instead of m
 })
 
 test("bridge: messages transform degraded write-back always carries a string role and no sessionID", async () => {
-  // V2 Message REQUIRES role (packages/ai/src/schema/messages.ts:238) and has
-  // no sessionID field (messages.ts:236-243): a hook-supplied envelope without
-  // a role degrades to role "user" (never the positionally-paired original's
-  // role), and info.sessionID never lands on the message.
   const { ctx, fire } = fakeContext()
   await registerV1Hooks(
     ctx,
@@ -989,7 +935,6 @@ test("bridge: text.complete is refused out loud", async () => {
 })
 
 test("bridge: non-function values on refused hooks are reported, not silently dropped", async () => {
-  // A V1 module may supply config/auth/provider as a plain value; asHandler() alone skips it.
   const refusals = COMPAT_MATRIX.filter(
     (row) => row.level === "unsupported" && !row.hook.startsWith("client."),
   )
@@ -1043,7 +988,6 @@ test("bridge: messages and system transforms fan out to every model-request kind
   for (const kind of ["context", "compaction", "generate", "title"]) {
     assert.equal((registered.get(`session:${kind}`) ?? []).length, 2, `${kind} must carry both transforms`)
   }
-  // A title-shaped event has no agent: the messages pre-fill must tolerate it.
   const event = {
     sessionID: "s",
     model: { id: "m" },
@@ -1058,10 +1002,6 @@ test("bridge: messages and system transforms fan out to every model-request kind
 })
 
 test("bridge: a repeated delivery of the same request event applies each transform once", async () => {
-  // V2 runs exactly one session hook per request (each flow runs its own -
-  // packages/core/src/session/model-request.ts:220-228, 420-428), so the
-  // per-hook WeakSet is defence in depth: the same event object re-delivered
-  // on another kind must not apply the transform twice.
   const { ctx, fire } = fakeContext()
   await registerV1Hooks(
     ctx,
@@ -1085,7 +1025,6 @@ test("bridge: a repeated delivery of the same request event applies each transfo
   assert.deepEqual(event.options.paramsMark, ["params"], "chat.params must apply once per event object")
   assert.deepEqual(event.messages, [{ role: "user", content: [{ type: "text", text: "messages-marker" }] }], "messages.transform must apply once per event object")
   assert.deepEqual(event.system, [{ type: "text", text: "marker" }], "the system marker must land exactly once")
-  // A distinct request is still transformed: the guard is per-event, not global.
   const other = { sessionID: "s", model: { id: "m" }, system: [], messages: [], options: {} }
   await fire("session:title", other)
   assert.deepEqual(other.options.paramsMark, ["params"])

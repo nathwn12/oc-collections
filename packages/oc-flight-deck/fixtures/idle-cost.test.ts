@@ -1,8 +1,3 @@
-// Idle-cost regression through the real setup + mounted sidebar slot.
-// The host's data API is a Solid store; this fixture mirrors it and drives the
-// ticker's host-memory frame explicitly. Clock liveness is additionally
-// exercised by fixtures/idle-getter.probe.ts (run separately: it mocks the JSX
-// boundary to invoke the emitted getter directly).
 
 import { afterEach, beforeEach, expect, mock, setSystemTime, test } from "bun:test";
 mock.module("solid-js", () => require("solid-js/dist/solid.js"));

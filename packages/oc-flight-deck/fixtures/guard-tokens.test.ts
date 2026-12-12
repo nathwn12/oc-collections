@@ -1,11 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { guardToken } from "../src/tui/guard-tokens.js";
 
-// Direct literal coverage for the guard row token. Every expected string is
-// hand-derived from the documented contract: a section is usable only with a
-// strict boolean "available", any usable unavailable section reads
-// "unknown", otherwise breaches beat orphans beat findings beat "ok", and
-// counts are floored non-negative numbers or array lengths.
 
 const NO_DATA: ReadonlyArray<readonly [string, unknown]> = [
   ["undefined", undefined],
@@ -79,7 +74,6 @@ describe("guardToken precedence", () => {
     [{ airworthiness: { available: true, findings: 1 } }, "1 finding"],
     [{ warden: { available: true, orphans: 4 } }, "4 orphan"],
     [{ warden: { available: true, breaches: 2 } }, "2 breach"],
-    // Breaches beat orphans beat findings when all three are positive.
     [
       {
         airworthiness: { available: true, findings: 9 },
@@ -94,7 +88,6 @@ describe("guardToken precedence", () => {
       },
       "8 orphan",
     ],
-    // The token never pluralises: one and many read the same noun.
     [{ warden: { available: true, breaches: 1 } }, "1 breach"],
   ];
 
@@ -107,17 +100,13 @@ describe("guardToken precedence", () => {
 
 describe("guardToken counts", () => {
   const CASES: ReadonlyArray<readonly [unknown, string]> = [
-    // Fractional counts floor.
     [{ warden: { available: true, breaches: 2.7 } }, "2 breach"],
-    // Arrays count by length.
     [{ warden: { available: true, breaches: ["a", "b", "c"] } }, "3 breach"],
     [{ warden: { available: true, orphans: ["a", "b"] } }, "2 orphan"],
     [{ airworthiness: { available: true, findings: ["a", "b", "c"] } }, "3 finding"],
-    // Format boundaries: 999 stays plain, 1000 rolls to k, 999500 rolls to M.
     [{ warden: { available: true, breaches: 999 } }, "999 breach"],
     [{ warden: { available: true, breaches: 1000 } }, "1k breach"],
     [{ warden: { available: true, breaches: 999_500 } }, "1M breach"],
-    // Garbage counts drop to zero and fall through to the next signal.
     [{ warden: { available: true, breaches: -3, orphans: 0 }, airworthiness: { available: true, findings: 0 } }, "ok"],
     [
       { warden: { available: true, breaches: "3" }, airworthiness: { available: true, findings: 2 } },
@@ -125,11 +114,9 @@ describe("guardToken counts", () => {
     ],
     [{ warden: { available: true, breaches: Number.NaN, orphans: 1 } }, "1 orphan"],
     [{ warden: { available: true, breaches: Number.POSITIVE_INFINITY, orphans: 0 } }, "ok"],
-    // findings falls back to counts only when findings is not a usable count.
     [{ airworthiness: { available: true, counts: ["a", "b"] } }, "2 finding"],
     [{ airworthiness: { available: true, findings: "x", counts: 7 } }, "7 finding"],
     [{ airworthiness: { available: true, findings: -2, counts: 5 } }, "5 finding"],
-    // A usable zero findings wins over counts: the first defined count decides.
     [{ airworthiness: { available: true, findings: 0, counts: 7 } }, "ok"],
   ];
 
@@ -140,7 +127,6 @@ describe("guardToken counts", () => {
   });
 
   test("ignores counts on sections that are not usable", () => {
-    // Warden has no available flag, so its breaches do not count.
     expect(
       guardToken({
         warden: { breaches: 9 },

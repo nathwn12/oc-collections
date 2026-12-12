@@ -1,7 +1,3 @@
-// Offline contract tests for the plugin wiring and its pure reducer. Nothing
-// here opens a Discord pipe: a recording client replaces the factory and a
-// fake clock/timer queue replaces the host clock, so the interval gate is
-// proved by advancing time rather than by sleeping.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -15,10 +11,6 @@ import { buildActivity } from '../src/presence.mjs';
 
 const ENTRY = path.join(import.meta.dirname, '..', 'src', 'index.js');
 let loads = 0;
-// Each load is a fresh module instance, which is also how /reload looks to the
-// plugin. The legacy suite keeps its old meaning: the injected clock alone
-// anchors the card, with zero uptime, a fresh memory holder and no mirror I/O.
-// The epoch tests below pass a shared holder when they need reload survival.
 const load = async () => {
   const mod = await import(pathToFileURL(ENTRY).href + '?n=' + ++loads);
   mod.__setEpochEnv({ uptime: () => 0, read: () => null, write: () => {}, memoryStore: {} });
@@ -87,7 +79,6 @@ function scripted(events) {
 const ev = (type, data) => ({ type, data });
 const created = (id, extra = {}) => ev('session.created', { sessionID: id, ...extra });
 const selected = (id, model) => ev('session.model.selected', { sessionID: id, model });
-// v2.4.2 Step.Started: the model actually used on a step, not a picker choice.
 const stepStarted = (id, model, at = 1) => ({
   type: 'session.step.started',
   data: {
@@ -177,7 +168,6 @@ test("an explicit appId of '' / null / false stays inert: no client, one log lin
   }
 });
 
-// No appId is injected here: these exercise the production resolution path.
 async function bootAppId(options, envValue) {
   const saved = process.env.OC_DISCORD_APP_ID;
   if (envValue === undefined) delete process.env.OC_DISCORD_APP_ID;
@@ -631,8 +621,6 @@ test('the {data} session list shape seeds the model', async () => {
   await cleanup();
 });
 
-// A subscribe generator that accepts events pushed by the test, so a second
-// pump can be forced after a failed or stale catalogue fetch.
 function pushable() {
   const queue = [];
   let wake;
@@ -727,8 +715,6 @@ test('twenty providers cap both catalogue maps and a re-request still resolves',
     'both catalogue maps stop at the cap, not grow with provider count',
   );
 
-  // The four oldest entries are gone; only the cache was lost, so one extra
-  // RPC each still resolves the human name. A survivor needs no RPC at all.
   for (const i of [0, 1, 2, 3]) {
     const before = calls;
     p.push(choice(i));
@@ -886,7 +872,6 @@ test('a scoped sweep with no model retries unfiltered before giving up', async (
   await cleanup();
 });
 
-// --- Sticky model: a transient cannot strip both card lines -----------------
 
 test('a card with a model survives a burst of model-less session.created events', async (t) => {
   const p = pushable();
@@ -943,14 +928,12 @@ test('a session reporting a different model wins over the remembered one', async
   await cleanup();
 });
 
-// --- A real step is a model signal; a worker's step is not ------------------
 
 test('a root-session step updates the card when no picker event fired for it', async () => {
   const p = pushable();
   const deepseek = { id: 'deepseek-v4.1-flash', providerID: 'opencode-go', variant: 'high' };
   const gpt = { id: 'gpt-6.2-sol', providerID: 'openai', variant: 'medium' };
   const { rec, cleanup } = await boot([], {}, undefined, 'OpenCode', {
-    // Production boot path: a sweep seeds the already-open session's model.
     session: { list: async () => [{ id: 'ses_root', model: deepseek, time: { updated: 10 } }] },
     event: { subscribe: p.subscribe },
   });
@@ -958,15 +941,12 @@ test('a root-session step updates the card when no picker event fired for it', a
   assert.equal(seeded.details, 'Coding with DeepSeek V4.1 Flash');
   assert.equal(seeded.state, 'Reasoning High');
 
-  // The user is now on a root session whose step uses GPT. No model.selected
-  // event fired for it, so the step is the only signal with the real model.
   p.push(stepStarted('ses_root', gpt, 2));
   await tick(); await tick(); await tick();
   const shown = rec.sends().at(-1);
   assert.equal(shown.details, 'Coding with GPT 6.2 Sol', 'the actual step model reaches the card');
   assert.equal(shown.state, 'Reasoning Medium');
 
-  // An explicit picker change still owns the card after a step.
   p.push(selected('ses_root', { id: 'other/model', variant: 'low' }));
   await tick(); await tick(); await tick();
   assert.equal(rec.sends().at(-1).details, 'Coding with Other Model');
@@ -987,7 +967,6 @@ test('a worker session step never overrides the root session model on the card',
     });
     const before = rec.sends().at(-1);
     assert.equal(before.details, 'Coding with DeepSeek V4.1 Flash');
-    // Root/worker attribution arrives once at created; children never own the card.
     p.push(created('ses_worker', { parentID: 'ses_root', title: 'worker' }));
     await tick(); await tick();
     p.push(stepStarted('ses_worker', gpt, 3));
@@ -1010,35 +989,27 @@ test('a step from an unrelated root never takes over the card, known or unknown'
     const deepseek = { id: 'deepseek-v4.1-flash', providerID: 'opencode-go', variant: 'high' };
     const gpt = { id: 'gpt-6.2-sol', providerID: 'openai', variant: 'medium' };
     const { rec, cleanup } = await boot([], {}, undefined, 'OpenCode', {
-      // Production boot path: a sweep seeds the session the card represents.
       session: { list: async () => [{ id: 'ses_root', model: deepseek, time: { updated: 10 } }] },
       event: { subscribe: p.subscribe },
     });
     assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash');
 
-    // Register a second root, then restore the real current session.
     p.push(created('ses_other', { title: 'other' }));
     await tick(); await tick();
     p.push(selected('ses_root', deepseek));
     await tick(); await tick();
     assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash');
 
-    // A previously known unrelated root: its step carries a model but must
-    // never claim the card or seed its model.
     p.push(stepStarted('ses_other', gpt, 2));
     await tick(); await tick(); await tick();
     assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash', 'a known unrelated root step cannot own the card');
     assert.doesNotMatch(JSON.stringify(rec.sends().at(-1)), /gpt/i);
 
-    // A never-before-seen unrelated root: the same rule, with no record.
     p.push(stepStarted('ses_unseen', { id: 'unseen-model', providerID: 'opencode-go' }, 3));
     await tick(); await tick(); await tick();
     assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash', 'an unknown root step cannot own the card');
     assert.doesNotMatch(JSON.stringify(rec.sends().at(-1)), /unseen/i);
 
-    // Follow-on: a model-less update on the real current session still leaves
-    // its model on the card. If a foreign step had taken ownership, this event
-    // would be ignored and the foreign model would still be on screen.
     p.push(status('ses_root', 'busy'));
     await tick(); await tick(); await tick();
     assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash');
@@ -1061,22 +1032,16 @@ test('a step arriving before its parent metadata cannot seed the card as a root'
     });
     assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash');
 
-    // No created event yet, so this step's parentID is unknown and it looks
-    // like a new modeled root. It still must not displace the shown session.
     p.push(stepStarted('ses_child', gpt, 2));
     await tick(); await tick(); await tick();
     assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash', 'an unclassified step cannot own the card');
     assert.doesNotMatch(JSON.stringify(rec.sends().at(-1)), /gpt/i);
 
-    // Parent metadata arrives later; the session is now a known child and
-    // still cannot own the card, even though its step already carried a model.
     p.push(created('ses_child', { parentID: 'ses_root', title: 'worker', model: gpt }));
     await tick(); await tick(); await tick();
     assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash');
     assert.doesNotMatch(JSON.stringify(rec.sends().at(-1)), /gpt/i);
 
-    // Follow-on: the real current session still drives the card, both on a
-    // model-less update and on a later explicit picker change.
     p.push(status('ses_root', 'busy'));
     await tick(); await tick(); await tick();
     assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash');
@@ -1128,7 +1093,6 @@ test('a genuinely empty state still produces the bare card', () => {
   assert.equal('state' in activity, false);
 });
 
-// --- Downgrade suppression: no reduced card on screen ----------------------
 
 test('a reduced card is held and the previous payload stays current', async (t) => {
   const p = pushable();
@@ -1252,7 +1216,6 @@ test('the interval gate still applies to an upgrade that follows a cancelled hol
   await cleanup();
 });
 
-// --- Stable presence clock: reload, restart and hostile state files --------
 
 function epochDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-discord-epoch-'));
@@ -1260,7 +1223,6 @@ function epochDir(t) {
   return dir;
 }
 
-// Two calls to bootEpoch are two module instances: exactly what a /reload does.
 async function bootEpoch(env, start, t, extraCtx = {}) {
   const mod = await load();
   const clock = fakeClock(start);
@@ -1296,8 +1258,6 @@ test('a reload in the same process reuses the exact memory epoch', async (t) => 
   assert.equal(record1.hostPid, 4242);
   assert.equal(record1.source, 'host uptime');
 
-  // Same pid, later now, and a very different uptime: only the record can
-  // explain an identical epoch. A fresh Date.now() or uptime would move it.
   const second = await bootEpoch({ stateFile, pid: 4242, uptime: () => 30, memoryStore }, start + 60000, t);
   const record2 = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   assert.equal(record2.openedAt, record1.openedAt, 'the epoch is identical, not merely close');
@@ -1317,9 +1277,6 @@ test('a different pid with a fresh record restarts the clock for the new host', 
   const expected = now - uptime * 1000;
   const { rec } = await bootEpoch({ stateFile, pid: 2222, uptime: () => uptime }, now, t);
 
-  // A real restart is a new host instance even inside the freshness window:
-  // the old epoch belongs to the previous service, so this card counts from
-  // this process's own start. Same-pid /reload is covered above and differs.
   assert.equal(rec.sends()[0].timestamps.start, Math.floor(expected / 1000));
   const record = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   assert.notEqual(record.openedAt, openedAt, 'a restart does not inherit the old epoch');
@@ -1418,7 +1375,6 @@ test('a throwing trace logger cannot fail setup', (t) => {
   assert.equal(openedAt, now - 2000);
 });
 
-// --- ctx.storage: host-owned epoch state, with the raw file as fallback ----
 
 function fakeStorage(initial) {
   const calls = [];
@@ -1739,7 +1695,6 @@ test('rejecting epoch storage set, injected write and remove are traced, not swa
   assert.ok(traces.some((m) => m.includes('rejected remove')), traces.join(' | '));
 });
 
-// --- process-memory epoch: reload survival, restart reset, mirror ----------
 
 test('first setup anchors from process uptime and stores openedAt with pid', async (t) => {
   const stateFile = path.join(epochDir(t), 'discord-rpc.json');

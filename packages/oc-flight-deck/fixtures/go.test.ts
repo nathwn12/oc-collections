@@ -48,7 +48,6 @@ const FLAT = {
   monthlyLimit: 10,
 };
 
-/** Plain-object host store holding the usage value, with write counting. */
 function fakeHost(initialValue: unknown = null) {
   const state: { value: unknown } = { value: initialValue };
   const seen: { keys: string[]; writes: number } = { keys: [], writes: 0 };
@@ -70,7 +69,6 @@ function fakeHost(initialValue: unknown = null) {
   return { host, state, seen };
 }
 
-/** A deps bundle that counts key reads and fetch calls and never hits the net. */
 function countingDeps(payload: () => unknown, calls: string[] = []): GoDeps {
   return {
     key: () => {
@@ -84,15 +82,12 @@ function countingDeps(payload: () => unknown, calls: string[] = []): GoDeps {
   };
 }
 
-/** A credential entry shaped like `GET /api/credential` returns. */
 function entry(integrationID: string, active: boolean, value: unknown) {
   return { id: `${integrationID}:${String(active)}`, integrationID, label: "test", active, value };
 }
 
-/** The `key`-type value a usable credential carries. */
 const keyValue = (key: string) => ({ type: "key", key });
 
-/** `fakeHost` plus a credential-store client, so the store path is exercised. */
 function fakeHostWithStore(list: (() => Promise<unknown>) | undefined, initialValue: unknown = null) {
   const { host, state, seen } = fakeHost(initialValue);
   const withClient: GoHost = {
@@ -102,7 +97,6 @@ function fakeHostWithStore(list: (() => Promise<unknown>) | undefined, initialVa
   return { host: withClient, state, seen };
 }
 
-/** `fakeHost` plus a provider collection, so the provider path is exercised. */
 function fakeHostWithProvider(provider: unknown, initialValue: unknown = null) {
   const { host, state, seen } = fakeHost(initialValue);
   const withData: GoHost = {
@@ -112,7 +106,6 @@ function fakeHostWithProvider(provider: unknown, initialValue: unknown = null) {
   return { host: withData, state, seen };
 }
 
-/** A `ProviderInfo` for the Go integration, carrying its resolved api key. */
 function goProvider(apiKey: unknown) {
   return {
     id: "opencode-go",
@@ -123,10 +116,8 @@ function goProvider(apiKey: unknown) {
   };
 }
 
-/** The env var name the bridge must never read; kept as a literal so no import can re-widen the path. */
 const ENV_KEY = "OPENCODE_GO_API_KEY";
 
-/** Run `body` with `OPENCODE_GO_API_KEY` set (or cleared), restoring it after. */
 async function withEnvKey<T>(value: string | undefined, body: () => Promise<T>): Promise<T> {
   const saved = process.env[ENV_KEY];
   if (value === undefined) delete process.env[ENV_KEY];
@@ -139,7 +130,6 @@ async function withEnvKey<T>(value: string | undefined, body: () => Promise<T>):
   }
 }
 
-/** Capture the Authorization header of every request a bridge makes. */
 function authDeps(auth: string[], payload: unknown = FLAT): GoDeps {
   return {
     fetchJson: async (_url: string, init: RequestInit) => {
@@ -309,8 +299,6 @@ describe("go bridge", () => {
       },
       5,
     );
-    // The first poll is slow; timer polls overlap and finish first. The stale
-    // near-limit payload must never overwrite the newer, healthier one.
     await waitFor(() => bridge?.usage?.windows[0]?.ratio === 0.95, "newer overlapping poll to land");
     releaseFirst({ rollingUsage: 999, rollingLimit: 1_000 });
     await flush();
@@ -322,7 +310,6 @@ describe("go bridge", () => {
   test("reads whatever the host store currently holds, defensively", () => {
     const { host, state } = fakeHost();
     const bridge = startGoBridge(host, { key: () => "k", fetchJson: async () => FLAT }, 1_000);
-    // The store holds NORMALISED usage, never the raw payload.
     state.value = normalizeGoUsage(FLAT);
     expect(bridge?.usage?.windows[0]?.ratio).toBe(0.95);
     state.value = "garbage";
@@ -344,10 +331,7 @@ describe("go bridge", () => {
     expect(normalised?.windows.map((w) => w.id)).toEqual(["5h", "1w", "1m"]);
     const { host, state } = fakeHost();
     const bridge = startGoBridge(host, { key: () => "k", fetchJson: async () => FLAT }, 1_000);
-    // Simulate the fetch path writing the normalised value into the store.
     state.value = normalised;
-    // Before the fix this read back through the raw-payload normaliser, which
-    // drops ratio-only windows, so the panel stayed pending despite a good poll.
     expect(bridge?.usage).toEqual(normalised);
     bridge?.dispose();
   });
@@ -357,7 +341,6 @@ describe("go bridge", () => {
     const bridge = startGoBridge(host, { key: () => "k", fetchJson: async () => FLAT }, 1_000);
     state.value = { windows: [{ id: "5h", ratio: 0.5 }] };
     expect(bridge?.usage?.windows).toEqual([{ id: "5h", ratio: 0.5 }]);
-    // Ratios clamp into [0, 1] on read, so over-limit never escapes the dial.
     state.value = { windows: [{ id: "5h", ratio: 1.5 }] };
     expect(bridge?.usage?.windows[0]?.ratio).toBe(1);
     bridge?.dispose();
@@ -412,7 +395,6 @@ describe("go bridge", () => {
     const auth: string[] = [];
     const bridge = startGoBridge(host, authDeps(auth), 1_000);
     await waitFor(() => auth.includes("Bearer later-key") && state.value !== null, "later-key request");
-    // The non-`key` value is skipped, not selected: the usable entry is used.
     expect(auth).toContain("Bearer later-key");
     expect(state.value).not.toBeNull();
     bridge?.dispose();
@@ -478,7 +460,6 @@ describe("go bridge", () => {
       const auth: string[] = [];
       const bridge = startGoBridge(host, authDeps(auth), 1_000);
       await waitFor(() => auth.includes("Bearer store-key"), "store-key request over env");
-      // The dummy env value is never read: the store key authenticates.
       expect(auth).toContain("Bearer store-key");
       expect(auth).not.toContain("Bearer env-dummy-key");
       expect(bridge?.usage?.windows.length).toBe(3);
@@ -512,7 +493,6 @@ describe("go bridge", () => {
 
   test("records no-client when the credential client cannot be asked", async () => {
     await withEnvKey(undefined, async () => {
-      // No `client` at all: the lookup never had a chance.
       const absent = fakeHost();
       const absentBridge = startGoBridge(absent.host, { fetchJson: async () => FLAT }, 1_000);
       await waitFor(() => absentBridge?.reason === "no-client", "absent-client poll");
@@ -521,7 +501,6 @@ describe("go bridge", () => {
       expect(absent.state.value).toBeNull();
       absentBridge?.dispose();
 
-      // A client whose `list` throws is the same "could not ask" case.
       const thrown = fakeHostWithStore(async () => {
         throw new Error("no store");
       });
@@ -530,7 +509,6 @@ describe("go bridge", () => {
       expect(thrownBridge?.reason).toBe("no-client");
       thrownBridge?.dispose();
 
-      // A non-array answer is not a usable list either.
       const malformed = fakeHostWithStore(async () => "not-a-list");
       const malformedBridge = startGoBridge(malformed.host, { fetchJson: async () => FLAT }, 1_000);
       await waitFor(() => malformedBridge?.reason === "no-client", "malformed-client poll");
@@ -541,21 +519,18 @@ describe("go bridge", () => {
 
   test("records no-key when the store answers but holds no usable entry", async () => {
     await withEnvKey(undefined, async () => {
-      // A different integration's credential is not ours.
       const other = fakeHostWithStore(async () => [entry("someone-else", true, keyValue("other-key"))]);
       const otherBridge = startGoBridge(other.host, { fetchJson: async () => FLAT }, 1_000);
       await waitFor(() => otherBridge?.reason === "no-key", "other-integration poll");
       expect(otherBridge?.reason).toBe("no-key");
       otherBridge?.dispose();
 
-      // An empty list is the same: the store answered, there was nothing in it.
       const empty = fakeHostWithStore(async () => []);
       const emptyBridge = startGoBridge(empty.host, { fetchJson: async () => FLAT }, 1_000);
       await waitFor(() => emptyBridge?.reason === "no-key", "empty-store poll");
       expect(emptyBridge?.reason).toBe("no-key");
       emptyBridge?.dispose();
 
-      // An injected accessor that yields nothing is no-key too.
       const injected = fakeHost();
       const injectedBridge = startGoBridge(
         injected.host,
@@ -603,7 +578,6 @@ describe("go bridge", () => {
       const started = Date.now();
       const bridge = startGoBridge(host, { fetchJson: async () => FLAT, credentialTimeoutMs: 30 }, 1_000);
       await waitFor(() => bridge?.reason === "timeout", "hung credential read to time out");
-      // The read never settles, yet the poll finished and named the cause.
       expect(Date.now() - started).toBeLessThan(2_000);
       expect(bridge?.usage).toBeUndefined();
       expect(bridge?.reason).toBe("timeout");
@@ -632,7 +606,6 @@ describe("go bridge", () => {
 
   test("resolves the key from the provider catalog's settings.apiKey", async () => {
     await withEnvKey(undefined, async () => {
-      // A `list()` collection.
       const listed = fakeHostWithProvider({ list: () => [goProvider("provider-list-key")] });
       const listAuth: string[] = [];
       const listBridge = startGoBridge(listed.host, authDeps(listAuth), 1_000);
@@ -640,7 +613,6 @@ describe("go bridge", () => {
       expect(listAuth).toContain("Bearer provider-list-key");
       listBridge?.dispose();
 
-      // A `get(id)` collection, wrapped in the RPC's `{ data }` envelope.
       const got = fakeHostWithProvider({
         get: (id: string) => (id === "opencode-go" ? { data: goProvider("provider-get-key") } : undefined),
       });
@@ -655,7 +627,6 @@ describe("go bridge", () => {
   test("uses the provider key only after the credential store yields none", async () => {
     await withEnvKey(undefined, async () => {
       const { host } = fakeHostWithStore(async () => [entry("opencode-go", true, keyValue("store-key"))]);
-      // Same host shape plus a provider that also holds a key: the store wins.
       const both: GoHost = {
         storage: host.storage,
         client: host.client,
@@ -672,7 +643,6 @@ describe("go bridge", () => {
 
   test("uses the provider key and ignores the env var when the store yields none", async () => {
     await withEnvKey("env-key", async () => {
-      // The provider holds a key: it is used, never the env var.
       const { host: providerHost } = fakeHostWithProvider({ list: () => [goProvider("provider-key")] });
       const providerAuth: string[] = [];
       const providerBridge = startGoBridge(providerHost, authDeps(providerAuth), 1_000);
@@ -681,7 +651,6 @@ describe("go bridge", () => {
       expect(providerAuth).not.toContain("Bearer env-key");
       providerBridge?.dispose();
 
-      // Neither yields a key: no request is made, whatever the env var holds.
       const { host: emptyHost, state } = fakeHostWithProvider({ list: () => [goProvider(undefined)] });
       let fetches = 0;
       const envBridge = startGoBridge(

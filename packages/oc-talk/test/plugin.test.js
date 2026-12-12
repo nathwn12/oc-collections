@@ -1,18 +1,3 @@
-// Offline contract tests for both surfaces: two tools by default for a stranger,
-// four when a host opts in with boardFile/board.
-//
-// These prove what a host can break without any peer running: exactly four tools
-// register with their exact routing descriptions, title resolution answers with
-// candidates or near-misses instead of a guess, a capped resolution refuses
-// instead of authorizing a single match, every send steers and carries a client
-// id, a `wait` is a post-send poll that cannot change the lane, the inbox
-// defaults to the calling session, and the transport file is the only place a
-// credential or a loopback address appears.
-//
-// Nothing here reaches the network or starts a real peer: every resolution test
-// injects its own session scan, every tool test injects a recording backend, and
-// the only calls that leave a tool are ones whose payload is then asserted. The
-// live round trip is `test/live.test.js`, which runs only under OC_TALK_LIVE=1.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -24,8 +9,6 @@ const ENTRY = path.join(import.meta.dirname, '..', 'src', 'index.js');
 const TRANSPORT = path.join(import.meta.dirname, '..', 'src', 'transport.mjs');
 
 let loads = 0;
-// Fresh module instance per test: the live registration handle is per-instance
-// state, and a cached module would carry one test's registration into the next.
 const load = () => import(pathToFileURL(ENTRY).href + '?n=' + ++loads);
 
 const DEFAULT_TOOLS = ['talk_send', 'talk_inbox'];
@@ -57,10 +40,8 @@ const SESSIONS = [
   { id: 'ses_solo', title: 'smoke tests', directory: '/work/c', updated: 30 },
 ];
 
-// The scan seam the resolver takes in place of the real search backend.
 const scan = async () => ({ ok: true, sessions: SESSIONS });
 
-// A host-shaped ctx whose tool domain records everything the plugin adds.
 function host(options) {
   const added = [];
   const ctx = {
@@ -75,7 +56,6 @@ function host(options) {
 test('the V2 definition registers exactly the four talk tools when boardFile is set', async () => {
   const mod = await load();
 
-  // A host with no tool domain registers nothing and must not throw.
   await assert.doesNotReject(() => mod.default.setup({ tool: {} }));
   await assert.doesNotReject(() => mod.default.setup(undefined));
 
@@ -116,7 +96,7 @@ test('the README states the read rule, the parent-only default, and the relay ru
 
 test('a default install registers only two tools and leaks no board convention', async () => {
   const mod = await load();
-  const { ctx, added } = host(); // no options: the surface a stranger installs
+  const { ctx, added } = host();
   await mod.default.setup(ctx);
   assert.deepEqual(added.map((t) => t.name), DEFAULT_TOOLS);
 
@@ -128,8 +108,6 @@ test('a default install registers only two tools and leaks no board convention',
   assert.doesNotMatch(pkg.description, /nstack/i, 'the npm description stays about messaging');
 });
 
-// The eleven lifecycle and conversation verbs are gone, not hidden behind a flag:
-// an absent tool must fail here before a host can offer it again.
 test('the deleted verbs are absent from the surface, and no removal capability is exposed', async () => {
   const mod = await load();
   const { ctx, added } = host({ boardFile: BOARD_FILE });
@@ -141,22 +119,13 @@ test('the deleted verbs are absent from the surface, and no removal capability i
   for (const name of banned) {
     assert.ok(!names.includes(name), name + ' must not be registered');
   }
-  // No removal capability is reachable: no registered tool and no module export
-  // is a delete/remove verb. This is the observable form of the old source-text
-  // sweep for the word "delete": a comment containing that word breaks nothing,
-  // and an exported delete helper does, so the surface is what is asserted.
   assert.ok(!names.some((n) => /delete|remove/i.test(n)), 'no registered tool may remove anything: ' + names.join(', '));
   const exportNames = Object.keys(mod);
   assert.ok(!exportNames.some((n) => /delete|remove/i.test(n)), 'no exported removal capability: ' + exportNames.join(', '));
-  // No V1 `server` member: dead weight in V2 that would read as a live path.
   assert.equal(mod.default.server, undefined);
 });
 
 test('packaging: shipped artifact contract — the shipped entry names no deleted session_* lifecycle verb', () => {
-  // src/index.js is the shipped entry byte for byte (package.json main plus the
-  // src/ files entry), so a deleted verb name in it ships to every consumer as
-  // a dormant token. The runtime half — no such tool registers — is the surface
-  // test above; this guards only the shipped token, narrowed to the exact names.
   const banned = ['await', 'list', 'send', 'read', 'close', 'open', 'kick', 'park', 'kill', 'ask', 'wait', 'reply', 'thread', 'broadcast'].map((v) => 'session_' + v);
   const src = fs.readFileSync(ENTRY, 'utf8');
   assert.doesNotMatch(src, new RegExp(banned.join('|')), 'deleted lifecycle verb names must not ship in the entry: ' + banned.join(', '));
@@ -183,7 +152,6 @@ test('an ambiguous title returns candidates instead of guessing', async () => {
   const one = await resolveTarget('smoke', scan);
   assert.deepEqual(one, { ok: true, id: 'ses_solo', title: 'smoke tests', parentID: '' });
 
-  // Case-sensitive by contract: a differently-cased title is a miss, not a guess.
   const cased = await resolveTarget('Build lane', scan);
   assert.equal(cased.error, 'session_not_found');
   assert.deepEqual(cased.candidates.map((c) => c.id), ['ses_a', 'ses_b', 'ses_solo']);
@@ -201,13 +169,10 @@ test('a missing session returns a typed error, never a throw', async () => {
   assert.equal(empty.error, 'session_not_found');
   assert.deepEqual(empty.candidates, []);
 
-  // A failed search is reported, not thrown.
   const failed = await resolveTarget('anything', async () => ({ ok: false, code: 'backend_unavailable', detail: 'gone' }));
   assert.equal(failed.error, 'backend_unavailable');
   assert.match(failed.reason, /search failed: gone/);
 
-  // The tool boundary turns a typed failure into JSON content, and validation
-  // fails before any backend call: no network is touched here.
   const { ctx, added } = host();
   await (await load()).default.setup(ctx);
   const send = added.find((t) => t.name === 'talk_send');
@@ -243,7 +208,6 @@ test('an id-shaped target resolves by direct GET, never a search', async () => {
   assert.equal(failed.error, 'backend_error');
   assert.match(failed.reason, /lookup failed: boom/);
 
-  // A blank target is a typed refusal, never a search for the empty string.
   assert.equal((await resolveTarget('', countedScan)).error, 'bad_request');
 });
 
@@ -251,7 +215,6 @@ test('a truncated search refuses instead of resolving a single match', async () 
   const { resolveTarget } = await load();
   const capped = async () => ({ ok: true, sessions: SESSIONS, truncated: true, pages: 20 });
 
-  // The probe that motivated the fix: one hit on a capped scan used to authorize.
   const r = await resolveTarget('smoke', capped);
   assert.equal(r.ok, false, 'a capped scan must not authorize a target');
   assert.equal(r.error, 'ambiguous_scan');
@@ -259,7 +222,6 @@ test('a truncated search refuses instead of resolving a single match', async () 
   assert.match(r.reason, /search truncated at 20 pages; 1 scanned session\(s\) match "smoke"; use the full id/);
   assert.deepEqual(r.candidates, [{ id: 'ses_solo', title: 'smoke tests' }]);
 
-  // The id path never scans, so a capped estate cannot touch it.
   let scans = 0;
   const counted = async () => {
     scans++;
@@ -269,8 +231,6 @@ test('a truncated search refuses instead of resolving a single match', async () 
   assert.deepEqual(viaId, { ok: true, id: 'ses_solo', title: '', parentID: '' });
   assert.equal(scans, 0);
 
-  // A complete scan still resolves one hit; a capped scan that found nothing
-  // resolves nothing either, and still reports itself as partial.
   assert.deepEqual(await resolveTarget('smoke', scan), { ok: true, id: 'ses_solo', title: 'smoke tests', parentID: '' });
   const none = await resolveTarget('no such session', capped);
   assert.equal(none.error, 'session_not_found');
@@ -278,25 +238,15 @@ test('a truncated search refuses instead of resolving a single match', async () 
 });
 
 test('packaging: shipped artifact contract — only transport.mjs carries service.json/127.0.0.1 and no credential literal ships', () => {
-  // Both files ship byte for byte in src/, so these tokens are shipped content:
-  // a credential or loopback token in the entry reaches every consumer, and no
-  // runtime behaviour can distinguish a literal credential copied into the
-  // entry from one correctly read by the transport at call time. The removal
-  // sweep that lived here is proved as surface behaviour above instead.
   const src = fs.readFileSync(ENTRY, 'utf8');
   assert.doesNotMatch(src, /password|service\.json|127\.0\.0\.1/, 'the shipped entry stays credential-free');
 
-  // The transport reads the state file at call time: no literal credential, no
-  // wildcard bind advertised to a caller.
   const transport = fs.readFileSync(TRANSPORT, 'utf8');
   assert.match(transport, /service\.json/, 'the shipped transport names the state file it reads at call time');
   assert.match(transport, /127\.0\.0\.1/, 'the shipped transport names the loopback address it dials');
   assert.doesNotMatch(transport, /password:\s*['"][^'"]+['"]/, 'no password literal ships in the transport');
 });
 
-// A recording backend: every call is captured and each verb answers with the
-// smallest payload its caller needs, so a whole tool execute runs offline with
-// no peer and no network.
 function sessionResponse(args, title = 'active work') {
   const id = String(args.find((arg) => String(arg).startsWith('sessionID=')) || '').slice('sessionID='.length);
   return { ok: true, json: { data: { id, title } } };
@@ -332,7 +282,6 @@ function recorder(session = { id: 'ses_a', title: 'active work', location: { dir
   return { calls, run };
 }
 
-// One fresh module, one registered tool, pointed at a recording backend.
 async function toolWith(name) {
   const mod = await load();
   const rec = recorder();
@@ -342,23 +291,17 @@ async function toolWith(name) {
   return { tool: added.find((t) => t.name === name), calls: rec.calls };
 }
 
-// The synthetic body the backend actually received, parsed: the payload, not the
-// intent, is what these cases assert on.
 function syntheticBody(calls) {
   const call = calls.find((a) => a[0] === 'post' && String(a[1]).endsWith('/synthetic'));
   return call ? JSON.parse(call[3]) : null;
 }
 
-// The exact envelope the tool must put in `text`. Spelled out so a drift in the
-// header, the reply line or the blank line is a red test.
 function envel(text, id = 'ses_caller', title = 'active work') {
   return `[oc-talk] from ${id} "${title}"\nReply with talk_send(session="${id}", text="...").\n\n${text}`;
 }
 
 const CALLER = { sessionID: 'ses_caller', signal: undefined };
 
-// The wire shape the service sends: a primary session has no parentID key, and
-// a child carries the id of its parent.
 const ROLE_SESSIONS = {
   ses_parent: { id: 'ses_parent', title: 'lead parent' },
   ses_child: { id: 'ses_child', title: 'child', parentID: 'ses_parent' },
@@ -528,7 +471,6 @@ test('both tools report a missing target as session_not_found and touch no messa
 });
 
 test('a primary with no parentID key reaches another primary, and a child reaches exactly its parent', async () => {
-  // The fixtures keep the wire shape: no primary carries a parentID key.
   for (const id of ['ses_parent', 'ses_other_parent']) {
     assert.equal(Object.prototype.hasOwnProperty.call(ROLE_SESSIONS[id], 'parentID'), false, id + ' must omit parentID');
   }
@@ -542,7 +484,6 @@ test('a primary with no parentID key reaches another primary, and a child reache
     assert.equal(calls.length, 3, name + ': two lookups and one message call');
   }
 
-  // A child names its parent by id and by title, and each path resolves to that parent only.
   for (const session of ['ses_parent', 'lead parent']) {
     const { tool, calls } = await roleTool('talk_send');
     const out = JSON.parse((await tool.execute({ session, text: 'message' }, roleContext('ses_child'))).content);
@@ -569,8 +510,6 @@ test('talk_inbox refuses a child that omits session, because the default target 
   assertNoMessageIO(calls, 2);
 });
 
-// Capture the timer a blocking tool sets for its wait deadline. Identifying it
-// by its callback source avoids counting the other timers the wait path sets.
 async function withWaitTimerSpy(fn) {
   const realSetTimeout = globalThis.setTimeout;
   const realClearTimeout = globalThis.clearTimeout;
@@ -593,8 +532,6 @@ async function withWaitTimerSpy(fn) {
   }
 }
 
-// A backend that fails at the nth message-list call. The first page is the
-// baseline, the second carries a fresh idle boundary, a third is a reply read.
 function failingListBackend(throwOnList) {
   let lists = 0;
   return async (args) => {
@@ -647,8 +584,6 @@ test('talk_inbox clears its wait timer when the final read throws', async () => 
   await assertWaitTimerClearedOnThrow('talk_inbox', 3, { session: 'ses_a', wait: 0.2 });
 });
 
-// A backend whose session is already at a turn boundary and produces a fresh one
-// right after the send, so a blocking call returns at once instead of sleeping.
 async function waitingTool() {
   const mod = await load();
   const calls = [];
@@ -668,18 +603,11 @@ async function waitingTool() {
   return { tool: added.find((t) => t.name === 'talk_send'), calls };
 }
 
-// A long, neutral brief, far past the length a trigger table used to guard: it
-// proves a long body steers intact instead of being classified.
 const LONG_HANDOFF =
   'Take the parser lane from red to green: read the failure output, find the input that breaks it, fix the smallest thing that explains it, add a regression case, and run the full suite before reporting. '.repeat(
     4,
   ) + 'Do that now.';
 
-// The send table: the delivery contract as realistic messages. Every row must
-// steer and must reach the wire byte for byte, whatever it says. These were lane
-// rows once; the lane they used to choose no longer exists, and what they still
-// prove is that no wording changes the lane and no text is rewritten on the way
-// out.
 const SEND_TABLE = [
   "don't forget to update the changelog when you are done",
   'wait for the build to finish before you push',
@@ -723,7 +651,6 @@ test('every send steers, carries a client id, and returns the admission', async 
   assert.equal(body.resume, undefined, 'the admission shape carries no resume flag');
   assert.match(body.id, /^msg_[0-9a-f]{32}$/, 'the id is a client-generated msg id, so a retry is idempotent');
 
-  // Two sends are two admissions, never one idempotent replay.
   const again = JSON.parse((await tool.execute({ session: 'ses_a', text: 'again' }, CALLER)).content);
   assert.equal(again.delivered, true);
   const bodies = calls.filter((a) => a[0] === 'post' && String(a[1]).endsWith('/synthetic')).map((a) => JSON.parse(a[3]));
@@ -811,8 +738,6 @@ test('an incoming envelope is not wrapped a second time', async () => {
   assert.equal(text.split('[oc-talk] from ').length - 1, 1, 'exactly one envelope on the wire');
 });
 
-// A wait backend that reads one fixed ascending history after a one-shot send.
-// The baseline is `msg_before`; the newest row turns fresh and idle once posted.
 async function replyTool(history) {
   const mod = await load();
   let posted = false;
@@ -996,9 +921,6 @@ test('a message that is only a [steer] marker fails as bad_request and sends not
   assert.equal(calls.length, 0, 'the refusal happens before any backend call');
 });
 
-// `wait` is a poll that runs after the send. It cannot choose a lane, because the
-// message has already been admitted by the time it starts; what it can do is read
-// the turn boundary that follows and hand back what the peer said.
 test('wait polls after an explicit steer send and never changes the lane', async () => {
   const { tool, calls } = await waitingTool();
   const out = JSON.parse(
@@ -1028,8 +950,6 @@ test('wait on a plain send steers first and polls the boundary that follows it',
   assert.equal(out.delivery, 'steer');
   assert.equal(out.deliveryReason, 'default');
   assert.equal(syntheticBody(calls).delivery, 'steer');
-  // A baseline read before the send, then at least one poll after it: the
-  // boundary that counts is the one this send produced.
   const reads = calls.filter((a) => a[0] === 'session.message.list');
   assert.ok(reads.length >= 2, 'a bounded wait reads a baseline and then polls: ' + reads.length);
 });
@@ -1043,20 +963,15 @@ test('classifyDelivery is pure: it strips a [steer] marker and never picks a lan
   assert.deepEqual(classifyDelivery('Stop it.', 'steer'), { delivery: 'steer', reason: 'explicit', text: 'Stop it.' });
   assert.deepEqual(classifyDelivery('run the tests'), { delivery: 'steer', reason: 'default', text: 'run the tests' });
 
-  // A marker needs whitespace or the end of the text after it: a link is content.
   assert.deepEqual(classifyDelivery('[steer](https://example.com) go'), {
     delivery: 'steer',
     reason: 'default',
     text: '[steer](https://example.com) go',
   });
-  // Queue is neither a marker nor a lane: the token is text, delivered as written.
   assert.deepEqual(classifyDelivery('[queue] go'), { delivery: 'steer', reason: 'default', text: '[queue] go' });
 
-  // Nothing to read is still a lane, and never a throw.
   assert.deepEqual(classifyDelivery(undefined), { delivery: 'steer', reason: 'default', text: '' });
 
-  // The scorer is gone, not dormant: no trigger or veto table is exported, so no
-  // caller can read one back and nothing can route on it.
   assert.equal(mod.HALT_OPENERS, undefined);
   assert.equal(mod.CORRECTION_PHRASES, undefined);
   assert.equal(mod.DEFERRING_PHRASES, undefined);
@@ -1069,8 +984,6 @@ test('talk_send is fire-and-forget by default and reports timedOut only when ask
   assert.equal(plain.timedOut, undefined, 'no wait, no polling');
   assert.equal(plain.messages, undefined);
 
-  // A blocking send polls the newest message until the turn boundary marker that
-  // follows the send: the marker already there before it must not count.
   const mod = await load();
   const calls = [];
   let posted = false;
@@ -1082,7 +995,6 @@ test('talk_send is fire-and-forget by default and reports timedOut only when ask
       posted = true;
       return { ok: true, json: { data: { id: 'msg_sent', sessionID: 'ses_a' } } };
     }
-    // Before the send the session already sits at a boundary; after it, a new one.
     return { ok: true, json: { data: [{ id: posted ? 'msg_new_idle' : 'msg_prev_idle', type: 'idle', time: { created: 6000 } }] } };
   });
   const { ctx, added } = host();
@@ -1102,8 +1014,6 @@ test('a turn boundary that predates the send never counts as completion', async 
     if (verb === 'post' && String(target).endsWith('/synthetic')) {
       return { ok: true, json: { data: { id: 'msg_sent', sessionID: 'ses_a' } } };
     }
-    // The session's previous boundary marker, and nothing newer: the sent
-    // message has not been acted on, so this is not completion.
     return { ok: true, json: { data: [{ id: 'msg_prev_idle', type: 'idle', time: { created: 1 } }] } };
   });
   const { ctx, added } = host();
@@ -1122,7 +1032,6 @@ test('a peer that never reaches a turn boundary reports timedOut:true, never suc
     if (verb === 'post' && String(target).endsWith('/synthetic')) {
       return { ok: true, json: { data: { id: 'msg_q', sessionID: 'ses_busy' } } };
     }
-    // A newest message that is never the idle marker: the peer is mid-turn.
     return { ok: true, json: { data: [{ id: 'msg_q', type: 'user', time: { created: 1 }, text: 'q' }] } };
   });
   const { ctx, added } = host();
@@ -1365,9 +1274,7 @@ test('talk_inbox defaults to the calling session and extracts text, tools and ro
   assert.deepEqual(out.messages[1], { id: 'msg_ours', role: 'user', text: 'hi', tools: [], time: 1000 });
   assert.deepEqual(out.cursor, { previous: null, next: 'next-page' });
 
-  // The caller's id reached the direct getter, never a title search.
   assert.deepEqual(calls[0], ['session.get', '--param', 'sessionID=ses_caller']);
-  // Newest first, one page, no order/cursor pair the server would 400.
   const read = calls.find((a) => a[0] === 'session.message.list');
   assert.ok(read.includes('limit=20'));
   assert.ok(!read.some((a) => String(a).startsWith('order=')));
@@ -1397,7 +1304,6 @@ test('talk_inbox filters with since, forwards type and pages with a cursor', asy
   assert.ok(read.includes('type=assistant'));
   assert.ok(read.includes('limit=5'));
 
-  // An opaque cursor goes to the server verbatim, alone, with the same type filter.
   calls.length = 0;
   await tool.execute({ session: 'ses_a', since: 'opaque-token', type: 'assistant' }, CALLER);
   const paged = calls.filter((a) => a[0] === 'session.message.list').pop();
@@ -1405,8 +1311,6 @@ test('talk_inbox filters with since, forwards type and pages with a cursor', asy
   assert.ok(paged.includes('type=assistant'), 'the cursor page keeps the type filter');
   assert.ok(!paged.some((a) => String(a).startsWith('order=')));
 
-  // A message id is a message id: if it is not on the page, that is a typed
-  // failure, never a silent reinterpretation as a cursor.
   calls.length = 0;
   const missing = JSON.parse((await tool.execute({ session: 'ses_a', since: 'msg_not_here' }, CALLER)).content);
   assert.equal(missing.error, 'since_not_on_page');
@@ -1425,10 +1329,6 @@ test('descriptions stay at three sentences or fewer', async () => {
   }
 });
 
-// A reload-shaped host: `transform` records every registration it hands out and
-// the tools each one added, so a test can see what is live and what was disposed.
-// `location` is the host's per-boot location: the host boots the plugin once per
-// location, and a ctx without one keeps the plugin's stable fallback key.
 function reloadHost(location) {
   const registrations = [];
   const ctx = {
@@ -1455,16 +1355,12 @@ test('a reload re-registers tools: setup twice leaves exactly one live registrat
   assert.deepEqual(registrations[0].added.map((t) => t.name), TOOLS);
   assert.equal(registrations[0].disposed, 0, 'the first registration starts live');
 
-  // The reload shape: the host disposed the previous transform and re-ran setup
-  // on the same cached module instance. A one-shot guard returned here and left
-  // zero tools, so the second call must register again rather than skip.
   await mod.ensureTools(ctx);
   assert.equal(registrations.length, 2, 'a reload must register again, not skip');
   assert.equal(registrations[0].disposed, 1, 'the previous registration must be disposed');
   assert.equal(registrations[1].disposed, 0, 'the new registration must be the live one');
   assert.deepEqual(registrations[1].added.map((t) => t.name), TOOLS);
 
-  // The same shape through the public surface the host actually calls.
   const viaSetup = reloadHost();
   await mod.default.setup(viaSetup.ctx);
   await mod.default.setup(viaSetup.ctx);
@@ -1482,12 +1378,6 @@ test('setup resolves to void and leaves exactly one live registration', async ()
   assert.equal(registrations[0].disposed, 0, 'the registration is live after setup');
 });
 
-// The live service boots the plugin once per location - the workspace directory
-// and the config directory under it - and each boot owns its own tool domain.
-// One module-level registration made the second boot dispose the first boot's
-// transform, so that location's sessions saw zero oc-talk tools while the plugin
-// still reported active. Registrations are per location, and a reload of one
-// location must not touch another's.
 test('two host locations each keep their own live registration', async () => {
   const mod = await load();
   const first = reloadHost({ workspaceID: 'ws', directory: 'C:\\proj' });
@@ -1511,9 +1401,6 @@ test('two host locations each keep their own live registration', async () => {
   assert.equal(second.registrations[0].disposed, 0, 'the other location must be untouched');
 });
 
-// The board tools go through the same host registration as the two messaging
-// tools. Only the board path is swapped: the module's own seam points them at a
-// temp file, so the real read/write code runs with no harness service.
 const BOARD = [
   '# nstack board',
   'rows:',
@@ -1589,7 +1476,6 @@ test('talk_claim on a free seam writes a plain-YAML row with an ISO-8601 since',
   assert.match(text, /^rows:/m, 'plain YAML, readable without the plugin');
   assert.match(text, /session: 'ses_me'/);
   assert.match(text, /seam: 'parser'/);
-  // The other tool on the same registration reads back exactly that row.
   const board = JSON.parse((await byName('talk_board').execute({}, CALLER)).content);
   assert.deepEqual(board.rows, [row]);
 });

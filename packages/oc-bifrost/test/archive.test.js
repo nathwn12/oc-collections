@@ -4,17 +4,10 @@ import { gzipSync } from "node:zlib"
 import { ArchiveError, readTarGz } from "../dist/archive.js"
 import { BLOCK, base256, entry, gnuNameEntry, paxEntry, paxRecord, rawHeader, tar } from "./helpers/tar.js"
 
-/**
- * The github: snapshot reader — real gzip fixtures, built in memory, never a
- * network call. The reader is the untrusted-input boundary: this suite proves
- * prefix stripping, ustar prefix + pax (x/g) + GNU long-name (L) handling,
- * traversal/absolute/link refusal, and that caps refuse rather than truncate.
- */
 
 const SHA = "abcdef1234567890abcdef1234567890abcdef12"
 const PREFIX = `repo-${SHA}`
 
-/** Run the reader and return the ArchiveError kind, failing if it does not refuse. */
 function refusalKind(fn) {
   try {
     fn()
@@ -34,9 +27,9 @@ function read(buffer, limits = LIMITS, prefix = PREFIX) {
 
 test("readTarGz: strips the top-level directory and returns regular files with their bytes", () => {
   const contents = read(gzipSync(tar(
-    entry(`${PREFIX}/`),                                   // the top-level directory itself
+    entry(`${PREFIX}/`),
     entry(`${PREFIX}/a.txt`, "hello"),
-    entry(`${PREFIX}/dir/`),                               // a subdirectory
+    entry(`${PREFIX}/dir/`),
     entry(`${PREFIX}/dir/b.bin`, Buffer.from([0, 1, 2, 255])),
     entry(`${PREFIX}/empty.txt`, ""),
   )))
@@ -138,16 +131,13 @@ test("readTarGz: a malformed archive is refused (checksum, truncation, magic)", 
     body: Buffer.from("data"),
   })))), "malformed")
 
-  // Declares 4096 bytes but carries none.
   assert.equal(refusalKind(() => read(gzipSync(Buffer.concat([
     rawHeader({ name: `${PREFIX}/missing.txt`, size: 4096 }),
     Buffer.alloc(BLOCK * 2),
   ])))), "malformed")
 
-  // Not a whole number of tar blocks.
   assert.equal(refusalKind(() => read(gzipSync(Buffer.concat([rawHeader({ name: `${PREFIX}/x.txt` }), Buffer.alloc(10)])))), "malformed")
 
-  // Not gzip at all.
   assert.equal(refusalKind(() => read(Buffer.from("not gzip"))), "malformed")
 })
 

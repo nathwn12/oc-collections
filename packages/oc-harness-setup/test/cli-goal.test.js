@@ -1,7 +1,3 @@
-/**
- * CLI /goal shard: the /goal retirement and allow-pruning matrix.
- * In-file order kept from test/cli.test.js.
- */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -22,10 +18,6 @@ import {
 } from './helpers.js';
 
 
-// OpenCode v2.2.1 ships a first-party `/goal` session-continuation command
-// (`Usage: /goal <objective> | pause | resume | clear`). A custom
-// `commands/goal.md` collides with it, so this starter's end-to-end looper
-// ships as `/loop` and says so in its own body.
 test('custom /goal is not shipped; /loop is the 1:1 command for the loop skill', { skip: WIN_SKIP }, () => {
   assert.ok(!existsSync(path.join(PKG_ROOT, 'commands', 'goal.md')), 'no custom commands/goal.md (the host owns that name)');
   assert.ok(!existsSync(path.join(PKG_ROOT, 'skills', 'goal', 'SKILL.md')), 'no skills/goal — the skill is loop');
@@ -51,21 +43,7 @@ test('custom /goal is not shipped; /loop is the 1:1 command for the loop skill',
   assert.ok(allows.includes('loop'), 'the skill allow names loop');
   assert.ok(!allows.includes('goal'), 'no skill allow names the retired goal');
 });
-/* ---------------- regression matrix: the /goal → /loop rename, by state ---------------- */
 
-// The rename is not a special case in the installer: `commands/goal.md` and
-// `skills/goal/SKILL.md` are just prior-journal paths the new pack no longer
-// ships, so every row below is one state of the generic decision table in
-// bin/cli.js — retireStale (prior entry settled / absent / hash-match /
-// hash-mismatch / no hash) feeding mergeJsonc's retiredSkills allow-prune.
-// The prune MUST key on a `skills/<id>/...` path: a retired command of the
-// same name proves nothing about the skill, so the last row pins that seam.
-//
-// Each fixture is <base>/cfg + <base>/fakebin under os.tmpdir(). The config
-// dir sits one level down so the installer's sibling snapshot
-// (<cfg>.bak-oc-harness-setup-*) lands inside `base` and one
-// rmSync(base) removes the whole row — never the real config, never the
-// temp root.
 
 test('fresh install: /loop ships paired and no /goal is generated', { skip: WIN_SKIP, timeout: 300000 }, () => {
   const { base, cfg, run } = makeGoalFixture('oc-goal-fresh-');
@@ -75,7 +53,6 @@ test('fresh install: /loop ships paired and no /goal is generated', { skip: WIN_
     assert.equal(r.status, 0, `setup exit was ${r.status}\nSTDOUT:\n${r.stdout}\nSTDERR:\n${r.stderr}`);
     assert.match(`${r.stdout}${r.stderr}`, /no prior install manifest/, 'a fresh install states there is no prior manifest to retire from');
 
-    // Paired: command and skill both land, byte-for-byte the shipped pair.
     assert.ok(existsSync(path.join(cfg, 'commands', 'loop.md')), 'commands/loop.md installed');
     assert.ok(existsSync(path.join(cfg, 'skills', 'loop', 'SKILL.md')), 'skills/loop/SKILL.md installed');
     assert.equal(
@@ -89,7 +66,6 @@ test('fresh install: /loop ships paired and no /goal is generated', { skip: WIN_
       'the installed loop skill is the shipped one'
     );
 
-    // Nothing generates the retired name: no command, no skill dir, no allow.
     assert.ok(!existsSync(path.join(cfg, 'commands', 'goal.md')), 'no /goal command is generated');
     assert.ok(!existsSync(path.join(cfg, 'skills', 'goal')), 'no skills/goal directory is generated');
     assert.deepEqual([...allowsOf(cfg)].sort(), [...EXPECTED_SKILLS].sort(), 'the allowlist is exactly the 6 shipped skills — no goal allow');
@@ -295,12 +271,6 @@ test('settled (retired/archived) or already-absent /goal skill paths still prune
 test('command-only /goal retirement never prunes the goal skill allow — the doctor reports the dangling allow', { skip: WIN_SKIP, timeout: 300000 }, () => {
   const { base, cfg, run } = makeGoalFixture('oc-goal-cmdonly-');
   try {
-    // A prior journal that tracked ONLY the command: nothing proves the skill
-    // side belongs to the installer, so `goal` must not enter retiredSkills and
-    // the adopter's allow must be kept. The leftover dangling allow is then the
-    // doctor's finding (Law 14) — never the merge's silent cleanup. A merge
-    // that derived the skill id from the command name would prune the allow and
-    // this test goes red on the allow itself.
     mkdirSync(path.join(cfg, 'commands'), { recursive: true });
     writeFileSync(path.join(cfg, 'commands', 'goal.md'), GOAL_COMMAND_TEXT);
     writeGoalAllowConfig(cfg);
@@ -323,15 +293,7 @@ test('command-only /goal retirement never prunes the goal skill allow — the do
   }
 });
 
-/* ---------------- failure branches: an unreadable tracked path is a refusal ---------------- */
 
-// Both filesystem refusals the sweep can meet must land on the decision
-// table's "present, path unreadable → kept (refused), no skill ID" row: the
-// file is kept, its skill ID is NOT added, the sweep continues, and the
-// manifest/config merge still completes. Before the hash read was wrapped, a
-// readFileSync failure escaped retireStale into main().catch: exit 1 with the
-// install half-done (backup taken, staging never started). The rows differ
-// only in the operation that fails, so each logs its own reason.
 test('goal unreadable: a stat failure and a content-read failure are refusals, not aborts', { skip: WIN_SKIP, timeout: 300000 }, () => {
   const rows = [
     { op: 'statSync', reason: /keep\s+skills\/goal\/SKILL\.md \(unreadable — refusing\)/ },
@@ -342,11 +304,6 @@ test('goal unreadable: a stat failure and a content-read failure are refusals, n
     try {
       writeGoalPair(cfg);
       writeGoalAllowConfig(cfg);
-      // The faulted skill is the FIRST prior entry; the command behind it has
-      // no recorded hash, so the next iteration keeps it as adopter-owned. Its
-      // log line is the proof the sweep continued after the refusal. Keeping
-      // both halves also keeps the doctor's 1:1 law clean, so exit 0 is the
-      // installer's own verdict — not a masked doctor finding.
       writePriorJournal(cfg, [
         { path: 'skills/goal/SKILL.md', hash: sha256Text(GOAL_SKILL_TEXT), action: 'written' },
         { path: 'commands/goal.md', action: 'written' },
@@ -374,8 +331,6 @@ test('goal unreadable: a stat failure and a content-read failure are refusals, n
       assert.ok(allowsOf(cfg).includes('goal'), `${row.op}: the goal allow survives — no skill ID was added`);
       assert.ok(!/dropped stale skill allows/.test(r.stdout || ''), `${row.op}: the merge dropped no allow`);
 
-      // The sweep continued past the refusal (the later command entry is kept
-      // on its own no-hash row), and staging + merge + journal all landed.
       assert.match(
         r.stdout || '',
         /keep\s+commands\/goal\.md \(no prior hash to compare/,
@@ -395,10 +350,6 @@ test('goal unreadable: a stat failure and a content-read failure are refusals, n
   }
 });
 
-// The prune filter is effect-specific: only an adopter `skill <id> allow` dies
-// with a retired skill. `ask` and `deny` rows for the same ID are policy the
-// adopter wrote and the installer has no claim on — they must survive while a
-// concrete goal allow is dropped, which also proves goal reached retiredSkills.
 test('goal retirement drops only the allow — an adopter non-allow effect (other effect rows) survives', { skip: WIN_SKIP, timeout: 300000 }, () => {
   const { base, cfg, run } = makeGoalFixture('oc-goal-effect-');
   try {
@@ -429,10 +380,6 @@ test('goal retirement drops only the allow — an adopter non-allow effect (othe
   }
 });
 
-// `skill *` is not a skill ID: the merge's prune must never read the adopter's
-// wildcard allow as "the retired skill's allow" and delete it. A concrete goal
-// allow in the same config is still pruned, so the exclusion is pinned against
-// a filter that is demonstrably firing.
 test('goal retirement keeps the adopter skill * wildcard allow', { skip: WIN_SKIP, timeout: 300000 }, () => {
   const { base, cfg, run } = makeGoalFixture('oc-goal-wildcard-');
   try {

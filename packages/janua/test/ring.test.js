@@ -13,8 +13,6 @@ test('a partial UTF-8 character at the tail is held until its bytes arrive', () 
   assert.equal(first.end, 0, 'the cursor must stay before the cut character');
   assert.equal(first.incomplete, true, 'the held tail is a typed condition, not a silent empty read');
 
-  // Progress must be guaranteed: a repeated read either advances or says why
-  // it cannot, rather than looping on the same bytes.
   const again = ring.read(first.end, 2);
   assert.equal(again.end, first.end);
   assert.equal(again.incomplete, true);

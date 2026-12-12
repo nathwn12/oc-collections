@@ -9,11 +9,6 @@ import { discover } from "../dist/discover.js"
 import { registerV1Hooks } from "../dist/hooks.js"
 import { createReporter } from "../dist/report.js"
 
-/**
- * The live dogfood plugin: eserete/opencode-token-tracker, mounted from the
- * bridge's GitHub cache. The suite exercises the real file when the cache tree
- * is present and skips elsewhere; the plugin itself is never mocked.
- */
 const trackerPath = path.join(
   os.homedir(),
   ".cache",
@@ -39,7 +34,6 @@ const assistant = {
   time: { created: 1000, completed: 1500 },
 }
 
-/** Minimal V2 context with a driven event subscription. */
 function fakeContext(messages) {
   const contextCalls = []
   const queued = []

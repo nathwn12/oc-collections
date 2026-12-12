@@ -1,8 +1,3 @@
-// Typed errors and their MCP tool-result shapes.
-//
-// Nothing in this package throws across the MCP boundary. A handler either
-// returns a success payload or one of these typed failures, and the server
-// wrapper turns every throw into one as well.
 
 export const ERROR_CODES = Object.freeze({
   INVALID_ARGS: 'invalid_args',
@@ -12,10 +7,8 @@ export const ERROR_CODES = Object.freeze({
   PTY_RESIZE_FAILED: 'pty_resize_failed',
   TOO_MANY_SESSIONS: 'too_many_sessions',
   PTY_KILL_FAILED: 'pty_kill_failed',
-  // `janua upgrade`: the candidate was not installed, verified, or switched.
   UPGRADE_FAILED: 'upgrade_failed',
   UPGRADE_IN_PROGRESS: 'upgrade_in_progress',
-  // Anything unexpected. Never used for a condition the codes above cover.
   INTERNAL: 'internal_error',
 });
 
@@ -43,7 +36,6 @@ export function describeCause(err) {
   return String(err);
 }
 
-/** Success result: the payload as JSON text for the model, and structured for clients. */
 export function toolSuccess(payload) {
   return {
     content: [{ type: 'text', text: JSON.stringify(payload) }],
@@ -51,13 +43,6 @@ export function toolSuccess(payload) {
   };
 }
 
-/** Failure result: a typed code, a readable message, and isError so clients surface it.
- *
- * Deliberately no structuredContent: a tool that declares an outputSchema has
- * its structuredContent validated against it even when isError is set, so an
- * {error} envelope there would turn a typed tool failure into a thrown
- * protocol error. The code stays in the text payload, which is never validated.
- */
 export function toolFailure(err) {
   const code = err instanceof JanuaError ? err.code : ERROR_CODES.INTERNAL;
   const message = err instanceof JanuaError

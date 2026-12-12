@@ -1,10 +1,3 @@
-// Command resolution: a bare name must reach the program a shell would run.
-//
-// On Windows that is not what CreateProcess does: it ignores PATHEXT, so every
-// .cmd shim on PATH (npm, npx, pnpm, yarn, tsc) fails with error code 2. The
-// resolver walks PATH x PATHEXT and sends batch files through cmd /c. The
-// POSIX cases are pure unit checks so they run on any platform; the shim cases
-// need a real cmd.exe and are skipped elsewhere.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -29,12 +22,6 @@ async function readUntil(manager, sessionId, pattern, { timeoutMs = 10000 } = {}
   throw new Error(`timed out waiting for ${pattern} in ${JSON.stringify(text)}`);
 }
 
-// A .cmd shim stays mapped until cmd.exe exits, so the child must be gone
-// before the directory is removed. killAll is async and waits for exit; an
-// unawaited killAll lets rmSync race a still-running shim and fail EBUSY on
-// Windows. The bounded retry covers only the last handle release after exit;
-// a shim that is still busy after the deadline is a leak and fails by name
-// rather than being hidden by a silent retry.
 const UNLINK_ATTEMPTS = 10;
 const UNLINK_RETRY_MS = 50;
 
@@ -58,8 +45,6 @@ async function removeShimDir(dir) {
   }
 }
 
-// A shim shaped like npm.cmd: it forwards its arguments to a real program, so
-// an argument that cmd split or mangled shows up as a different argv.
 function writeShim() {
   const dir = mkdtempSync(join(tmpdir(), 'janua-shim-'));
   writeFileSync(
@@ -101,9 +86,6 @@ test('an .exe on PATH resolves to its absolute path and runs directly', { skip: 
   assert.deepEqual(plan.args, ['-v']);
 });
 
-// A volume can hold `MiXeD.CMD` where the resolver asked for `mixed.CMD`,
-// because Windows lookup ignores case. The path it reports is compared and
-// logged as text, so it must carry the casing the directory actually holds.
 test('a resolved name keeps the casing the disk holds, not PATHEXT casing', { skip: WINDOWS_ONLY }, (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'janua-case-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

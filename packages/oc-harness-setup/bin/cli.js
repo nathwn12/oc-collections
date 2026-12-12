@@ -1,19 +1,4 @@
 #!/usr/bin/env node
-/**
- * oc-harness-setup — installer engine. Pure Node ESM, stdlib only, ZERO dependencies.
- *
- * Subcommands / flags:
- *   setup                 full install (default when no args)
- *   --dry-run             print the install manifest, touch nothing
- *   --ci                  refuse to mutate: print the manifest, exit 0
- *   setup --uninstall     delete exactly the manifest-listed files, keep
- *                         user-modified ones, print the backup restore path
- *   --version / -v        print the package version, touch nothing
- *
- * Exit codes: 0 ok / clean abort · 1 failure (setup, evolve, uninstall) ·
- * 2 usage errors and doctor DRIFT. The doctor subcommand preserves the
- * doctor's own codes: 0 clean, 1 FAIL, 2 DRIFT.
- */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -25,9 +10,6 @@ import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { createEvolve } from './evolve.mjs';
 
-// Node floor: import.meta.dirname needs Node 20.11+; the supported floor is
-// 22 (package.json engines + README + CI). Fail fast with a clear message
-// instead of a cryptic TypeError on older runtimes.
 const NODE_MAJOR = Number(String(process.versions?.node ?? '').split('.')[0]);
 if (!Number.isInteger(NODE_MAJOR) || NODE_MAJOR < 22) {
   console.error(
@@ -41,47 +23,13 @@ const PKG_ROOT = path.resolve(import.meta.dirname, '..');
 const MANIFEST_FILE = 'oc-harness-setup.manifest.json';
 const COPY_DIRS = ['agents', 'commands', 'skills', 'reference', 'scripts', '.docs', 'state-seed', 'playbooks'];
 const COPY_FILES = ['AGENTS.md', 'GLOSSARY.md', 'gitignore.template'];
-// npm renames a shipped root dotfile (`.gitignore` → `.npmignore`) on pack/
-// install, so the pack ships `gitignore.template` and the installer aliases it
-// back to `.gitignore` at the destination.
 const FILE_ALIASES = { 'gitignore.template': '.gitignore' };
-// Source→destination aliases: the pack ships `state-seed/` (tracked) but the
-// live tree owns `state/` (git-ignored runtime), so every incoming
-// `state-seed/...` file lands at `state/...`. `rel` is ALWAYS the
-// destination-relative path — manifest, journal, and logs use it.
 const DIR_ALIASES = { 'state-seed': 'state' };
-// Ownership table for the opencode.jsonc merge. Every top-level key falls into
-// exactly one bucket; there is no "known merge key" list to drift out of date.
-//   INSTALL_OWNED — the distro supplies a default; on a collision the adopter's
-//                   value wins and the collided key is reported by name.
-//   DENY_OWNED    — the hard tool.use deny block. Unioned with the adopter's
-//                   entries, distro denies last, so a user rule can be added but
-//                   can never shadow a shipped deny.
-//   UNION_KEYS    — arrays unioned + deduped (distro entries first).
-//   'references'  — object union: distro keys + user-only keys.
-//   'permissions' — ordered union: harness allow/ask rules first, then the
-//                   adopter's rules, then the harness's hard DENIES last. Under
-//                   last-match-wins this lets an adopter's deny beat a harness
-//                   allow while nothing can shadow a harness deny. The `skill`
-//                   wildcard deny is exempt from the move (its fail-closed
-//                   allowlist is deny-then-allows; see mergeJsonc).
-//   everything else (known or unknown) — the adopter's value wins; the distro
-//                   value stays when the adopter does not define the key.
 const INSTALL_OWNED = ['$schema', 'default_agent', 'formatter', 'compaction', 'tool_output', 'media', 'watcher'];
 const DENY_OWNED = ['policies'];
 const UNION_KEYS = ['plugins'];
 const DISTRO_PLUGIN_IDS = ['oc-flight-deck'];
 
-// `plugins` element truth for the current V2 schema. The live config.json
-// defines plugins[] items as a string OR Config.Plugin.EntryEncoded — an
-// object `{ package: string, options?: object, additionalProperties: false }`
-// — and the live plugins doc shows that object form. Specifier strings cover
-// npm names, `name@version`, `github:owner/repo#ref::path:pkg`, local paths,
-// and `.ts`/`.js` files. The 1.x `[specifier, options]` tuple is DROPPED by the
-// V2 schema, so a tuple is reduced to its specifier and the reduction is
-// reported; under the existing migration contract its options cannot be
-// carried and are never silently erased. Anything unrepresentable is reported,
-// not written.
 function isV2PluginObject(entry) {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
   if (typeof entry.package !== 'string' || !entry.package.trim()) return false;
@@ -97,29 +45,16 @@ function pluginSpecifier(entry) {
   if (Array.isArray(entry) && typeof entry[0] === 'string' && entry[0].trim()) {
     return entry[0].trim();
   }
-  // A V2 object is identified by its `package`, so a string and an object for
-  // the same plugin dedupe to one entry instead of comparing by JS form.
   if (isV2PluginObject(entry)) return entry.package.trim();
   return null;
 }
 
-// Bare id of a specifier without mangling a scoped name: strip only a version
-// suffix after the first character (`pkg@1.2.3` → `pkg`, `@scope/pkg@1.2.3`
-// → `@scope/pkg`), and leave a `github:`/path specifier untouched.
 function pluginIdOf(spec) {
   const s = String(spec ?? '');
   const at = s.indexOf('@', 1);
   return at > 0 ? s.slice(0, at) : s;
 }
 
-// Reduce, dedupe (order preserved), and report plugin entries so a re-run
-// produces byte-identical output and nothing the host would drop survives.
-// Valid objects ride through unchanged: their `options` are the adopter's
-// data, not ours to flatten. Dedupe keys on the BARE package id via pluginIdOf,
-// so `foo@1.2.3` and {package:'foo'} are one plugin. The union is
-// [distro, adopter], so a collision replaces the earlier value IN ITS SLOT:
-// the later adopter entry wins (its options survive) and the relative order
-// of non-colliding distro entries is untouched.
 function normalizePluginEntries(entries) {
   const out = [];
   const slotOf = new Map();
@@ -135,7 +70,7 @@ function normalizePluginEntries(entries) {
     const value = isV2PluginObject(entry) ? entry : spec;
     const id = pluginIdOf(spec);
     if (slotOf.has(id)) {
-      out[slotOf.get(id)] = value; // later entry wins; keep the first slot
+      out[slotOf.get(id)] = value;
     } else {
       slotOf.set(id, out.length);
       out.push(value);
@@ -144,39 +79,16 @@ function normalizePluginEntries(entries) {
   return out;
 }
 
-// Every shipped file follows one decision table (classifyDest): new bytes land
-// in place only where the destination still matches what we installed. A
-// destination that cannot be proven package-owned is the adopter's file, so it
-// is never overwritten — the new version lands beside it as `<name>.new`.
-//
-// Leak markers — generic shapes, never a concrete machine. They catch the
-// maintainer's workstation leaking into the shipped tree (an absolute
-// user-profile path, a session id). They are linted against the package
-// source only, never the adopter's config, so a legitimate
-// `{file:~/.secrets/…}` apiKey pointer can never abort an install.
-//
-// Every marker is a SHAPE, not a value: a drive letter plus a user-profile
-// path, a session-id token — never the product's own vocabulary. The
-// harness's safety tooling legitimately ships illustrative path fragments
-// and self-test probes, so a bare generic token would abort every correct
-// install; the markers are drawn tight enough to miss them (verified by the
-// packaging audit, which runs these same shapes over the shipped tree).
-// A leak of a concrete workstation path into a secret store is caught by the
-// profile-path marker; a bare `.secrets` cannot distinguish product from
-// author and so is deliberately not a marker.
 const LINT_PATTERNS = [
   { label: 'absolute user path', test: /[a-z]:[\\/]users[\\/]/i },
   { label: 'session id', test: /ses_[a-z0-9]{16,}/ },
 ];
 
-/* ------------------------------ tiny helpers ------------------------------ */
 
 function log(label, msg) {
   console.log(`[${label}] ${msg}`);
 }
 
-// Never reuse a taken path when preserving bytes: copying onto an existing file
-// would destroy the very copy we are trying to keep.
 function nextFreePath(base) {
   if (!existsSync(base)) return base;
   for (let i = 2; ; i++) {
@@ -185,10 +97,6 @@ function nextFreePath(base) {
   }
 }
 
-// F4: atomic file replace — rename dest aside, rename tmp into place, then
-// delete the aside copy (restoring the aside copy if the middle step throws).
-// Closes the rm-then-rename window where a crash left the user's file DELETED
-// with the new copy orphaned as tmp.
 function atomicInstall(tmp, dest) {
   if (!existsSync(dest)) {
     renameSync(tmp, dest);
@@ -212,8 +120,6 @@ function atomicInstall(tmp, dest) {
   rmSync(aside, { force: true });
 }
 
-// Write bytes through the atomic replace, so a crash never leaves the
-// destination deleted with the new copy orphaned as tmp.
 function installBytes(dest, buf) {
   mkdirSync(path.dirname(dest), { recursive: true });
   const tmp = `${dest}.oc-harness-setup-tmp-${process.pid}`;
@@ -254,10 +160,6 @@ function usageBail(msg) {
   throw new UsageError(msg);
 }
 
-// Windows 10/11 only. This installer writes the Windows config home, runs
-// the Node doctor, and registers Windows shell policy — there is no
-// macOS/Linux path. --help and --version return from parseArgs before any
-// dispatch, so they keep working everywhere.
 function assertWindows() {
   if (process.platform !== 'win32') {
     bail('Windows 10/11 only — macOS and Linux are not supported.');
@@ -304,10 +206,6 @@ function pkgVersion() {
   }
 }
 
-/**
- * Run a CLI. On Windows, npm-installed commands are .cmd shims that
- * CreateProcess cannot launch directly — retry through cmd.exe on ENOENT.
- */
 function exec(name, args = [], capture = false) {
   const opts = {
     encoding: 'utf8',
@@ -329,7 +227,6 @@ function exec(name, args = [], capture = false) {
   }
 }
 
-/* ------------------------- preflight / config discovery -------------------- */
 
 function preflight() {
   const res = exec('opencode', ['--version'], true);
@@ -340,11 +237,6 @@ function preflight() {
         '). Install/upgrade OpenCode first, then re-run setup.'
     );
   }
-  // The 2.2.0 host prints exactly `opencode v2.2.0`; parse the version out of
-  // the banner instead of echoing the whole line (which logged the product name
-  // twice) and instead of accepting ANY version: the merged config uses the
-  // 2.2.0 dialect, so a 1.x host would silently drop `plugins[]` tuples,
-  // `permissions[]` and `policies[]` rather than honour them.
   const banner = (res.stdout || '').trim().split(/\r?\n/)[0] || '';
   const m = banner.match(/(\d+)\.(\d+)\.(\d+)/);
   if (!m) {
@@ -380,9 +272,6 @@ function findConfigDir() {
         dir = path.join(homedir(), dir.slice(2));
       }
       if (dir) {
-        // F7: opencode echoes OPENCODE_CONFIG_DIR verbatim, so a relative
-        // value arrives here still relative — resolve to absolute so the
-        // manifest records a cwd-independent destination.
         dir = path.resolve(dir);
         log('config', `resolved via 'opencode debug paths': ${dir}`);
         return dir;
@@ -393,8 +282,6 @@ function findConfigDir() {
   }
   const env = process.env;
   if (env.OPENCODE_CONFIG_DIR) {
-    // F7: resolve verbatim env (relative → cwd-dependent) to absolute and
-    // expand a leading ~, mirroring the debug-paths branch.
     let dir = String(env.OPENCODE_CONFIG_DIR).trim().replace(/^["']|["']$/g, '');
     if (dir === '~' || (dir.startsWith('~') && (dir[1] === '/' || dir[1] === '\\'))) {
       dir = path.join(homedir(), dir.length > 1 ? dir.slice(2) : '');
@@ -404,9 +291,6 @@ function findConfigDir() {
     log('config', `env OPENCODE_CONFIG_DIR: ${dir}`);
     return dir;
   }
-  // Windows-only target: the live Windows profile owns the config home.
-  // There are no XDG/HOME fallbacks — macOS and Linux are not supported
-  // (assertWindows bails before any discovery on those platforms).
   const profile = env.USERPROFILE || homedir();
   if (profile) {
     const p = path.resolve(path.join(profile, '.config', 'opencode'));
@@ -416,7 +300,6 @@ function findConfigDir() {
   bail('could not determine the OpenCode config dir. Set OPENCODE_CONFIG_DIR and re-run (USERPROFILE is absent).');
 }
 
-/* --------------------------- package tree collection ----------------------- */
 
 function walkDir(dir, onFile) {
   for (const ent of readdirSync(dir, { withFileTypes: true })) {
@@ -436,7 +319,6 @@ function collectIncoming(configDir) {
     }
     walkDir(srcDir, (p) => {
       const pkgRel = path.relative(PKG_ROOT, p);
-      // Alias the destination: state-seed/lessons.md -> state/lessons.md.
       const top = pkgRel.split(path.sep)[0];
       const rel = DIR_ALIASES[top] ? path.join(DIR_ALIASES[top], pkgRel.slice(top.length + 1)) : pkgRel;
       files.push({
@@ -458,7 +340,6 @@ function collectIncoming(configDir) {
   return files;
 }
 
-/* -------------------------------- backup ----------------------------------- */
 
 function makeBackup(configDir, backupPath) {
   if (existsSync(configDir)) {
@@ -473,9 +354,6 @@ function makeBackup(configDir, backupPath) {
   return backupPath;
 }
 
-// A second-resolution stamp can repeat on a fast re-run. If that path already
-// exists it may be the PRESERVED ORIGINAL snapshot, and cpSync into an existing
-// dir would overwrite pristine bytes — so never reuse a taken path.
 function nextBackupPath(configDir) {
   const stamp = tsStamp();
   let p = `${configDir}.bak-oc-harness-setup-${stamp}`;
@@ -483,12 +361,8 @@ function nextBackupPath(configDir) {
   return p;
 }
 
-/* ------------------------------ staged copy -------------------------------- */
 
 function stageFiles(files, manifest, prior) {
-  // Prior manifests spell paths with either separator; incoming rels use the
-  // platform join. Compare on normalized slashes so a prior entry still
-  // matches its incoming path (journaling keeps each entry's own spelling).
   const norm = (p) => String(p).replace(/\\/g, '/');
   const priorByPath = new Map(
     (prior && Array.isArray(prior.files) ? prior.files : []).map((f) => [norm(f.path), f])
@@ -511,9 +385,6 @@ function stageFiles(files, manifest, prior) {
       continue;
     }
     if (verdict.action === 'kept') {
-      // The destination is the adopter's file: leave it byte-identical and put
-      // the new pack bytes beside it. `newPath` is journaled so --uninstall can
-      // sweep the `.new` and so a later run can see the adopter's adoption.
       const newRel = `${norm(f.rel)}.new`;
       const newPath = `${f.dest}.new`;
       if (!(existsSync(newPath) && sha256File(newPath) === srcHash)) {
@@ -524,8 +395,6 @@ function stageFiles(files, manifest, prior) {
       manifest.files.push({ path: f.rel, hash: srcHash, prevHash: verdict.prevHash, action: 'kept', newPath: newRel });
       continue;
     }
-    // `overwritten`: the destination still matches the prior installed hash, so
-    // it is package-owned content and replacing it IS the upgrade.
     installBytes(f.dest, readFileSync(f.src));
     counts.updated += 1;
     log('staging', `update ${f.rel} (unmodified package content — updated in place; backup + manifest protect you)`);
@@ -534,21 +403,12 @@ function stageFiles(files, manifest, prior) {
   return counts;
 }
 
-// The whole install policy in one place: a destination is only replaced when it
-// still carries the bytes we installed. Silence about a path (no prior record)
-// proves no ownership, so the adopter keeps it.
-//   absent                          → written    (nothing to respect)
-//   identical to the pack           → skip       (rerun-safe)
-//   identical to the prior install  → overwritten (package-owned; this is the upgrade)
-//   anything else                   → kept       (adopter-owned; `.new` lands beside it)
 function classifyDest(f, srcHash, priorByPath, norm) {
   if (!existsSync(f.dest)) return { action: 'written' };
   const destHash = sha256File(f.dest);
   if (destHash === srcHash) return { action: 'skip' };
   const prior = priorByPath.get(norm(f.rel));
   if (prior && (prior.action === 'evolved' || prior.action === 'evolved-merged')) {
-    // Evolve-amended bytes are the adopter's live content, never an upgrade
-    // target: the pack version lands beside them as <name>.new instead.
     return { action: 'kept', prevHash: destHash };
   }
   if (prior && prior.hash && destHash === prior.hash) {
@@ -557,8 +417,6 @@ function classifyDest(f, srcHash, priorByPath, norm) {
   return { action: 'kept', prevHash: destHash };
 }
 
-// Read-only twin of stageFiles for the pre-gate manifest: the same decision
-// table, counted and never written.
 function planCounts(files, prior) {
   const norm = (p) => String(p).replace(/\\/g, '/');
   const priorByPath = new Map(
@@ -575,18 +433,11 @@ function planCounts(files, prior) {
   return counts;
 }
 
-// A prior `skills/<id>/...` path belongs to skill <id>; anything else is not
-// a skill path (null). Used to prune stale skill allowlist entries after an
-// upgrade retires or archives the skill's files.
 function skillIdOf(rel) {
   const parts = String(rel).split(/[\\/]/);
   return parts[0] === 'skills' && parts.length > 2 ? parts[1] : null;
 }
 
-// Prune directories left empty, up to (not including) the config dir: a
-// stale empty `skills/old/` would otherwise trip the doctor's skill laws (a
-// directory with no SKILL.md). Non-empty parents (adopter files inside) stop
-// the climb and are kept.
 function pruneEmptyParents(base, dir) {
   while (dir !== base && dir.startsWith(base + path.sep)) {
     let ents;
@@ -606,28 +457,9 @@ function pruneEmptyParents(base, dir) {
   }
 }
 
-// Upgrade sweep: retire pack files the new distro no longer ships (old agent
-// roster, old skills/commands/references/scripts). Runs BEFORE staging, so a
-// retired path can never collide with an incoming one. Returns the Set of
-// retired skill IDs (missing, retired, or archived) so the merge can prune
-// their stale allowlist entries. For every prior manifest entry NOT in the
-// incoming destination set: `merged` entries (opencode.jsonc) are ignored;
-// anything else is resolved inside the config dir. A destination that is
-// already gone just contributes its skill ID. Unmodified pack content (bytes
-// still equal the prior entry hash) is deleted and journaled as
-// { path, hash, action: 'retired' }. Modified content (the adopter owns the
-// bytes) is MOVED out of the active tree into the runtime-ignored
-// `state/archive/legacy-0.3.x/<rel>` (nextFreePath on collision) and
-// journaled as { path, hash, action: 'archived', archivedTo } — nothing is
-// destroyed. Unreadable entries are kept and the reason is logged.
-// --uninstall restores both kinds from the pre-install backup.
 function retireStale(configDir, prior, files, manifest) {
   const retiredSkills = new Set();
   if (!prior || !Array.isArray(prior.files)) return retiredSkills;
-  // Incoming rels use the platform join while a prior manifest may spell the
-  // same path with the other separator — compare on normalized slashes so a
-  // prior entry that the distro still ships is not mistaken for stale.
-  // Journaling keeps each entry's own spelling.
   const norm = (p) => String(p).replace(/\\/g, '/');
   const incoming = new Set(files.map((f) => norm(f.rel)));
   const base = path.resolve(configDir);
@@ -636,7 +468,6 @@ function retireStale(configDir, prior, files, manifest) {
     if (!rel || incoming.has(norm(rel))) continue;
     if (entry.action === 'merged') continue;
     if (entry.action === 'retired' || entry.action === 'archived') {
-      // An earlier run already settled this path; its skill stays pruned.
       const settled = skillIdOf(rel);
       if (settled) retiredSkills.add(settled);
       continue;
@@ -646,8 +477,6 @@ function retireStale(configDir, prior, files, manifest) {
       continue;
     }
     if (entry.action === 'kept') {
-      // The live path holds the adopter's bytes, not ours — an upgrade must not
-      // move it anywhere. Only our own `.new` beside it is retired.
       log('retire', `keep   ${rel} (your file from an earlier install — left in place)`);
       const newRel = entry.newPath ? String(entry.newPath) : `${norm(rel)}.new`;
       const newResolved = path.resolve(base, newRel);
@@ -711,7 +540,6 @@ function retireStale(configDir, prior, files, manifest) {
   return retiredSkills;
 }
 
-/* ---------------------------- opencode.jsonc merge ------------------------- */
 
 function stripJsonc(text) {
   let out = '';
@@ -768,7 +596,7 @@ function dropTrailingCommas(text) {
     if (c === ',') {
       let j = i + 1;
       while (j < text.length && /\s/.test(text[j])) j++;
-      if (text[j] === '}' || text[j] === ']') continue; // trailing comma
+      if (text[j] === '}' || text[j] === ']') continue;
     }
     out += c;
   }
@@ -785,10 +613,6 @@ function parseJsonc(text, what) {
 
 const isPlainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
-// Additive merge for an install-owned key: the distro value is a default the
-// adopter may adopt, never a replacement for their own. Plain objects merge, so
-// a subkey the adopter never set still arrives; every collided leaf keeps the
-// adopter's value and is named in `collisions` so the report can cite it.
 function adoptInstallOwned(distro, user, key, pathParts, collisions, policy = 'keep') {
   const d = distro[key];
   const u = user[key];
@@ -797,14 +621,9 @@ function adoptInstallOwned(distro, user, key, pathParts, collisions, policy = 'k
     return;
   }
   if (JSON.stringify(d) !== JSON.stringify(u)) collisions.push(pathParts.join('.'));
-  // 'keep' is today's contract: the adopter's value wins on a collision.
-  // 'replace' is the --ask answer that declines it; the shipped default stays.
   if (policy === 'keep') distro[key] = u;
 }
 
-// Deny-owning blocks are additive without being softenable: the adopter's own
-// entries ride along, every shipped entry stays, and the shipped entries land
-// last so a user allow can never shadow a shipped deny under last-match-wins.
 function unionDenyLast(distro, user) {
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const d = Array.isArray(distro) ? distro : [];
@@ -818,9 +637,6 @@ function mergeJsonc(configDir, backupPath, manifest, retiredSkills = new Set(), 
     log('merge', 'note: this package ships no opencode.jsonc — no merge to do');
     return;
   }
-  // Output is always opencode.jsonc (the canonical file the doctor grades).
-  // Input prefers the adopter's opencode.jsonc; when only opencode.json exists
-  // we merge THAT, rather than ignoring the adopter's real config.
   const targetPath = path.join(configDir, 'opencode.jsonc');
   const jsonPath = path.join(configDir, 'opencode.json');
   const sourcePath = existsSync(targetPath) ? targetPath : existsSync(jsonPath) ? jsonPath : null;
@@ -864,26 +680,11 @@ function mergeJsonc(configDir, backupPath, manifest, retiredSkills = new Set(), 
       }
       if (k === 'permissions') {
         if (!userPerms) continue;
-        // Ordered union, deny-last. Under last-match-wins an adopter's rule must
-        // sit AFTER the harness's allow/ask rules (whose leading `shell *` allow
-        // would otherwise neutralise an adopter `shell … deny`), and every
-        // harness HARD DENY must stay after both so nothing can shadow it
-        // (Law 12). The `skill` action is exempt from the move: its fail-closed
-        // allowlist is `skill * → deny` FOLLOWED by one allow per local skill
-        // (Law 9 requires the wildcard deny; Law 12 exempts the action), so
-        // moving that deny last would deny every known skill. Skill rules keep
-        // their shipped relative order in the head.
-        // Rules identical to a harness rule are dropped from the adopter's side
-        // and kept from the harness's, so a re-run reproduces the same array
-        // exactly (a plain concat would double it on every run).
         const distroPerms = Array.isArray(merged.permissions) ? merged.permissions : [];
         const sameRule = (a, b) => JSON.stringify(a) === JSON.stringify(b);
         const isHardDeny = (p) => !!p && p.effect === 'deny' && p.action !== 'skill';
         const distroHead = distroPerms.filter((p) => !isHardDeny(p));
         const distroTail = distroPerms.filter(isHardDeny);
-        // Stale skill allows die with their skills: an adopter allow for a
-        // retired/archived skill would otherwise dangle (Law 14 fails a
-        // dangling allow). Custom adopter allows for live skills pass through.
         const droppedStaleAllows = [];
         const userOnly = userPerms.filter((p) => {
           if (distroPerms.some((d) => sameRule(d, p))) return false;
@@ -903,21 +704,14 @@ function mergeJsonc(configDir, backupPath, manifest, retiredSkills = new Set(), 
         merged.permissions = [...distroHead, ...userOnly, ...distroTail];
       } else if (UNION_KEYS.includes(k)) {
         if (!Array.isArray(user[k])) {
-          merged[k] = user[k]; // adopter's non-array value wins verbatim
+          merged[k] = user[k];
         } else {
-          // `plugins` is the only union key. Its V2 items are strings or
-          // {package, options} objects, so normalize the [distro, adopter]
-          // array by bare package id before the union: a tuple would never
-          // compare equal across runs and would accumulate. A later adopter
-          // entry with the same id wins in the earlier entry's slot.
           merged[k] = normalizePluginEntries([
             ...(Array.isArray(merged[k]) ? merged[k] : []),
             ...user[k],
           ]);
         }
         if (k === 'plugins' && priorIsOlder && Array.isArray(merged[k])) {
-          // A V2 object's identity is its `package`; route every entry through
-          // pluginSpecifier first so an object for a retired id is dropped too.
           const isDistroPlugin = (e) => DISTRO_PLUGIN_IDS.includes(pluginIdOf(pluginSpecifier(e) ?? e));
           for (const d of merged[k].filter(isDistroPlugin)) {
             log('merge', `dropped the retired distro plugin ${pluginIdOf(d)} (this version ships no plugin; your own plugin entries are kept)`);
@@ -925,10 +719,9 @@ function mergeJsonc(configDir, backupPath, manifest, retiredSkills = new Set(), 
           merged[k] = merged[k].filter((e) => !isDistroPlugin(e));
         }
       } else if (k === 'references') {
-        // Object union: distro keys + user-only keys.
         merged.references = { ...user.references, ...merged.references };
       } else {
-        merged[k] = user[k]; // adopter value wins
+        merged[k] = user[k];
       }
       preserved.push(k);
     }
@@ -938,9 +731,6 @@ function mergeJsonc(configDir, backupPath, manifest, retiredSkills = new Set(), 
   } else {
     log('merge', 'no existing opencode.jsonc/opencode.json — writing the harness base');
   }
-  // Reference registry: point ONLY the distro's keys at the resolved config
-  // dir (portable `~` form under home, absolute otherwise; forward slashes).
-  // User-only reference keys are never touched.
   if (merged.references && typeof merged.references === 'object' && distroRefKeys.size) {
     const resolved = path.resolve(configDir);
     const home = homedir();
@@ -958,9 +748,6 @@ function mergeJsonc(configDir, backupPath, manifest, retiredSkills = new Set(), 
       }
     }
   }
-  // JSON.stringify strips comments, including the marker the doctor's Law 11
-  // cites as evidence — reinsert it so the merged file still documents the
-  // deny gate (the law grades the rules; the marker keeps its cited evidence).
   const denyEvidence =
     '  // Hard stops. `ask` is auto-approved under --auto, so `deny` is the only gate\n' +
     '  // that holds while you are away. Keep this set minimal and last.\n';
@@ -981,19 +768,12 @@ function mergeJsonc(configDir, backupPath, manifest, retiredSkills = new Set(), 
   log('merge', `rewrote ${targetPath} (distro base + your keys; permissions = harness allows, yours, harness denies last)`);
 }
 
-/* ------------------------------ author-leak lint --------------------------- */
 
-// Lints the PACKAGE source (files[].src) and nothing else. The adopter's config
-// is never a lint target, so a valid config — including a DOCS-SANCTIONED
-// `{file:~/.secrets/…}` apiKey pointer — can never trip this abort. Called
-// pre-write, so a hit aborts before anything lands.
 function lintPackagedSource(files) {
   const hits = [];
   for (const f of files) {
     if (!f.src || !existsSync(f.src)) continue;
     const low = readFileSync(f.src, 'utf8').toLowerCase();
-    // No `break`: a file can carry more than one marker, and reporting only the
-    // first hides the rest of the leak.
     for (const pat of LINT_PATTERNS) {
       if (pat.test.test(low)) hits.push({ file: f.rel, pattern: pat.label });
     }
@@ -1001,7 +781,6 @@ function lintPackagedSource(files) {
   return hits;
 }
 
-/* --------------------------------- doctor ---------------------------------- */
 
 function doctorPlan() {
   return 'run scripts/harness-doctor.mjs via node';
@@ -1026,14 +805,7 @@ function runDoctor(configDir) {
   return { code: 0, skipped: false };
 }
 
-/* --------------------------- manifest print (gate) ------------------------- */
 
-// Managed roots whose files this version ships (dest names; state-seed lands
-// as state/). A present file under one of these roots that neither this
-// version ships nor the prior manifest lists is unlisted legacy surface:
-// the installer cannot prove ownership, so it is named in the plan and
-// never auto-retired. Installer sidecars (.new, crash litter, the manifest,
-// the setup-state progress file, the legacy archive) are not legacy surface.
 const LEGACY_ROOTS = ['agents', 'commands', 'skills', 'reference', 'scripts', '.docs', 'state', 'playbooks'];
 const LEGACY_ROOT_FILES = ['AGENTS.md', 'GLOSSARY.md', '.gitignore'];
 
@@ -1092,9 +864,6 @@ function printManifest(configDir, files, backupPath, doctor, prior = null, legac
   console.log('----------------------------------------------------------------------------');
 }
 
-// The consent gate keeps its exact prompt and answer rule. The optional rl is
-// shared with --ask so three questions read one stdin stream in order; without
-// it the gate still owns a temporary interface, as before.
 async function confirmProceed(rl) {
   if (!rl) {
     const own = createInterface({ input: process.stdin, output: process.stdout });
@@ -1108,13 +877,11 @@ async function confirmProceed(rl) {
   try {
     answer = (await rl.question('Type y to continue (anything else aborts; nothing is touched): ')).trim().toLowerCase();
   } catch {
-    answer = ''; // stdin closed (EOF) — treat as abort
+    answer = '';
   }
   return answer === 'y' || answer === 'yes';
 }
 
-// --ask adds exactly two yes/no questions. Bare Enter is yes, so the default
-// path is byte-for-byte today's result.
 async function askYesNo(rl, text) {
   let answer = '';
   try {
@@ -1125,11 +892,8 @@ async function askYesNo(rl, text) {
   return answer !== 'n' && answer !== 'no';
 }
 
-/* -------------------------------- uninstall -------------------------------- */
 
 function uninstall(configDir, opts = {}) {
-  // F3: --dry-run / --ci preview what would be removed and return 0 without
-  // deleting (setup --uninstall --dry-run must touch nothing).
   assertWindows();
   const preview = !!(opts.preview || opts.dryRun || opts.ci);
   const manifestPath = path.join(configDir, MANIFEST_FILE);
@@ -1161,9 +925,6 @@ function uninstall(configDir, opts = {}) {
       continue;
     }
     if (entry.action === 'retired') {
-      // An upgrade retired this path: it is gone from the new distro. If the
-      // adopter never recreated it, put the pre-install original back from
-      // the backup; if they recreated it, it is theirs now — keep it.
       if (!existsSync(resolved)) {
         const original = backupRoot ? path.join(backupRoot, rel) : null;
         if (original && existsSync(original)) {
@@ -1187,11 +948,6 @@ function uninstall(configDir, opts = {}) {
       continue;
     }
     if (entry.action === 'archived') {
-      // An upgrade archived this path (you had modified it): the live bytes
-      // moved to state/archive/ and the active path went away. If the active
-      // path is still absent, put the pre-install original back from the
-      // backup; if you recreated it, it is yours now — keep it. Either way
-      // the archive path is reported so your bytes stay findable.
       const archivedTo = entry.archivedTo ? String(entry.archivedTo) : null;
       const archiveNote = archivedTo ? ` (your modified bytes live at ${archivedTo})` : '';
       if (!existsSync(resolved)) {
@@ -1217,8 +973,6 @@ function uninstall(configDir, opts = {}) {
       continue;
     }
     if (entry.action === 'kept') {
-      // The live path is the adopter's file — uninstall never removes it. The
-      // `.new` beside it is our bytes, so that one goes when it is unmodified.
       kept += 1;
       const newRel = entry.newPath ? String(entry.newPath) : null;
       const newResolved = newRel ? path.resolve(base, newRel) : null;
@@ -1303,19 +1057,9 @@ function uninstall(configDir, opts = {}) {
       continue;
     }
     if (entry.action === 'overwritten' || entry.action === 'merged') {
-      // A genuine overwrite comes back from the pre-install backup; the merged
-      // opencode.jsonc is never deleted — restore the adopter's original, or
-      // leave the harness copy in place when no backup holds it. An
-      // `archivedTo` entry additionally keeps the pre-upgrade bytes in the
-      // runtime archive and says so.
       const original = backupRoot ? path.join(backupRoot, rel) : null;
       const archiveNote = entry.archivedTo ? ` (pre-upgrade archive kept at ${entry.archivedTo})` : null;
       if (original && existsSync(original)) {
-        // Restoring is only reversible if the bytes being replaced survive. When
-        // the current file is not the one the installer wrote (hash differs, or
-        // none was journaled) it holds post-install edits — copy it aside before
-        // the restore overwrites it. Byte-identical installer output needs no
-        // copy.
         if (!entry.hash || sha256File(resolved) !== entry.hash) {
           if (preview) {
             preserved += 1;
@@ -1336,9 +1080,6 @@ function uninstall(configDir, opts = {}) {
           log('uninstall', `restored ${rel} (your pre-install file, from ${manifest.backupPath})${archiveNote || ''}`);
         }
       } else if (entry.action === 'merged' && entry.hash && sha256File(resolved) === entry.hash) {
-        // F5: installer-created merge output (adopter had only opencode.json,
-        // so no backup holds opencode.jsonc) still hashes to what was written
-        // — it is pure installer output, so delete it; keep only user-modified.
         if (preview) {
           removed += 1;
           log('uninstall', `would remove ${rel} (installer-created merge output — no pre-install file to restore)`);
@@ -1430,7 +1171,6 @@ function uninstall(configDir, opts = {}) {
   }
 }
 
-/* ---------------------------------- setup ---------------------------------- */
 
 function assertNotDowngrade(prior, opts) {
   if (!prior || !prior.version || (opts && opts.allowDowngrade)) return;
@@ -1448,28 +1188,19 @@ function writeManifest(configDir, manifest) {
   writeFileSync(path.join(configDir, MANIFEST_FILE), `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
-// R4: a re-run must not erase what an earlier run knew. A file this run sees as
-// "skip" may have been an overwrite two runs ago; downgrading it to "skip" would
-// make --uninstall delete the adopter's original instead of restoring it. Keep
-// the earliest truth: overwritten stays overwritten (with the ORIGINAL prevHash),
-// preserved stays preserved.
 function carryForwardJournal(manifest, prior) {
   if (!prior || !Array.isArray(prior.files)) return;
-  // Prior manifests may spell paths with either separator.
   const norm = (p) => String(p).replace(/\\/g, '/');
   const before = new Map(prior.files.map((f) => [norm(f.path), f]));
   for (const e of manifest.files) {
-    if (e.action === 'retired' || e.action === 'archived') continue; // a retirement/archive is this run's truth, never downgraded
+    if (e.action === 'retired' || e.action === 'archived') continue;
     const p = before.get(norm(e.path));
     if (!p) continue;
-    if (p.action === 'retired' || p.action === 'archived') continue; // a path the prior run settled that this run re-ships is fresh staging, not a settlement
+    if (p.action === 'retired' || p.action === 'archived') continue;
     if (p.action === 'overwritten') {
       e.action = 'overwritten';
       e.prevHash = p.prevHash || e.prevHash;
     } else if (p.action === 'kept' && e.action !== 'overwritten') {
-      // The adopter's file was never ours; an identical destination (they may
-      // have adopted the old `.new`) must not be downgraded to `skip`, or
-      // --uninstall would delete a file the harness never wrote.
       e.action = 'kept';
       e.prevHash = p.prevHash || e.prevHash;
       e.newPath = p.newPath || e.newPath;
@@ -1477,11 +1208,6 @@ function carryForwardJournal(manifest, prior) {
       e.action = 'preserved';
     }
   }
-  // A re-run must not forget what an earlier run settled: those paths are
-  // already deleted or archived and absent from this run's staging, but
-  // --uninstall still needs them to restore the pre-install originals from
-  // the backup chain. A kept adopter path the pack no longer ships is carried
-  // for the same reason: its `.new` may still be beside it.
   const now = new Set(manifest.files.map((f) => norm(f.path)));
   for (const p of prior.files) {
     const settled = p.action === 'retired' || p.action === 'archived' || p.action === 'kept' ||
@@ -1500,7 +1226,7 @@ function readManifest(configDir) {
     const m = JSON.parse(readFileSync(p, 'utf8'));
     return m && typeof m === 'object' ? m : null;
   } catch {
-    return null; // an unreadable manifest is not a reason to abort — a fresh one is written
+    return null;
   }
 }
 
@@ -1531,11 +1257,6 @@ function warnConfigTargets(configDir) {
   }
 }
 
-// F6: sweep installer crash litter (*.oc-harness-setup-tmp-*) left if killed
-// between writeFileSync and renameSync. The infix `.oc-harness-setup-tmp-`
-// never appears in real user files (opencode.jsonc, agents/*.md, …), so the
-// sweep is unambiguous installer junk. Runs only on the mutating path (never
-// under --dry-run / --ci, which promise to touch nothing).
 function sweepTmpLitter(configDir) {
   if (!existsSync(configDir)) return 0;
   try {
@@ -1567,8 +1288,6 @@ function sweepTmpLitter(configDir) {
   return swept;
 }
 
-// F1: validate every JSONC parse BEFORE any write, so a broken config bails
-// before staging overwrites live files (no manifest => uninstall could not restore).
 function validateJsoncInputs(configDir, backupPath) {
   const distroPath = path.join(PKG_ROOT, 'opencode.jsonc');
   if (existsSync(distroPath)) {
@@ -1588,7 +1307,6 @@ function validateJsoncInputs(configDir, backupPath) {
   }
 }
 
-/* ---------------------------- stage registry ---------------------------- */
 
 const STAGES_FILE = 'stages.yaml';
 
@@ -1598,9 +1316,6 @@ function yamlScalar(s) {
   return t;
 }
 
-// Constrained reader for the shipped data file. Anything outside the small
-// shape is a hard error — a typo in the registry must not silently reorder the
-// install. Code holds one copy of the order: this file.
 function loadStages() {
   const p = path.join(PKG_ROOT, STAGES_FILE);
   if (!existsSync(p)) bail(`${STAGES_FILE} is missing from this package build — refusing to guess the stage order`);
@@ -1643,8 +1358,6 @@ function stageIndexOf(ids, id, flag) {
   return i;
 }
 
-// Progress only. It never gates work: a plain setup runs every stage even when
-// an earlier run left a state file behind.
 function writeStageState(ctx, registry) {
   const dir = path.join(ctx.configDir, 'state');
   mkdirSync(dir, { recursive: true });
@@ -1665,22 +1378,14 @@ function writeStageState(ctx, registry) {
   writeFileSync(path.join(dir, 'setup-state.yaml'), `${lines.join('\n')}\n`);
 }
 
-// Pure derivation of everything the write stage needs from the destination.
-// The plan stage calls it for its own display and consent gate; a --from start
-// that skips plan calls the SAME function silently, so no stage can leave the
-// write inputs null. No printing, no prompting, no mutation here.
 function derivePlanInputs(configDir) {
   const files = collectIncoming(configDir);
-  const prior = readManifest(configDir); // read-only
+  const prior = readManifest(configDir);
   const newBackupPath = nextBackupPath(configDir);
-  // R4(d): a re-run must never re-point the original backup — that snapshot
-  // has already been mutated, so restoring from it would be a lie.
   const backupPath = prior && prior.backupPath ? prior.backupPath : newBackupPath;
   return { files, prior, newBackupPath, backupPath };
 }
 
-// Each body is the original pipeline call sequence, split at the stage seams.
-// A returned number is a final exit code; undefined means "continue".
 const STAGE_BODIES = {
   preflight: (ctx) => {
     assertWindows();
@@ -1710,7 +1415,6 @@ const STAGE_BODIES = {
       ctx.collisionPolicy = (await askYesNo(ctx.rl, 'Keep your values for install-owned keys on collision?')) ? 'keep' : 'replace';
       ctx.installPlaybooks = await askYesNo(ctx.rl, 'Install the playbooks?');
       if (!ctx.installPlaybooks) {
-        // Templates stay package-internal; this answer gates playbooks only.
         ctx.files = ctx.files.filter((f) => !String(f.rel).replace(/\\/g, '/').startsWith('playbooks/'));
       }
     }
@@ -1723,10 +1427,6 @@ const STAGE_BODIES = {
     const manifest = {
       package: PKG_NAME,
       version: pkgVersion(),
-      // The host whose dialect the merged config was written for: recorded so
-      // an install's config shapes are auditable against the CLI that read it.
-      // A --from start can skip preflight; reuse the recorded host when the
-      // prior manifest has one, rather than dereferencing a null host.
       hostVersion: ctx.host?.raw ?? ctx.prior?.hostVersion ?? 'unknown',
       created: new Date().toISOString(),
       configDir: ctx.configDir,
@@ -1739,7 +1439,6 @@ const STAGE_BODIES = {
     ctx.staged = stageFiles(ctx.files, manifest, ctx.prior);
     carryForwardJournal(manifest, ctx.prior);
     mergeJsonc(ctx.configDir, backup, manifest, retiredSkills, ctx.prior, ctx.collisionPolicy);
-    // R6: record the skip in the journal so "all 19 laws unrun" is never silent.
     manifest.doctorSkipped = !existsSync(path.join(ctx.configDir, 'scripts', 'harness-doctor.mjs'));
     writeManifest(ctx.configDir, manifest);
     log('manifest', `journal written: ${path.join(ctx.configDir, MANIFEST_FILE)}`);
@@ -1775,13 +1474,11 @@ const STAGE_BODIES = {
 
 async function setup(opts) {
   const registry = loadStages();
-  // F2: the print-only promise is preserved exactly, including its position
-  // after assertWindows and before preflight().
   if (opts.ci || opts.dryRun) {
     assertWindows();
     const configDir = findConfigDir();
     const files = collectIncoming(configDir);
-    const prior = readManifest(configDir); // read-only
+    const prior = readManifest(configDir);
     const newBackupPath = nextBackupPath(configDir);
     const backupPath = prior && prior.backupPath ? prior.backupPath : newBackupPath;
     printManifest(configDir, files, backupPath, doctorPlan(), prior, listUnlistedLegacy(configDir, files, prior));
@@ -1804,9 +1501,6 @@ async function setup(opts) {
     executed: new Map(),
   };
   try {
-    // A --from start skips preflight/resolve. Restore the destination, and
-    // derive the plan's read-only inputs here whenever plan will not run —
-    // the same function the plan stage uses, with no print and no prompt.
     if (opts.from) {
       ctx.configDir = findConfigDir();
       if (fromIdx > registry.ids.indexOf('plan')) {
@@ -1826,8 +1520,6 @@ async function setup(opts) {
         break;
       }
     }
-    // No state before the write stage: --stage plan must leave the tree alone.
-    // An explicit --from run records its skipped prefix as progress.
     if (ctx.configDir && (ctx.executed.has('write') || opts.from)) writeStageState(ctx, registry);
     return code === undefined ? 0 : code;
   } finally {
@@ -1835,10 +1527,7 @@ async function setup(opts) {
   }
 }
 
-/* --------------------------------- evolve ---------------------------------- */
 
-// The engine owns the policy; the CLI only supplies real I/O. runDoctor's
-// existing {code, skipped} shape becomes the numeric code the engine expects.
 function recordEvolveWrites(configDir) {
   return (writes) => {
     let manifest = readManifest(configDir);
@@ -1913,7 +1602,6 @@ async function runEvolve(opts) {
   });
 }
 
-/* --------------------------------- doctor --------------------------------- */
 
 function runDoctorPassthrough(args) {
   const script = path.join(PKG_ROOT, 'scripts', 'harness-doctor.mjs');
@@ -1957,7 +1645,6 @@ function runDoctorPassthrough(args) {
   return typeof res.status === 'number' ? res.status : 1;
 }
 
-/* --------------------------------- entry ---------------------------------- */
 
 function parseArgs(argv) {
   const opts = {
@@ -1969,8 +1656,6 @@ function parseArgs(argv) {
   let evolveArgs = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    // One parser: evolve's two positionals are read in the same loop as the
-    // existing switches, so every setup flag keeps its current meaning.
     if (a === 'doctor' && !evolveArgs) {
       opts.command = 'doctor';
       opts.doctorArgs = argv.slice(i + 1);
@@ -2082,7 +1767,6 @@ async function main() {
   }
   if (opts.uninstall) {
     const configDir = findConfigDir();
-    // F3: honour --dry-run / --ci in the uninstall branch — preview only.
     if (opts.dryRun || opts.ci) {
       uninstall(configDir, { preview: true });
       return;

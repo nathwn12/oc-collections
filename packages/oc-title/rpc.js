@@ -1,4 +1,3 @@
-// The lifecycle-prefix RPC: a non-conversation channel owned by oc-title.
 
 export const LIFECYCLE_RPC_ID = "oc-title";
 export const LIFECYCLE_METHOD = "stampLifecycle";
@@ -12,7 +11,6 @@ const sessionOnly = {
   additionalProperties: false,
 };
 
-// defineRpc: the host helper's only runtime behaviour is this reserved name guard.
 export function defineRpc(definition) {
   for (const method of Object.values(definition.methods || {})) {
     for (const name of Object.keys(method.errors || {})) {

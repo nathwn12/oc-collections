@@ -1,7 +1,3 @@
-// Lens 5 measurement: UDP PROBE -> payload, and first proxied response, on
-// loopback. Uses only the public startBeacon seam so it runs before and after
-// the hot-path change and the numbers stay comparable.
-//   node plugin/oc-phone-link/probe-bench.mjs
 import { createServer as createHttpServer } from "node:http";
 import { createSocket } from "node:dgram";
 import { request as httpsRequest } from "node:https";

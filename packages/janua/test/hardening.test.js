@@ -9,10 +9,6 @@ test('a maxBytes cut inside a multi-byte character loses nothing', async (t) => 
   const manager = new SessionManager();
   t.after(() => manager.killAll());
 
-  // 3-byte CJK next to a 4-byte emoji: almost every 7-byte window below lands
-  // inside a character unless the ring ends the slice on a boundary. The second
-  // copy is written later, so it lands after the first read and is cut by
-  // maxBytes rather than arriving with the terminal's startup escapes.
   const payload = '漢字🙂'.repeat(8);
   const { sessionId } = manager.spawn({
     command: process.execPath,
@@ -82,9 +78,6 @@ test('an escape sequence cut by the read window never leaks into data', async (t
   const manager = new SessionManager();
   t.after(() => manager.killAll());
 
-  // maxBytes: 3 forces windows that end inside each SGR sequence, which is the
-  // same split a slow terminal produces; the child stays alive so the withhold
-  // path, not the exit flush, is what gets exercised.
   const { sessionId } = manager.spawn({
     command: process.execPath,
     args: [
@@ -124,9 +117,6 @@ test('a four-byte character split across two writes reassembles without U+FFFD',
   const manager = new SessionManager();
   t.after(() => manager.killAll());
 
-  // The first write carries three of the emoji's four bytes; the read below
-  // lands between them. The existing coverage writes one complete string, so
-  // it never leaves a character cut by the buffer tail.
   const { sessionId } = manager.spawn({
     command: process.execPath,
     args: [
@@ -167,8 +157,6 @@ test('a child killed inside an escape sequence never returns its ESC bytes as da
   const manager = new SessionManager();
   t.after(() => manager.killAll());
 
-  // An incomplete CSI is written and the child is killed before its final
-  // byte. The exit path must drop that fragment, not emit ESC as literal text.
   const { sessionId } = manager.spawn({
     command: process.execPath,
     args: ['-e', "process.stdout.write('ab\\u001b[38;5;1');setInterval(() => {}, 1000);"],

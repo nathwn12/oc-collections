@@ -1,14 +1,3 @@
-// The one place in this package that speaks HTTP to the harness's own service.
-//
-// Every call is one authenticated round-trip against the local service that the
-// harness already runs: no CLI child per call, no credential arguments, no port
-// guessing at the call site. The service state file publishes `0.0.0.0:<port>`;
-// this client always dials loopback, so the wildcard bind is never advertised to
-// a caller and no port is ever constructed from anything but that file.
-//
-// Error vocabulary is fixed and is the same four codes the old CLI seam returned,
-// so no caller changes shape: `backend_unavailable`, `timeout`,
-// `session_not_found`, `backend_error`. Nothing here throws.
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -18,45 +7,28 @@ const stateHome = process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local'
 const STATE_FILE = process.env.OC_TALK_STATE_FILE || path.join(stateHome, 'opencode', 'service.json');
 const AUTH_USER = 'opencode';
 const REQUEST_TIMEOUT_MS = 20000;
-// A response larger than this is refused, not buffered. A hostile or runaway
-// server must not be able to grow this process without bound.
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
-// One keep-alive agent for the whole module: the service is a sibling process on
-// loopback, so reconnecting per call is pure waste. No dependency, no pool tuning.
 const agent = new http.Agent({ keepAlive: true, maxSockets: 8 });
 
 let cached = null;
-// The resolved password, held only so every outgoing detail can be scrubbed of it.
-// It is never serialized, never logged, and never returned.
 let resolvedSecret = '';
 
-// No detail ever leaves this module carrying the credential: a server message can
-// echo the request it rejected, and a parse error can quote the file it choked on.
 function redact(text) {
   const value = String(text === undefined || text === null ? '' : text);
   if (!resolvedSecret) return value;
   return value.split(resolvedSecret).join('[redacted]');
 }
 
-// Resolve and cache the endpoint: base URL plus the one auth header ever built.
-// A missing or malformed state file is `backend_unavailable`, never a throw.
-//
-// The cache is droppable: this machine's service reboots on a new port within a
-// couple of minutes, so a refused connection or a 401 must re-read the state file
-// rather than pin a dead port or a stale credential for the process's lifetime.
 function serviceEndpoint() {
   if (cached) return cached;
   let raw;
   try {
     raw = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
   } catch {
-    // A fixed detail: the reader's own error message can quote the file's bytes.
     return { error: { ok: false, code: 'backend_unavailable', detail: 'opencode service state is unreadable' } };
   }
   const password = raw && raw.password;
   if (typeof password === 'string' && password) resolvedSecret = password;
-  // The state file publishes `http://0.0.0.0:<port>`; rewrite the host to
-  // loopback, which is the only address this client dials.
   let published = null;
   try {
     published = new URL(String(raw && raw.url));
@@ -78,7 +50,6 @@ function serviceEndpoint() {
   return cached;
 }
 
-// Forget the cached endpoint so the next call re-reads the state file.
 function dropEndpoint() {
   cached = null;
   return undefined;
@@ -94,9 +65,6 @@ function query(params) {
   return s ? '?' + s : '';
 }
 
-// One attempt at one request. `body` is an object serialized as JSON or
-// undefined. `signal` comes from the tool execute context, so an aborted turn
-// cancels the call.
 function attempt(method, pathname, opts) {
   const settings = opts || {};
   const ep = serviceEndpoint();
@@ -115,9 +83,6 @@ function attempt(method, pathname, opts) {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
-      // A once-only listener is removed only when it fires. A request that
-      // settles normally would leave it on a caller signal that often outlives
-      // this call, so take it off explicitly on every path.
       if (settings.signal && typeof settings.signal.removeEventListener === 'function') {
         settings.signal.removeEventListener('abort', onAbort);
       }
@@ -204,11 +169,6 @@ function attempt(method, pathname, opts) {
   });
 }
 
-// Retry-once policy. The service on this machine reboots onto a new port every
-// 80-258s, so a refused socket or a 401 means the cached endpoint is stale: drop
-// it and try once more with a freshly read one. A POST is only retried when it
-// carries the client-chosen `msg_` id, which makes admission idempotent; anything
-// else (a prompt without one) is never replayed blindly.
 function retryable(method, settings, failure) {
   const stale = failure.code === 'backend_unavailable' || failure.status === 401;
   if (!stale) return false;
@@ -217,8 +177,6 @@ function retryable(method, settings, failure) {
   return typeof id === 'string' && id.startsWith('msg_');
 }
 
-// Every failure leaving this module is scrubbed, and a stale endpoint gets exactly
-// one retry. A second failure in a row is returned as it came.
 async function request(method, pathname, opts) {
   const settings = opts || {};
   const first = await attempt(method, pathname, settings);
@@ -233,9 +191,6 @@ function scrub(result) {
   return { ...result, detail: redact(result.detail) };
 }
 
-// Durable admission of one input, 200 in milliseconds. `id` is client-chosen and
-// idempotent, so a retried send returns the original admission instead of
-// running the prompt hooks twice. The target acts on it at its next step.
 function prompt(sessionID, opts) {
   const body = { text: opts.text, delivery: opts.delivery || 'steer' };
   if (opts.id) body.id = opts.id;
@@ -243,11 +198,6 @@ function prompt(sessionID, opts) {
   return request('POST', '/api/session/' + encodeURIComponent(sessionID) + '/prompt', { body, signal: opts.signal });
 }
 
-// The stealth lane: synthetic session input. It reaches the target's model as
-// injected input, schedules execution, and is filed in its inbox as type
-// `synthetic` — never as a user turn in its TUI. `resume` is deliberately absent
-// here: the host schedules by default, and only a caller that must admit without
-// waking a session passes resume:false.
 function synthetic(sessionID, opts) {
   const o = opts || {};
   const body = { text: o.text, delivery: o.delivery || 'steer' };
@@ -258,9 +208,6 @@ function synthetic(sessionID, opts) {
   return request('POST', '/api/session/' + encodeURIComponent(sessionID) + '/synthetic', { body, signal: o.signal });
 }
 
-// One page of messages: `{data, cursor:{previous,next}}`. Newest first unless the
-// caller asks `order=asc`. A cursor is passed through verbatim, never built, and
-// never travels with `order` (the server 400s that pair).
 function messages(sessionID, opts) {
   const o = opts || {};
   const q = { limit: o.limit };
@@ -270,14 +217,11 @@ function messages(sessionID, opts) {
   return request('GET', '/api/session/' + encodeURIComponent(sessionID) + '/message', { query: q, signal: o.signal });
 }
 
-// Title -> id resolution. The host ignores `?title=`; `search` is the key that
-// actually matches a title substring.
 function searchSessions(text, opts) {
   const o = opts || {};
   return request('GET', '/api/session', { query: { search: text, limit: o.limit, cursor: o.cursor }, signal: o.signal });
 }
 
-// One session by id; a 404 is a truthful session_not_found.
 function session(sessionID, opts) {
   return request('GET', '/api/session/' + encodeURIComponent(sessionID), { signal: (opts || {}).signal });
 }
@@ -286,10 +230,6 @@ function createSession(body, opts) {
   return request('POST', '/api/session', { body: body || {}, signal: (opts || {}).signal });
 }
 
-// The seam keeps the argv dialect its callers already speak — the same strings
-// the CLI child used to receive — and answers the same `{ok, json}` shape, so
-// every call site and the offline suite are unchanged while the wire underneath
-// is HTTP. Only the verbs this package still calls are understood.
 function param(args, name) {
   const hit = args.find((a) => typeof a === 'string' && a.startsWith(name + '='));
   return hit === undefined ? undefined : hit.slice(name.length + 1);

@@ -5,8 +5,6 @@ import { DEFAULT_CONFIG, resolveConfig } from "../src/tui/config.js";
 import { parseJsonc } from "../src/tui/file-config.js";
 import { sidebarLines } from "../src/tui/presentation.js";
 
-// The additive promise, enforced rather than promised: a config that worked
-// before these slices still loads with no issues and draws the same bytes.
 describe("additive configuration", () => {
   test("a pre-change config loads and renders identically", async () => {
     const text = await readFile(join(import.meta.dir, "pre-change-config.jsonc"), "utf8");
@@ -48,7 +46,6 @@ describe("additive configuration", () => {
 
   test("an old name and its new key together render once and report the duplicate", () => {
     const { config, issues } = resolveConfig({ sidebar: { rows: ["cost", "spend", "total", "lifetime"] } });
-    // The first spelling wins, so an old config keeps its old label.
     expect(config.sidebar.rows).toEqual(["cost", "total"]);
     expect(issues.filter((issue) => issue.includes("duplicates"))).toHaveLength(2);
     const lines = sidebarLines(config, { cost: 0.5, tree: { cost: 1, count: 1 } });

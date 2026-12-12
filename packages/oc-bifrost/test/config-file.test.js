@@ -14,11 +14,6 @@ import {
   resolveBifrostOptions,
 } from "../dist/config-file.js"
 
-/**
- * Config-file fallback: a git spec cannot carry `options`, so
- * `oc-bifrost.jsonc` in the OpenCode config dir supplies them instead.
- * Precedence is defaults < config file < `context.options`, key by key.
- */
 
 process.env.OC_BIFROST_REPORT = "off"
 
@@ -26,7 +21,6 @@ function tempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "bifrost-config-file-"))
 }
 
-/** Minimal V2 context that records every registration. Mirrors multi-plugin.test.js. */
 function fakeContext() {
   const registered = new Map()
   const record = (key, callback) => {
@@ -76,11 +70,6 @@ function withEnv(name, value) {
   }
 }
 
-/**
- * Fixture is `.mjs`, not `.ts`: this suite runs under plain Node
- * (`node --test`), which will not import TypeScript. The option-resolution
- * path under test is era-agnostic, so the extension is not load-bearing.
- */
 function writeFixture(dir, name, tag) {
   const file = path.join(dir, name)
   fs.writeFileSync(
@@ -140,7 +129,6 @@ test("config-file: the reader parses JSONC and never throws", () => {
     const scalar = path.join(dir, "scalar.jsonc")
     fs.writeFileSync(scalar, `"just a string"`)
     assert.deepEqual(readBifrostFileConfig(scalar), {})
-    // A non-array plugins value is dropped, never trusted into the mount loop.
     const wrong = path.join(dir, "wrong.jsonc")
     fs.writeFileSync(wrong, JSON.stringify({ plugins: "preset:rtk", strict: true }))
     assert.deepEqual(readBifrostFileConfig(wrong), { strict: true })
@@ -151,21 +139,16 @@ test("config-file: the reader parses JSONC and never throws", () => {
 
 test("config-file: precedence is defaults < file < options, key by key", () => {
   const file = { plugins: ["preset:rtk"], strict: true, verbose: false }
-  // An empty options object takes everything from the file.
   assert.deepEqual(resolveBifrostOptions({}, file), file)
   assert.deepEqual(resolveBifrostOptions(undefined, file), file)
-  // options.plugins overrides the file's list wholesale (no merging).
   assert.deepEqual(resolveBifrostOptions({ plugins: ["preset:other"] }, file).plugins, [
     "preset:other",
   ])
-  // An empty plugins array is "not supplied" - the file still wins.
   assert.deepEqual(resolveBifrostOptions({ plugins: [] }, file).plugins, ["preset:rtk"])
-  // Scalars merge key by key: an explicit option wins, the file fills the rest.
   const merged = resolveBifrostOptions({ strict: false }, file)
   assert.equal(merged.strict, false)
   assert.equal(merged.verbose, false)
   assert.deepEqual(merged.plugins, ["preset:rtk"])
-  // No file and no options is the old no-op shape.
   assert.deepEqual(resolveBifrostOptions({}, {}), {})
   assert.deepEqual(resolveBifrostOptions(undefined, undefined), {})
 })

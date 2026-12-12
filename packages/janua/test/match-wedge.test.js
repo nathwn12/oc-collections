@@ -8,9 +8,6 @@ const NODE = process.execPath;
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SESSIONS_URL = new URL('../lib/sessions.js', import.meta.url).href;
 
-// A child owns the wedged run and answers plain HTTP on a known port. The
-// parent measures that answer while the child's run is in flight, so a blocked
-// event loop is visible as a timed-out request rather than a stuck assertion.
 const WEDGE_CHILD = `
 import { createServer } from 'node:http';
 import { SessionManager } from ${JSON.stringify(SESSIONS_URL)};
@@ -42,7 +39,6 @@ test('a catastrophic match leaves concurrent RPC answering within 1s', async (t)
     child.once('exit', (code) => { clearTimeout(timer); reject(new Error(`child exited ${code}: ${stderr}`)); });
   });
 
-  // Let the run reach its matcher before asking the child for an answer.
   await new Promise((resolve) => setTimeout(resolve, 600));
   const started = Date.now();
   let answered = false;
@@ -80,8 +76,6 @@ test('run detects a match spanning two output slices', async (t) => {
   const manager = new SessionManager();
   t.after(() => manager.killAll());
 
-  // Two writes 500ms apart land in different 250ms slices. The second slice
-  // carries only "Y>", so the first slice's tail must be kept for this match.
   const result = await manager.run({
     command: NODE,
     args: [

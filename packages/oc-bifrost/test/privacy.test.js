@@ -4,30 +4,17 @@ import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
-/**
- * Privacy guard.
- *
- * This repository is public, and its docs are shipped inside the npm tarball.
- * A machine-specific path or a real username baked into an example is a leak the
- * moment it is published — and it is easy to add by accident while writing up a
- * proof, because that is exactly where real paths come from.
- *
- * So the rule is enforced rather than remembered. Examples must use a
- * placeholder (`C:\Users\you\...`), never a real profile.
- */
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 const SELF = fileURLToPath(import.meta.url)
 
-/** A real user profile / home directory, or a personal working root. */
 const FORBIDDEN = [
-  /C:[\\/]Users[\\/](?!you\b)/i, // C:\Users\<someone real>
-  /\/home\/(?!you\b)[A-Za-z]/, // /home/<someone real>
-  /\/Users\/(?!you\b)[A-Za-z]/, // /Users/<someone real> (macOS)
-  /Q:[\\/]PROJECTS/i, // a personal project root
+  /C:[\\/]Users[\\/](?!you\b)/i,
+  /\/home\/(?!you\b)[A-Za-z]/,
+  /\/Users\/(?!you\b)[A-Za-z]/,
+  /Q:[\\/]PROJECTS/i,
 ]
 
-// gitignored SDD scratch (ledger/briefs/reports) - never shipped, like .vscode
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", ".vscode", ".superpowers"])
 const SKIP_FILES = new Set(["package-lock.json"])
 const TEXT = new Set([".md", ".json", ".jsonc", ".ts", ".js", ".mjs", ".cjs", ".yml", ".yaml", ".txt"])
@@ -43,7 +30,7 @@ function* walk(dir) {
     if (SKIP_FILES.has(entry.name)) continue
     if (!TEXT.has(path.extname(entry.name))) continue
     const full = path.join(dir, entry.name)
-    if (full === SELF) continue // this file names the patterns on purpose
+    if (full === SELF) continue
     yield full
   }
 }

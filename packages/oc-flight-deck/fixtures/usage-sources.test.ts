@@ -2,13 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { statLine } from "../src/tui/rows.js";
 import { createSessionReads } from "../src/tui/session-reads.js";
 
-//   cost  - the CURRENT model's spend: recorded step costs for that model, with
-//           the host's fork guard applied. The TUI surface has no paging, so the
-//           history on hand is a window and the figure is a floor.
-//   total - the host's family roll-up, resolved from the session's ROOT
-//           (`cost()` answers a family only for a root). Persisted, so exact.
-//
-// The five probes below are the verifier's, numbered as they raised them.
 
 type Message = Record<string, unknown>;
 
@@ -58,8 +51,6 @@ function step(id: string, model: string, cost: number, created = 1_000, input = 
 
 describe("probe 1: gapped history is not exact", () => {
   test("an omitted intermediate charge leaves a floor, not an exact figure", () => {
-    // History starts at the session's creation and the tail is present, but the
-    // charge at 1.5s is gone: the window looks anchored and is not complete.
     const record = { cost: 3, model: { id: "paid-a", providerID: "prov" }, time: { created: 1_000 } };
     const messages = { root: [step("m1", "paid-a", 1, 1_000), step("m3", "paid-a", 1, 3_000)] };
     const reads = createSessionReads(stub({ root: record }, { root: ["root"] }, messages, { hostCost: () => 3 }));
@@ -73,8 +64,6 @@ describe("probe 1: gapped history is not exact", () => {
 
 describe("probe 2: resumed session, empty message list", () => {
   test("total is the root roll-up, not 0", () => {
-    // The resumed record reports 0 (the provider reported nothing); the host's
-    // roll-up still knows the family's 4.
     const record = { cost: 0, model: { id: "paid-a", providerID: "prov" }, time: { created: 0 } };
     const reads = createSessionReads(stub({ root: record }, { root: ["root"] }, {}, { hostCost: () => 4 }));
     expect(reads.treeTotals("root")).toMatchObject({ cost: 4, kind: "exact" });
@@ -84,7 +73,6 @@ describe("probe 2: resumed session, empty message list", () => {
 describe("probe 3: fork guard", () => {
   test("inherited 3 is excluded, so a fork that spent 1 reports 1", () => {
     const record = { cost: 1, model: { id: "paid-a", providerID: "prov" }, time: { created: 2_000 } };
-    // A copied step from before the fork existed, then the fork's own step.
     const messages = { root: [step("old", "paid-a", 3, 1_000), step("new", "paid-a", 1, 3_000)] };
     const reads = createSessionReads(stub({ root: record }, { root: ["root"] }, messages, { hostCost: () => 1 }));
     expect(reads.sessionCost("root", record)).toEqual({ cost: 1, kind: "bounded" });
@@ -106,7 +94,6 @@ describe("probe 4: child-only pricing", () => {
     );
     const tree = reads.treeTotals("root");
     expect(tree?.kind).toBe("estimated");
-    // 1M input at $3/M plus the step's single output token at $15/M.
     expect(tree?.cost).toBeCloseTo(3.000015, 6);
     expect(statLine("total", { tree })).toBe("total     $3.00 · 1 subagent");
   });
@@ -122,8 +109,6 @@ describe("probe 5: no cost accessor", () => {
 
 describe("the total decision table", () => {
   test("row 1: rolled > 0, complete, rolled >= visible -> rolled exact", () => {
-    // Root aggregate 4 with a step showing 3: the host's figure covers what is
-    // visible, and the family is complete.
     const record = { cost: 4, time: { created: 1_000 }, tokens: { input: 5 } };
     const messages = { root: [step("m1", "unknown", 3, 2_000)] };
     const reads = createSessionReads(
@@ -133,8 +118,6 @@ describe("the total decision table", () => {
   });
 
   test("row 2: rolled > 0, incomplete or rolled < visible -> rolled bounded", () => {
-    // (a) the aggregate was corrected 4 -> 1 while a stale charge of 4 is still
-    // on the message list: the host's 1 is the figure, never the larger charge.
     const stale = { cost: 1, time: { created: 1_000 } };
     const staleReads = createSessionReads(
       stub({ root: stale }, { root: ["root"] }, { root: [step("m1", "unknown", 4, 2_000)] }, {
@@ -144,8 +127,6 @@ describe("the total decision table", () => {
     );
     expect(staleReads.treeTotals("root")).toMatchObject({ cost: 1, kind: "bounded" });
 
-    // (b) a listed child with no record: complete is false, so the roll-up is a
-    // floor at its own value - never promoted to exact.
     const missing = createSessionReads(
       stub({ root: { cost: 4 } }, { root: ["root", "child"] }, {}, { hostCost: () => 4 }),
     );
@@ -153,8 +134,6 @@ describe("the total decision table", () => {
   });
 
   test("row 3: rolled == 0, visible > 0 -> visible bounded", () => {
-    // No catalog entry, so nothing can be priced: the recorded charges are the
-    // only evidence, and they contradict a roll-up of zero.
     const record = { cost: 0, model: { id: "unknown", providerID: "prov" }, time: { created: 1_000 } };
     const messages = { root: [step("m1", "unknown", 1, 2_000), step("m2", "unknown", 1, 3_000)] };
     const reads = createSessionReads(
@@ -175,8 +154,6 @@ describe("the total decision table", () => {
   });
 
   test("row 5: rolled == 0, visible == 0, incomplete -> 0 bounded", () => {
-    // A listed child with no record and nothing priced: the rail must not claim
-    // an established zero for a family it cannot see.
     const reads = createSessionReads(
       stub({ root: { cost: 0 } }, { root: ["root", "child"] }, {}, { hostCost: () => 0, catalog: [] }),
     );

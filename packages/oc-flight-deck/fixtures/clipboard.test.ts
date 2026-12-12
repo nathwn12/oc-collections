@@ -2,20 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { copyFeedback, copyToClipboard, type CopyResult } from "../src/tui/clipboard.js";
 import type { createHostClipboard as createHostClipboardType } from "../src/tui/host-clipboard.js";
 
-// The copy path has two transports and a copy counts only when it is verified:
-//
-//   1. the real host clipboard write, whose `written` status is the only thing
-//      that may be reported to the user as a success; and
-//   2. the OSC52 dispatch through the renderer, which is verified by reading
-//      the OS clipboard back through the same host service: an exact match is
-//      a confirmed copy (`osc52-confirmed`), anything else stays advisory.
-//
-// These pin the properties that make the path honest and safe: success is
-// claimed only for a verified copy, an unconfirmed OSC52 dispatch is never
-// dressed up as one, and a backend that fails or is absent degrades to a
-// definite non-success rather than throwing out of the caller's mouse handler.
 
-/** A host clipboard factory whose write resolves to `status`. */
 function hostReturning(status: string) {
   const writes: string[] = [];
   return {
@@ -29,11 +16,6 @@ function hostReturning(status: string) {
   };
 }
 
-/**
- * A host clipboard factory whose write resolves to `writeStatus` and whose
- * read returns `clipboardText` — or throws, or reports empty, so the read-back
- * polling can be pinned without a real clipboard.
- */
 function hostWithReadBack(writeStatus: string, clipboardText: string | undefined | Error) {
   const writes: string[] = [];
   const reads: number[] = [];
@@ -58,7 +40,6 @@ function hostWithReadBack(writeStatus: string, clipboardText: string | undefined
   };
 }
 
-/** A host clipboard factory whose write rejects. */
 function hostRejecting(error: Error) {
   return () => ({
     writeText: async (): Promise<{ status: string }> => {
@@ -67,14 +48,12 @@ function hostRejecting(error: Error) {
   });
 }
 
-/** A host clipboard factory that throws synchronously on construction. */
 function hostThrowingOnCreate(error: Error) {
   return (): never => {
     throw error;
   };
 }
 
-/** A renderer that records what it was asked to dispatch, like a supported host. */
 function recordingRenderer() {
   const writes: string[] = [];
   return {
@@ -89,10 +68,8 @@ function recordingRenderer() {
   };
 }
 
-/** A host that never writes, so the OSC52 fallback is what an assertion tests. */
 const unsupportedHost = () => ({ writeText: async () => ({ status: "unsupported" }) });
 
-/** A host factory that throws: there is no host service at all. */
 const noHost = (): { writeText: (text: string) => Promise<{ status: string }> } => {
   throw new Error("no host clipboard");
 };
@@ -106,14 +83,10 @@ describe("the session-id copy path", () => {
     const result = await copyToClipboard(renderer, id, createHost);
     expect(result).toEqual({ verified: true, outcome: "written" });
     expect(writes).toEqual([id]);
-    // The verified path carried it: the OSC52 fallback was never reached.
     expect(osc52).toEqual([]);
   });
 
   test("a host write failure plus a confirmed OSC52 dispatch is a verified copy", async () => {
-    // The host write reports anything but `written`, the renderer dispatches
-    // OSC52, and the OS clipboard reads back the exact text: the dispatch
-    // demonstrably landed, whatever the terminal claims.
     const { createHost, writes } = hostWithReadBack("unsupported", id);
     const { renderer, writes: osc52 } = recordingRenderer();
     const result = await copyToClipboard(renderer, id, createHost);
@@ -144,8 +117,6 @@ describe("the session-id copy path", () => {
   });
 
   test("no host read surface means no verification, never a throw", async () => {
-    // A host with writes only (like the render-test fake): the dispatch is
-    // issued but cannot be confirmed, so it stays advisory.
     const { createHost } = hostReturning("unsupported");
     const { renderer, writes } = recordingRenderer();
     const result = await copyToClipboard(renderer, id, createHost);
@@ -158,7 +129,6 @@ describe("the session-id copy path", () => {
     const result = await copyToClipboard(renderer, id, unsupportedHost);
     expect(result.verified).toBe(false);
     expect(result.outcome).toBe("osc52-dispatched");
-    // The dispatch did happen, but that is not a success and must not be one.
     expect(writes).toEqual([id]);
   });
 
@@ -184,8 +154,6 @@ describe("the session-id copy path", () => {
   });
 
   test("a host factory that throws synchronously degrades to no-backend, never a throw", async () => {
-    // The service cannot even be constructed, so with no OSC52 renderer either
-    // there is no transport at all. The point is that the throw never escapes.
     const result = await copyToClipboard(undefined, id, hostThrowingOnCreate(new Error("boom")));
     expect(result.verified).toBe(false);
     expect(result.outcome).toBe("no-backend");
@@ -218,27 +186,9 @@ describe("the session-id copy path", () => {
   });
 
   test("the production default has a stable singleton shape, never called here", async () => {
-    // Shape only: constructing the service performs no clipboard I/O, and
-    // neither `writeText` nor `read` is ever invoked in this suite.
-    //
-    // The `?unmocked` query is load-order armor, not decoration:
-    // `render.test.ts` registers a process-wide `mock.module` for the plain
-    // specifier (a write-only fake with no `read`, fresh object per call),
-    // and `bun test` resolves the plain specifier to that mock whenever the
-    // render file loads first — filesystem-dependent, so green on some
-    // machines and red on others. The query string bypasses the mock
-    // registry and always loads the real production module (a fresh instance
-    // with its own singleton cache, so the identity check below still pins
-    // the singleton contract). The static `import type` below is erased at
-    // runtime (so it never touches the mock registry) and exists only to
-    // keep this assertion typed: tsc cannot resolve a query-suffixed
-    // specifier, so the runtime specifier is threaded through a `string`.
     const unmockedSpecifier: string = "../src/tui/host-clipboard.js?unmocked";
     const { createHostClipboard }: { createHostClipboard: typeof createHostClipboardType } =
       await import(unmockedSpecifier);
-    // The singleton is stable and construction never throws: the documented
-    // headless degradation (no OS clipboard backend to construct) is a
-    // stable `undefined`, never a throw.
     const first = createHostClipboard();
     expect(createHostClipboard()).toBe(first);
     if (first === undefined) return;
@@ -247,8 +197,6 @@ describe("the session-id copy path", () => {
   });
 
   test("a missing host service degrades to a non-success without a real backend", async () => {
-    // Injected factory returning `undefined`: no real backend is touched, and
-    // the OSC52 dispatch stays advisory, never a verified copy.
     const { renderer, writes } = recordingRenderer();
     const result = await copyToClipboard(renderer, id, () => undefined);
     expect(result).toEqual({ verified: false, outcome: "osc52-dispatched" });
@@ -256,9 +204,6 @@ describe("the session-id copy path", () => {
   });
 });
 
-// The click's confirmation is derived from the result, never assumed. These pin
-// that a verified write is reported as a success - naming the full id - and
-// that every other outcome is a distinct, honest non-success.
 describe("the copy confirmation", () => {
   const id = "ses_f07dc9b3bffeVWC5RUrFGCbyo0";
   const errorOutcomes = ["unsupported", "cancelled", "timed-out", "failed", "no-backend"] as const;
@@ -268,7 +213,6 @@ describe("the copy confirmation", () => {
     expect(fb.ok).toBe(true);
     expect(fb.variant).toBe("success");
     expect(fb.message).toContain(id);
-    // A confirmed OSC52 dispatch is verified too, so it succeeds the same way.
     const confirmed = copyFeedback({ verified: true, outcome: "osc52-confirmed" }, id);
     expect(confirmed.ok).toBe(true);
     expect(confirmed.variant).toBe("success");
@@ -282,10 +226,8 @@ describe("the copy confirmation", () => {
       const fb = copyFeedback({ verified: false, outcome } satisfies CopyResult, id);
       expect(fb.ok).toBe(false);
       expect(fb.variant).toBe("error");
-      // No non-success may carry the success wording or name the id as copied.
       expect(fb.message).not.toBe(success.message);
       expect(fb.message).not.toContain(id);
-      // Every outcome reads differently: a user can tell them apart.
       expect(seen.has(fb.message)).toBe(false);
       seen.add(fb.message);
     }
@@ -295,13 +237,8 @@ describe("the copy confirmation", () => {
     const fb = copyFeedback({ verified: false, outcome: "osc52-dispatched" }, id);
     expect(fb.ok).toBe(false);
     expect(fb.variant).toBe("warning");
-    // Truthful wording: sent, but unconfirmable - and never naming the id.
     expect(fb.message).not.toContain(id);
     expect(fb.message).not.toBe(copyFeedback({ verified: true, outcome: "written" }, id).message);
-    // End to end with a write-only host (no read surface): the dispatch is
-    // issued but cannot be confirmed, so it still never reports a verified
-    // copy. The production default is intentionally not asserted here - this
-    // machine's real clipboard may confirm the copy.
     const { renderer } = recordingRenderer();
     const result = await copyToClipboard(renderer, id, unsupportedHost);
     expect(result).toEqual({ verified: false, outcome: "osc52-dispatched" });

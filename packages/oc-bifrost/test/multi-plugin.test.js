@@ -7,39 +7,13 @@ import { pathToFileURL } from "node:url"
 import bifrost, { githubCacheRoot } from "../dist/index.js"
 import { githubCacheId, githubCacheLayoutRoot, sha256Hex } from "../dist/github.js"
 
-/**
- * These tests run the real mount loop, so the durable report sink is live inside
- * them. With no override every `npm run check` would append its mounts to the
- * operator's real user cache (`~/.cache/opencode/oc-bifrost/report.log`). Nothing
- * here asserts sink behaviour — that is `sink.test.js`, with its own paths — so
- * the sink is off for this file.
- */
 process.env.OC_BIFROST_REPORT = "off"
 
-/**
- * Isolate the HOST config root for the whole file, for the same reason as the
- * sink above. `setup()` reads the global config root twice - `scanStrandedV1`
- * for stranded V1 plugin files, and `readBifrostFileConfig` for
- * `oc-bifrost.jsonc` - each resolved from `$XDG_CONFIG_HOME`, falling back to
- * `~/.config/opencode` (`src/scan.ts:93`, `src/config-file.ts:45`). On a real
- * host that is the operator's own config: a stranded `plugins/*.ts` there is a
- * `bridge.warn` from `setup()` before any mount, so a test asserting its own
- * wiring silence goes red over state it never touched. The empty fixture has no
- * `opencode/` subtree - no plugins to flag, no file config to merge. The cache
- * root stays per-test (`withXdgCacheHome`), because each test builds its own
- * github snapshot under it.
- */
 const HOST_CONFIG_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "bifrost-multi-config-"))
 process.env.XDG_CONFIG_HOME = HOST_CONFIG_ROOT
 test.after(() => fs.rmSync(HOST_CONFIG_ROOT, { recursive: true, force: true }))
 
-/**
- * The bridge's headline claim is that it scales to N plugins with one writer per
- * artifact and no collision. Until now every test mounted exactly one plugin, so
- * that claim was structural but unexecuted. These tests run the real mount loop.
- */
 
-/** Minimal V2 context that records every registration. Mirrors hooks.test.js. */
 function fakeContext() {
   const registered = new Map()
   const record = (key, callback) => {
@@ -69,11 +43,6 @@ function fakeContext() {
   return { ctx, registered, fire }
 }
 
-/**
- * Fixtures are `.mjs`, not `.ts`: this suite runs under plain Node
- * (`node --test`), which will not import TypeScript. The mount loop under test
- * is era-agnostic, so the extension is not load-bearing.
- */
 function writeFixture(dir, name, exportName) {
   const file = path.join(dir, name)
   fs.writeFileSync(
@@ -122,12 +91,9 @@ test("multi-plugin: N plugins mount, each with its OWN options, in declaration o
   const event = shellEvent("git status")
   await fire("tool:execute.before", event)
 
-  // Declaration order, and each plugin saw ITS OWN options: A runs first, then B
-  // sees A's mutation. Composition is a documented property, not an accident.
   assert.equal(event.input.command, "B:A:git status")
 
   await cleanup()
-  // Cleanups run in reverse so teardown mirrors setup.
   assert.deepEqual(globalThis.__bifrostDisposed, ["B", "A"])
 
   fs.rmSync(dir, { recursive: true, force: true })
@@ -166,17 +132,11 @@ test("multi-plugin: options are not shared between entries", async () => {
   const event = shellEvent("x")
   await fire("tool:execute.before", event)
 
-  // If options leaked across entries both would apply the same tag.
   assert.equal(event.input.command, "B:A:x")
 
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
-/**
- * A helper-only fixture: a single function export with a non-plugin name, so
- * discovery mounts it as V1 by shape. The mounting itself is unchanged - the
- * factory still runs - but the silence is removed with a loud row.
- */
 function writeHelperOnlyFixture(dir, name) {
   const file = path.join(dir, name)
   fs.writeFileSync(file, [`export const formatTitle = async (input) => String(input).toUpperCase()`, ``].join("\n"))
@@ -207,10 +167,6 @@ test("discover: a helper-only module still mounts as V1 but warns loudly naming 
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
-/**
- * A native V2 fixture: default-exported `{ id, setup }`, which the mount loop
- * invokes directly. The setup records the context options it received.
- */
 function writeV2Fixture(dir, name, id) {
   const file = path.join(dir, name)
   fs.writeFileSync(
@@ -237,9 +193,6 @@ test("multi-plugin: V2 setup receives its own entry options, not the host contex
 
   const cleanup = await bifrost.setup(ctx)
 
-  // Mirrors the host (packages/core/src/plugin/module.ts:149): each plugin sees
-  // its own operation options, defaulting to {}. The host context - carrying
-  // oc-bifrost's own `plugins` list - must never leak through.
   assert.deepEqual(globalThis.__bifrostV2Options, [{ tag: "V1" }, {}])
   assert.ok(
     !("plugins" in globalThis.__bifrostV2Options[0]),
@@ -250,13 +203,7 @@ test("multi-plugin: V2 setup receives its own entry options, not the host contex
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
-/* ---- options/env plumbing: wireTui (opt-in TUI wiring on mounted github: snapshots) ---- */
 
-/**
- * A warm, hash-verified `github:` snapshot cache entry under `cacheRoot` -
- * zero network, exactly what a first-fetched-and-cached plugin looks like.
- * The entry file is a `.mjs` V1 factory (plain Node cannot import `.ts`).
- */
 function writeWarmGithubSnapshot(cacheRoot, spec, { entryName = "plugin.mjs", entryContent, manifest, tuiEntry } = {}) {
   const cacheDir = path.join(githubCacheLayoutRoot(cacheRoot), githubCacheId(spec))
   const treeDir = path.join(cacheDir, "tree")
@@ -303,7 +250,6 @@ const WIDGET_ENTRY = [
   "})",
 ].join("\n")
 
-/** Redirect XDG_CACHE_HOME (the github cache + host-store roots) into `root` for `fn`. */
 async function withXdgCacheHome(root, fn) {
   const saved = process.env.XDG_CACHE_HOME
   process.env.XDG_CACHE_HOME = path.join(root, "xdg")
@@ -319,12 +265,8 @@ test("wireTui: true wires a mounted github: snapshot into the caller-provided cl
   try {
     await withXdgCacheHome(root, async () => {
       const spec = { owner: "acme", repo: "widget" }
-      // The mount loop resolves against `githubCacheRoot()` (XDG-redirected
-      // here), so the warm cache must sit exactly there.
       const { treeDir } = writeWarmGithubSnapshot(githubCacheRoot(), spec, {
         entryContent: WIDGET_ENTRY,
-        // Zero declared deps: no provision rows, clean mount. It DOES carry a
-        // tui export, so the wrapper target is determinable.
         manifest: {
           name: "widget",
           version: "1.0.0",
@@ -339,7 +281,6 @@ test("wireTui: true wires a mounted github: snapshot into the caller-provided cl
 
       const cleanup = await bifrost.setup(ctx)
 
-      // The plugin itself mounts AND the TUI wiring happens after that mount.
       const event = shellEvent("git status")
       await fire("tool:execute.before", event)
       assert.equal(event.input.command, "widget:git status", "the github: plugin must mount")
@@ -397,7 +338,6 @@ test("wireTui: OC_BIFROST_WIRE_TUI=1 opts in when the option is omitted; an expl
   process.env.OC_BIFROST_WIRE_TUI = "1"
   try {
     await withXdgCacheHome(root, async () => {
-      // Run 1 - env only (no wireTui option): the env var opts in.
       const spec = { owner: "acme", repo: "widget" }
       const one = writeWarmGithubSnapshot(githubCacheRoot(), spec, {
         entryContent: WIDGET_ENTRY,
@@ -415,8 +355,6 @@ test("wireTui: OC_BIFROST_WIRE_TUI=1 opts in when the option is omitted; an expl
       )
       assert.ok(fs.existsSync(path.join(one.treeDir, "tui.tsx")))
 
-      // Run 2 - explicit false beats env true (a distinct spec keeps the two
-      // runs' warm caches from sharing a cache entry under the same root).
       const specTwo = { owner: "acme", repo: "gadget" }
       const two = writeWarmGithubSnapshot(githubCacheRoot(), specTwo, {
         entryContent: WIDGET_ENTRY,
@@ -438,21 +376,11 @@ test("wireTui: OC_BIFROST_WIRE_TUI=1 opts in when the option is omitted; an expl
 })
 
 
-/**
- * The live flight-deck failure mode, in miniature: provisioning REFUSES a
- * declared peer (no host-store hit, npm off), and the tree's entry imports
- * that very peer - so the import fails before the mount note that would have
- * carried the rows is ever rendered. The rows are the diagnosis, so losing
- * them with the failure is losing the only explanation the operator gets.
- */
 test("provision: a refused dep's rows survive an entry-import failure (never swallowed)", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "bifrost-multi-provision-fail-"))
   try {
     await withXdgCacheHome(root, async () => {
       const spec = { owner: "acme", repo: "thirsty" }
-      // `@acme/absent-peer` exists in no host store (the redirected XDG host
-      // store root is empty), and "host" mode has no npm fallback: the refusal
-      // is a real outcome. The entry then imports it and cannot resolve it.
       writeWarmGithubSnapshot(githubCacheRoot(), spec, {
         entryContent: 'import "@acme/absent-peer"\nexport default {}\n',
         manifest: { name: "thirsty", version: "1.0.0", dependencies: { "@acme/absent-peer": "^1.0.0" } },
@@ -464,7 +392,6 @@ test("provision: a refused dep's rows survive an entry-import failure (never swa
       const savedWarn = console.warn
       console.warn = (line) => warned.push(String(line))
       try {
-        // No `strict`: a failed import is a warned branch, never a rejection.
         await bifrost.setup(ctx)
       } finally {
         console.warn = savedWarn
@@ -489,9 +416,6 @@ test("wireTui: a tree with no TUI entry is a clean skip row and cli.json is neve
       const spec = { owner: "acme", repo: "plain" }
       const { treeDir } = writeWarmGithubSnapshot(githubCacheRoot(), spec, {
         entryContent: WIDGET_ENTRY,
-        // No ./tui export, no `tui` field, no src/tui/index.tsx: a V1 plugin
-        // with no TUI at all (the live rtk/superpowers/ascii shape). That is a
-        // SKIP, not a refusal - a refusal would warn on every reconciliation.
         manifest: { name: "plain", version: "1.0.0" },
       })
       const cli = path.join(root, "cli.json")
@@ -510,8 +434,6 @@ test("wireTui: a tree with no TUI entry is a clean skip row and cli.json is neve
         const cleanup = await bifrost.setup(ctx)
         const event = shellEvent("ls")
         await fire("tool:execute.before", event)
-        // The fixture's entry uses the WIDGET_ENTRY prefix even though the repo
-        // is named `plain` - the mount behaviour is what is under test here.
         assert.equal(event.input.command, "widget:ls", "the plugin must mount as usual")
         await cleanup()
       } finally {
@@ -521,8 +443,6 @@ test("wireTui: a tree with no TUI entry is a clean skip row and cli.json is neve
 
       assert.equal(fs.existsSync(path.join(treeDir, "tui.tsx")), false, "a skip must write no wrapper")
       assert.equal(fs.readFileSync(cli, "utf8"), before, "a skip must leave cli.json untouched")
-      // Console lines are structured JSON: decode `detail` before matching, so
-      // platform path separators compare unescaped.
       const report = logged
         .map((line) => {
           try {
@@ -536,12 +456,6 @@ test("wireTui: a tree with no TUI entry is a clean skip row and cli.json is neve
         report.includes("no TUI entry found") && report.includes(treeDir),
         `the skip must be one informational row naming the tree, got:\n${report}`,
       )
-      // The plugin's OWN load-time compat refusals (`client.tui.*`,
-      // `client.session.children` - context.ts states them at load, before any
-      // wiring runs) are not about the wire step, and neither is the `serverUrl`
-      // placeholder notice every V1 mount states at load. Everything the wiring
-      // could say here would name the tree, the wrapper, or cli.json: none of
-      // that may appear, because a skip opens cli.json and writes nothing.
       const wiringWarnings = warned.filter(
         (line) => !/client\.(tui|session)/i.test(line) && !/serverUrl is a placeholder/i.test(line),
       )
@@ -563,12 +477,9 @@ test("wireTui: a wire refusal is a loud row and never aborts the mounted plugin"
       const spec = { owner: "acme", repo: "widget" }
       writeWarmGithubSnapshot(githubCacheRoot(), spec, {
         entryContent: WIDGET_ENTRY,
-        // A determinable TUI entry, so the wire step REACHES cli.json (a tree
-        // with none would skip cleanly and never touch it).
         manifest: { name: "widget", version: "1.0.0", exports: { "./tui": "./src/tui/index.tsx" } },
         tuiEntry: "src/tui/index.tsx",
       })
-      // Not a balanced JSONC object: wireTui refuses loudly (never guess-writes).
       const cli = path.join(root, "cli.json")
       fs.writeFileSync(cli, "[1, 2]\n")
       const { ctx, fire } = fakeContext()
@@ -578,7 +489,7 @@ test("wireTui: a wire refusal is a loud row and never aborts the mounted plugin"
       const savedWarn = console.warn
       console.warn = (line) => warned.push(String(line))
       try {
-        const cleanup = await bifrost.setup(ctx) // must resolve: the mount already happened
+        const cleanup = await bifrost.setup(ctx)
         const event = shellEvent("ls")
         await fire("tool:execute.before", event)
         assert.equal(event.input.command, "widget:ls", "the plugin must stay mounted after a wire refusal")
@@ -589,7 +500,6 @@ test("wireTui: a wire refusal is a loud row and never aborts the mounted plugin"
             try {
               detail = JSON.parse(line).detail ?? line
             } catch {
-              // Raw line: compare as-is.
             }
             return detail.includes(cli) && detail.includes("[oc-bifrost")
           }),

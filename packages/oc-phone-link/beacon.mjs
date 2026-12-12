@@ -35,9 +35,9 @@ const REQ_WINDOW_MS = 60 * 1000;
 const REQ_MAX = 10;
 const BODY_CAP = 4096;
 const LOG_MAX = 5 * 1024 * 1024;
-const KEY_TTL = 180 * 24 * 60 * 60 * 1000; // idle expiry; weekly use never re-pairs
+const KEY_TTL = 180 * 24 * 60 * 60 * 1000;
 const KEY_ROTATE_AFTER = 45 * 24 * 60 * 60 * 1000;
-const KEY_COOKIE_MAX_AGE = 180 * 24 * 60 * 60; // matches KEY_TTL
+const KEY_COOKIE_MAX_AGE = 180 * 24 * 60 * 60;
 const KEY_PERSIST_MS = 60 * 1000;
 const KEY_CAP = 16;
 const UPSTREAM_TIMEOUT_MS = 5000;
@@ -52,17 +52,17 @@ const UPSTREAM_PROBE_MS = 400;
 const PIN_ITER = 600000;
 const DERIVE_MAX = 2;
 const PASSWORD_NEG_TTL = 30000;
-const reqHits = new Map(); // ip -> [ts...] sliding window
+const reqHits = new Map();
 let now = () => Date.now();
 
-const AUTH_FAIL_MAX = 5; // wrong PINs per source before a lockout
-const AUTH_WINDOW_MS = 5 * 60 * 1000; // window those wrong PINs are counted in
-const AUTH_LOCKOUT_MS = 15 * 60 * 1000; // lockout after the fifth wrong PIN
-const AUTH_GLOBAL_FAIL_MAX = 10; // wrong PINs across all sources before a global lockout
-const AUTH_GLOBAL_WINDOW_MS = 15 * 60 * 1000; // window global wrong PINs are counted in
-const AUTH_GLOBAL_LOCKOUT_MS = 15 * 60 * 1000; // global lockout; never shorter than the per-IP lockout
+const AUTH_FAIL_MAX = 5;
+const AUTH_WINDOW_MS = 5 * 60 * 1000;
+const AUTH_LOCKOUT_MS = 15 * 60 * 1000;
+const AUTH_GLOBAL_FAIL_MAX = 10;
+const AUTH_GLOBAL_WINDOW_MS = 15 * 60 * 1000;
+const AUTH_GLOBAL_LOCKOUT_MS = 15 * 60 * 1000;
 const AUTH_MAP_MAX = 1024;
-const authFails = new Map(); // ip -> { count, first, until }
+const authFails = new Map();
 const authGlobalFails = { count: 0, first: 0, until: 0 };
 
 function resetAuthGlobalFails() {
@@ -130,8 +130,6 @@ function authBlocked(ip) {
   return globalWait;
 }
 
-// Only a wrong PIN counts as a guess. beginGuess is the in-flight lockout gate;
-// noteAuthFail arms the lockout and logs it exactly once per episode.
 function noteAuthFail(ip) {
   const t = now();
   let e = authFails.get(ip);
@@ -169,7 +167,7 @@ const AUTH_INFLIGHT_MAX = 6;
 const AUTH_INFLIGHT_TOTAL = 32;
 const AUTH_BODY_TIMEOUT_MS = 5000;
 let authInFlight = 0;
-const authInFlightByIp = new Map(); // ip -> count
+const authInFlightByIp = new Map();
 
 function authEnter(ip) {
   const n = authInFlightByIp.get(ip) || 0;
@@ -186,7 +184,7 @@ function authLeave(ip) {
   authInFlight = Math.max(0, authInFlight - 1);
 }
 
-const setupRefused = new Map(); // ip -> last log time
+const setupRefused = new Map();
 function logSetupRefused(ip) {
   const t = now();
   if (t - (setupRefused.get(ip) || 0) < 60 * 1000) return;
@@ -240,8 +238,6 @@ const validPinClaim = (c) => !!c && typeof c === "object" &&
 const blankState = () => ({ v: STATE_VERSION, pin: null, pinClaim: null,
   keys: [], owner: randomBytes(16).toString("hex") });
 
-// Only the owner's own networks may claim the first PIN. A mapped IPv4 address
-// is tested as the IPv4 it carries; anything unparseable is refused.
 function isPrivatePeer(value) {
   let ip = String(value === undefined || value === null ? "" : value).trim().toLowerCase();
   const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(ip);
@@ -260,7 +256,7 @@ function isPrivatePeer(value) {
   const head = /^([0-9a-f]{1,4})(?::|$)/.exec(ip);
   if (!head) return false;
   const n = parseInt(head[1], 16);
-  return (n & 0xfe00) === 0xfc00 || (n & 0xffc0) === 0xfe80; // fc00::/7, fe80::/10
+  return (n & 0xfe00) === 0xfc00 || (n & 0xffc0) === 0xfe80;
 }
 state = blankState();
 
@@ -295,9 +291,6 @@ function loadState() {
     return { ok: false, error: "state is not an object" };
   }
 
-  // Any pre-v5 state is discarded wholesale: its PIN may be longer than 4
-  // digits and its key set may mix untagged keys with plaintext legacy tokens.
-  // A fresh, fail-closed state is the only safe migration target.
   if (s.v !== STATE_VERSION) {
     const fresh = blankState();
     log("state migrated: PIN and keys cleared; set a 4-digit PIN on the PC, then pair the phone again");
@@ -310,11 +303,6 @@ function loadState() {
   const pinPresent = s.pin !== undefined && s.pin !== null;
   if (s.pin === undefined) { s.pin = null; changed = true; }
   else if (s.pin !== null && !validPin(s.pin)) return { ok: false, error: "state pin is invalid" };
-  // A v5 PIN record with no `len` was written before the four-digit rule: its
-  // hash belongs to a longer code that /auth now rejects, so the PIN is dead.
-  // Clear only the PIN and its claim. Keys and the owner stay: paired phones
-  // keep working. The marker lets this PIN-less state load again instead of
-  // tripping the "keys have no PIN" guard below.
   if (pinPresent && !Number.isInteger(s.pin.len)) {
     s.pin = null;
     s.pinClaim = null;
@@ -378,8 +366,6 @@ function saveState(s) {
 }
 
 function stateAfterResetFlag(s, argv) {
-  // The --reset flag is retired with the approval/device model. Keep the PIN,
-  // every key and the owner token; only the version is normalised.
   if (!Array.isArray(argv) || !argv.includes("--reset")) return s;
   return { ...s, v: STATE_VERSION, pin: s.pin, pinClaim: s.pinClaim || null,
     keys: s.keys, owner: s.owner };
@@ -429,7 +415,6 @@ async function setPin(pin, opts) {
   const beforeKeys = (state.keys || []).slice();
   const salt = randomBytes(16).toString("hex");
   const hash = (await pinHash(p, salt)).toString("hex");
-  // Another request may have claimed the PIN while this derivation was queued.
   if (state.pin !== before) return "pin-exists";
   const t = Date.now();
   state.pin = { salt: salt, hash: hash, at: t, len: p.length };
@@ -508,8 +493,6 @@ function touchKey(req, ak) {
   ak.rec.lastUsed = t;
   let rotated = null;
   if (t - ak.rec.issued >= KEY_ROTATE_AFTER) {
-    // An untagged key cannot be re-associated on revoke, so keep it valid and
-    // reset its clock. A tagged key rotates into a tagged replacement.
     if (ak.rec.device) {
       const key = randomBytes(24).toString("hex");
       const hash = sha256hex(key);
@@ -546,11 +529,7 @@ function ownerToken(req) {
   return hexEq(token, state.owner) ? token : null;
 }
 
-// Gate: loopback is a source address, never an identity. No isLocal() here.
 function gate(req, opts) {
-  // A device key stays usable while the PIN is absent after the legacy-PIN
-  // migration: paired phones keep working until a new four-digit PIN is set.
-  // With no key and no PIN the state is still a first-time setup.
   if (keyOk(req)) return null;
   if (!state.pin || !state.pin.hash) return "setup";
   if (opts && opts.owner && ownerToken(req)) return null;
@@ -590,9 +569,6 @@ const DISCOVERY_SOURCE_CAP = 256;
 
 function discoveryAddresses() { return lanAddresses().map((a) => a.address); }
 
-// One line per PROBE names the interfaces we answer on; an address outside
-// that set is logged once per source. This is a "check your Wi-Fi" diagnostic,
-// never a change to who UDP replies to.
 function discoveryRequest(rinfo) {
   const addrs = discoveryAddresses();
   const list = addrs.length ? addrs.join(",") : "none";
@@ -791,8 +767,6 @@ async function publicInfoAsync() { return infoFields(await resolvePort()); }
 
 async function privateInfoAsync() { return { ...(await publicInfoAsync()), devices: state.keys.length }; }
 
-// A phone with no device key can call /info?pair=1 to learn every endpoint it
-// needs without UDP discovery. It never returns the PIN, its hash or any key.
 async function pairingInfoAsync() {
   const addrs = lanAddresses();
   const proxyUrls = addrs.map((a) => "https://" + a.address + ":" + PROXY_PORT);
@@ -976,7 +950,6 @@ function stripBeaconParams(path) {
 async function forwardedHeaders(req) {
   const fwd = { ...req.headers, host: "127.0.0.1:" + (await resolvePort()) };
   for (const k of Object.keys(fwd)) {
-    // A key bootstrapped from ?ocpl_key= must not ride along in a Referer.
     if (/^x-ocpl-/i.test(k) || /^refer(?:r)?er$/i.test(k)) delete fwd[k];
   }
   if (!fwd.authorization || !String(fwd.authorization).length) {
@@ -1032,8 +1005,6 @@ async function proxy(req, res) {
     if (res.flushHeaders) res.flushHeaders();
     r.pipe(res);
   });
-  // Connect/first-header deadline only. Once headers arrive the response may
-  // stream (SSE, logs) or hold open (WebSocket) for as long as it needs.
   const timer = setTimeout(() => upstream.destroy(new Error("upstream-no-headers")), upstreamTimeoutMs);
   if (timer.unref) timer.unref();
   const failUpstream = () => {
@@ -1139,8 +1110,6 @@ async function handleAgent(req, res, opts) {
   try {
     const url = new URL(req.url || "/", "https://127.0.0.1");
     const exposed = !!(opts && opts.exposed);
-    // A tunnel terminates TLS and every visitor arrives from loopback. Owner
-    // routes are never served on an exposed listener, whatever the source IP.
     if (exposed && ["/setup", "/reset", "/revoke"].includes(url.pathname)) {
       return json(req, res, 404, { ok: false, error: "not-here" });
     }
@@ -1172,7 +1141,6 @@ async function handleAgent(req, res, opts) {
         if (err) return json(req, res, 400, { ok: false, error: err });
         return json(req, res, 200, { ok: true });
       }
-      // First PIN from the phone. Bound like /auth; the KDF queue stays at two.
       if (!authEnter(ip)) {
         if (req.resume) req.resume();
         return json(req, res, 429, { ok: false, error: "throttled", retryAfter: 1 },

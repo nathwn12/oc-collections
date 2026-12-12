@@ -16,8 +16,6 @@ import {
 } from "../src/tui/config.js";
 import { footerLine, sidebarLines } from "../src/tui/presentation.js";
 
-// Numeric rows always draw an honest zero, even with `persist: false`, so a
-// rail that asks for no fixed lines still carries these seven figures.
 const ZERO_ROWS = [
   "spend     $0.000",
   "project   $0.000",
@@ -33,20 +31,16 @@ describe("flight deck config", () => {
     const resolution = resolveConfig(undefined);
     expect(resolution.issues).toEqual([]);
     expect(resolution.config).toEqual(DEFAULT_CONFIG);
-    // Literal defaults, so a silent edit to the constants is still caught.
-    // With no session data, every selected row renders its zero skeleton.
     expect(resolution.config.sidebar.persist).toBe(true);
     expect(resolution.config.sidebar.placeholder).toBe("0");
     expect(sidebarLines(resolution.config)).toHaveLength(
       DEFAULT_SIDEBAR_LINES.length + resolution.config.sidebar.rows.length,
     );
     expect(sidebarLines(resolution.config)).toContain("cache     0 read");
-    // And omission is still one flag away.
     const omitted = {
       ...resolution.config,
       sidebar: { ...resolution.config.sidebar, persist: false },
     };
-    // Text rows with no data are omitted; numeric rows keep their honest zero.
     expect(sidebarLines(omitted)).toEqual(ZERO_ROWS);
     expect(resolution.config.sidebar.rows).toEqual([
       "status",
@@ -61,25 +55,16 @@ describe("flight deck config", () => {
       "elapsed",
       "tps",
     ]);
-    // The ticker is on by default: clock-derived rows have nothing else to
-    // react to. It runs at the spinner's frame rate so the glyph reads as
-    // motion, not as a stuck character. `refresh: 0` opts out.
     expect(resolution.config.refresh).toBe(DEFAULT_REFRESH_MS);
     expect(DEFAULT_REFRESH_MS).toBe(100);
-    // The top rail's fixed lines are empty by default, and so is the sidebar
-    // footer's: a fresh install draws the live rows and nothing else. The
-    // branding pair is a documented opt-in via `sidebar.footer.lines`.
     expect(DEFAULT_SIDEBAR_LINES).toEqual([]);
     expect(DEFAULT_SIDEBAR_FOOTER_LINES).toEqual([]);
-    // The prompt footer is off unless configured: the sidebar already has it.
     expect(footerLine(resolution.config)).toBeUndefined();
     expect(DEFAULT_CONFIG.footer.enabled).toBe(false);
     expect(DEFAULT_FOOTER_TEXT).toBe("Flight Deck");
   });
 
   test("scopes the tps row to the family by default, with a loud fallback", () => {
-    // The shipped default is the one constant: a silent edit to it is caught
-    // here, and the example file pins the same value in scaffold.test.ts.
     expect(DEFAULT_TPS_SCOPE).toBe("family");
     expect(resolveConfig(undefined).config.sidebar.tps).toEqual({ scope: "family", display: "rt", ttft: true, label: "tok/s" });
     expect(DEFAULT_CONFIG.sidebar.tps).toEqual({
@@ -93,39 +78,29 @@ describe("flight deck config", () => {
     expect(session.issues).toEqual([]);
     expect(session.config.sidebar.tps).toEqual({ scope: "session", display: "rt", ttft: true, label: "tok/s" });
 
-    // No sensible repair for a misspelled scope: the default comes back and
-    // the key is named, like every other invalid option.
     const bad = resolveConfig({ sidebar: { tps: { scope: "swarm" } } });
     expect(bad.config.sidebar.tps).toEqual({ scope: "family", display: "rt", ttft: true, label: "tok/s" });
     expect(bad.issues.join(" ")).toContain("sidebar.tps.scope");
 
-    // A string where an object belongs falls back whole rather than silently
-    // becoming a scope.
     const malformed = resolveConfig({ sidebar: { tps: "family" } });
     expect(malformed.config.sidebar.tps).toEqual({ scope: "family", display: "rt", ttft: true, label: "tok/s" });
     expect(malformed.issues.join(" ")).toContain("sidebar.tps must be an object");
   });
 
   test("selects which tps figure draws, defaulting to realtime", () => {
-    // The shipped default is the one constant, like the scope beside it.
     expect(DEFAULT_TPS_DISPLAY).toBe("rt");
     expect(DEFAULT_CONFIG.sidebar.tps.display).toBe("rt");
 
-    // Every exact value passes through cleanly, leaving the scope alone.
     for (const display of ["avg", "rt", "both"] as const) {
       const resolution = resolveConfig({ sidebar: { tps: { display } } });
       expect(resolution.issues).toEqual([]);
       expect(resolution.config.sidebar.tps).toEqual({ scope: "family", display, ttft: true, label: "tok/s" });
     }
 
-    // No sensible repair for a misspelled display: the default comes back and
-    // the key is named, like every other invalid option.
     const bad = resolveConfig({ sidebar: { tps: { display: "turbo" } } });
     expect(bad.config.sidebar.tps).toEqual({ scope: "family", display: "rt", ttft: true, label: "tok/s" });
     expect(bad.issues).toEqual(['sidebar.tps.display must be "avg", "rt" or "both"; using "rt"']);
 
-    // The two knobs are independent: a bad display keeps a good scope, and a
-    // bad scope keeps a good display.
     const mixed = resolveConfig({ sidebar: { tps: { scope: "session", display: "turbo" } } });
     expect(mixed.config.sidebar.tps).toEqual({ scope: "session", display: "rt", ttft: true, label: "tok/s" });
     expect(mixed.issues.join(" ")).toContain("sidebar.tps.display");
@@ -133,7 +108,6 @@ describe("flight deck config", () => {
   });
 
   test("keeps the tps ttft switch on by default and reads an explicit off", () => {
-    // The shipped default is the one constant, like its two siblings above.
     expect(DEFAULT_TPS_TTFT).toBe(true);
     expect(DEFAULT_CONFIG.sidebar.tps.ttft).toBe(true);
     expect(resolveConfig(undefined).config.sidebar.tps.ttft).toBe(true);
@@ -142,19 +116,16 @@ describe("flight deck config", () => {
     expect(off.issues).toEqual([]);
     expect(off.config.sidebar.tps).toEqual({ scope: "family", display: "rt", ttft: false, label: "tok/s" });
 
-    // No repair for a non-boolean: the default comes back and the key is named.
     const bad = resolveConfig({ sidebar: { tps: { ttft: "no" } } });
     expect(bad.config.sidebar.tps.ttft).toBe(true);
     expect(bad.issues).toEqual(['sidebar.tps.ttft must be true or false; using true']);
 
-    // The switch is independent of the other two knobs.
     const mixed = resolveConfig({ sidebar: { tps: { scope: "session", display: "both", ttft: false } } });
     expect(mixed.issues).toEqual([]);
     expect(mixed.config.sidebar.tps).toEqual({ scope: "session", display: "both", ttft: false, label: "tok/s" });
   });
 
   test("reads the tps label, trimming it and falling back when blank", () => {
-    // The shipped suffix keeps a new user's line unchanged.
     expect(DEFAULT_TPS_LABEL).toBe("tok/s");
     expect(DEFAULT_CONFIG.sidebar.tps.label).toBe("tok/s");
     expect(resolveConfig(undefined).config.sidebar.tps.label).toBe("tok/s");
@@ -182,7 +153,6 @@ describe("flight deck config", () => {
     expect(resolution.config.footer.enabled).toBe(true);
     expect(footerLine(resolution.config)).toBe("hello");
 
-    // An explicit false still wins over the implied opt-in.
     expect(resolveConfig({ footer: { enabled: false, text: "hello" } }).config.footer.enabled).toBe(false);
   });
 
@@ -219,7 +189,6 @@ describe("flight deck config", () => {
 
   test("falls back to the default lines when every entry is unusable", () => {
     const resolution = resolveConfig({ sidebar: { lines: [42, "   ", null], persist: false } });
-    // The default top lines are empty; the numeric rows still draw their zeros.
     expect(sidebarLines(resolution.config)).toEqual(ZERO_ROWS);
     expect(resolution.issues.join(" ")).toContain("no usable entries");
   });
@@ -236,14 +205,10 @@ describe("flight deck config", () => {
   });
 
   test("folds the session alias back to ses, in rows and style overrides", () => {
-    // The alias is accepted silently: no issue recorded, and the list carries
-    // the canonical key so every downstream consumer keeps working unchanged.
     const alias = resolveConfig({ sidebar: { rows: ["session"] } });
     expect(alias.issues).toEqual([]);
     expect(alias.config.sidebar.rows).toEqual(["ses"]);
 
-    // Same normalization for per-row style keys: `style.rows.session` styles
-    // the `ses` row, and leaves no `session` key behind.
     const styled = resolveConfig({ style: { rows: { session: { color: "warning" } } } });
     expect(styled.issues).toEqual([]);
     expect(styled.config.style.rows.overrides.ses).toMatchObject({ color: "warning" });
@@ -257,20 +222,16 @@ describe("flight deck config", () => {
   });
 
   test("normalizes control characters in row names before matching", () => {
-    // A trailing newline is the `cache` row, not an unknown field — and the
-    // normalization is reported, like every other config string.
     const trailing = resolveConfig({ sidebar: { rows: ["cache\n", "cost"] } });
     expect(trailing.config.sidebar.rows).toEqual(["cache", "cost"]);
     expect(trailing.issues.join(" ")).toContain("sidebar.rows[0]");
     expect(trailing.issues.join(" ")).toContain("control characters");
 
-    // An entry that is still unknown after normalization stays dropped.
     const ansi = resolveConfig({ sidebar: { rows: ["ca\u001bche"] } });
     expect(ansi.config.sidebar.rows).toEqual(DEFAULT_CONFIG.sidebar.rows);
     expect(ansi.issues.join(" ")).toContain("control characters");
     expect(ansi.issues.join(" ")).toContain("not a known field");
 
-    // Valid entries still resolve cleanly.
     const clean = resolveConfig({ sidebar: { rows: ["  COST ", "Branch"] } });
     expect(clean.issues).toEqual([]);
     expect(clean.config.sidebar.rows).toEqual(["cost", "branch"]);
@@ -312,7 +273,6 @@ describe("flight deck config", () => {
     const long = resolveConfig({ sidebar: { lines: ["x".repeat(400)] } });
     expect(sidebarLines(long.config)[0]).toHaveLength(120);
 
-    // Trimming happens before capping, so padding must not eat visible width.
     const padded = resolveConfig({ sidebar: { lines: [" ".repeat(50) + "y".repeat(400)] } });
     expect(sidebarLines(padded.config)[0]).toBe("y".repeat(120));
 
@@ -321,38 +281,28 @@ describe("flight deck config", () => {
   });
 });
 
-// The sidebar footer slot: a separate host region with its own list —
-// independent of `sidebar.lines` and outside the rail's `maxLines` budget.
-// Empty by default since 0.8.1; the branding pair is a documented opt-in
-// set via `sidebar.footer.lines`, and an explicitly empty list removes the
-// slot.
 describe("the sidebar footer", () => {
   test("ships no footer lines by default since 0.8.1", () => {
     const resolution = resolveConfig(undefined);
     expect(resolution.issues).toEqual([]);
     expect(resolution.config.sidebar.footer.lines).toEqual([]);
     expect(DEFAULT_CONFIG.sidebar.footer.lines).toEqual(DEFAULT_SIDEBAR_FOOTER_LINES);
-    // The whole footer shape, so a new key cannot arrive without a default.
     expect(DEFAULT_CONFIG.sidebar.footer).toEqual({ lines: [], go: false });
   });
 
   test("reads the footer's go panel flag, off by default", () => {
-    // Off by default, like every other opt-in surface: a fresh install claims
-    // no footer slot and spends no timer on the account-wide poll.
     expect(DEFAULT_CONFIG.sidebar.footer.go).toBe(false);
     expect(resolveConfig(undefined).config.sidebar.footer.go).toBe(false);
 
     const on = resolveConfig({ sidebar: { footer: { go: true } } });
     expect(on.issues).toEqual([]);
     expect(on.config.sidebar.footer.go).toBe(true);
-    // Independent of `lines`: the panel is not a fixed line.
     expect(on.config.sidebar.footer.lines).toEqual([]);
 
     const off = resolveConfig({ sidebar: { footer: { go: false } } });
     expect(off.issues).toEqual([]);
     expect(off.config.sidebar.footer.go).toBe(false);
 
-    // A non-boolean non-object falls back loudly, like every other option.
     const bad = resolveConfig({ sidebar: { footer: { go: "yes" } } });
     expect(bad.config.sidebar.footer.go).toBe(false);
     expect(bad.issues.join(" ")).toContain("sidebar.footer.go");
@@ -406,7 +356,6 @@ describe("the sidebar footer", () => {
       blinkMs: 1000,
     });
 
-    // Partial objects fill the rest with defaults, cleanly.
     const partial = resolveConfig({ sidebar: { footer: { go: { header: true } } } });
     expect(partial.issues).toEqual([]);
     expect(partial.config.sidebar.footer.go).toEqual({
@@ -467,34 +416,29 @@ describe("the sidebar footer", () => {
     expect(bad.issues.join(" ")).toContain("sidebar.footer.go.blink");
     expect(bad.issues.join(" ")).toContain("sidebar.footer.go.blinkMs");
 
-    // Out-of-range numbers fall back too, loudly.
     const range = resolveConfig({ sidebar: { footer: { go: { barWidth: 100, labelWidth: 100 } } } });
     expect(range.config.sidebar.footer.go).toMatchObject({ barWidth: 10, labelWidth: 6 });
     expect(range.issues.join(" ")).toContain("sidebar.footer.go.barWidth");
     expect(range.issues.join(" ")).toContain("sidebar.footer.go.labelWidth");
 
-    // Unknown keys are ignored forward-compatibly, with no issue.
     const future = resolveConfig({ sidebar: { footer: { go: { header: true, colour: "red" } } } });
     expect(future.config.sidebar.footer.go).toMatchObject({ header: true });
     expect(future.issues).toEqual([]);
   });
 
   test("renames go labels per-key and bounds the breath", () => {
-    // Partial renames: a present key wins, an absent key keeps its default.
     const renamed = resolveConfig({ sidebar: { footer: { go: { labels: { weekly: "this week" } } } } });
     expect(renamed.issues).toEqual([]);
     expect(renamed.config.sidebar.footer.go).toMatchObject({
       labels: { rolling: "rolling", weekly: "this week", monthly: "monthly" },
     });
 
-    // A non-object labels value falls back whole, loudly.
     const whole = resolveConfig({ sidebar: { footer: { go: { labels: "loud" } } } });
     expect(whole.config.sidebar.footer.go).toMatchObject({
       labels: { rolling: "rolling", weekly: "weekly", monthly: "monthly" },
     });
     expect(whole.issues.join(" ")).toContain("sidebar.footer.go.labels");
 
-    // The breath keeps its bounds: 200 to 5000, floored to whole milliseconds.
     expect(resolveConfig({ sidebar: { footer: { go: { blinkMs: 200 } } } }).issues).toEqual([]);
     expect(resolveConfig({ sidebar: { footer: { go: { blinkMs: 5000 } } } }).issues).toEqual([]);
     const slow = resolveConfig({ sidebar: { footer: { go: { blinkMs: 199 } } } });
@@ -506,17 +450,14 @@ describe("the sidebar footer", () => {
   });
 
   test("reads the go trailing-cell align, defaulting to right", () => {
-    // Each exact value passes through cleanly.
     for (const align of ["left", "right", "center"] as const) {
       const resolution = resolveConfig({ sidebar: { footer: { go: { align } } } });
       expect(resolution.issues).toEqual([]);
       expect(resolution.config.sidebar.footer.go).toMatchObject({ align });
     }
-    // Absent means the default, silently.
     expect(resolveConfig({ sidebar: { footer: { go: {} } } }).config.sidebar.footer.go).toMatchObject({
       align: "right",
     });
-    // Anything else present falls back to right, loudly.
     for (const align of ["RIGHT", " Left", "", 0, null, { align: "left" }]) {
       const bad = resolveConfig({ sidebar: { footer: { go: { align } } } });
       expect(bad.config.sidebar.footer.go).toMatchObject({ align: "right" });
@@ -545,8 +486,6 @@ describe("the sidebar footer", () => {
 
   test("falls back loudly when the footer list has no usable entries", () => {
     const resolution = resolveConfig({ sidebar: { footer: { lines: [42, "   "] } } });
-    // The fallback target is the empty default: unusable input lands on no
-    // footer lines at all, with the same loud report as any bad value.
     expect(resolution.config.sidebar.footer.lines).toEqual([]);
     expect(resolution.issues.join(" ")).toContain("sidebar.footer.lines[0]");
     expect(resolution.issues.join(" ")).toContain("no usable entries");
@@ -574,26 +513,17 @@ describe("flight deck option precedence", () => {
   test("reports a malformed section from either source", () => {
     expect(resolveConfig(mergeOptions({ sidebar: "nope" }, undefined)).issues.join(" ")).toContain("sidebar");
     expect(resolveConfig(mergeOptions(undefined, { footer: 12 })).issues.join(" ")).toContain("footer");
-    // A non-object `sidebar.footer` is reported like any other malformed
-    // section, and the empty default comes back rather than guessing.
     const malformedFooter = resolveConfig({ sidebar: { footer: 42 } });
     expect(malformedFooter.issues.join(" ")).toContain("sidebar.footer must be an object; using defaults");
     expect(malformedFooter.config.sidebar.footer.lines).toEqual([]);
   });
 
-  // Pins the intended direction: a malformed section replaces the other source
-  // and resolveConfig reports it, so the problem is loud rather than masked.
   test("lets a malformed host section win loudly over a valid file section", () => {
     const { config, issues } = resolveConfig(mergeOptions({ footer: { text: "file footer" } }, { footer: 12 }));
     expect(issues.join(" ")).toContain("footer must be an object");
-    // The malformed section is discarded entirely, so the rail falls back to
-    // its off-by-default state rather than guessing at the file's intent.
     expect(footerLine(config)).toBeUndefined();
   });
 
-  // The mirror case: when the host supplies a valid section, it takes over and
-  // the malformed file section is dropped. (With no host section present, the
-  // malformed file value is surfaced instead — see the test above.)
   test("lets a valid host section take over a malformed file section", () => {
     const { config, issues } = resolveConfig(
       mergeOptions({ sidebar: "nope" }, { sidebar: { lines: ["host"], persist: false } }),
@@ -603,8 +533,6 @@ describe("flight deck option precedence", () => {
   });
 
   test("merges the nested tps keys leaf by leaf instead of replacing the section", () => {
-    // A host `{ display, label }` must not drop a file `{ scope, ttft }`, and
-    // vice versa: all four knobs ride the same nested merge the footer uses.
     const merged = mergeOptions(
       { sidebar: { tps: { scope: "session", ttft: false } } },
       { sidebar: { tps: { display: "rt", label: "rt" } } },
@@ -614,16 +542,12 @@ describe("flight deck option precedence", () => {
     expect(config.sidebar.tps).toEqual({ scope: "session", display: "rt", ttft: false, label: "rt" });
   });
 
-  // A tick now wakes the host's renderer, so a sub-frame interval is a way to
-  // wedge the TUI from a config file rather than a way to make it smoother.
   test("clamps a sub-frame refresh rate instead of accepting it", () => {
     const { config, issues } = resolveConfig({ refresh: 1 });
     expect(config.refresh).toBe(MIN_REFRESH_MS);
     expect(issues.join(" ")).toContain("faster than");
   });
 
-  // The clamp must not swallow the deliberate "off" value: 0 means no ticker,
-  // not "as fast as possible".
   test("still lets refresh be switched off entirely", () => {
     const { config, issues } = resolveConfig({ refresh: 0 });
     expect(config.refresh).toBe(0);
@@ -636,9 +560,6 @@ describe("flight deck option precedence", () => {
   });
 });
 
-// Validation branches that nothing exercised. Each one silently corrected a bad
-// value, so a regression in any of them would have been invisible — the config
-// would simply do something other than what it says.
 describe("option validation", () => {
   test("raises a caution threshold that could never be reached", () => {
     const tool = resolveConfig({ caution: { toolWatchSeconds: 300, toolCautionSeconds: 60 } });
@@ -662,7 +583,6 @@ describe("option validation", () => {
     const fallback = DEFAULT_CONFIG.caution.exemptTools;
     expect(resolveConfig({ caution: { exemptTools: "read" } }).config.caution.exemptTools).toEqual(fallback);
     expect(resolveConfig({ caution: { exemptTools: ["read", "  "] } }).config.caution.exemptTools).toEqual(fallback);
-    // An empty list is a real choice: exempt nothing at all.
     expect(resolveConfig({ caution: { exemptTools: [] } }).config.caution.exemptTools).toEqual([]);
   });
 
@@ -677,7 +597,6 @@ describe("option validation", () => {
     expect(large.config.layout).toEqual(DEFAULT_CONFIG.layout);
     expect(large.issues).toHaveLength(3);
 
-    // Both ends of every range are accepted exactly as written.
     expect(resolveConfig({ layout: { labelWidth: 6, barWidth: 1, sparkWidth: 2 } }).issues).toEqual([]);
     expect(resolveConfig({ layout: { labelWidth: 24, barWidth: 40, sparkWidth: 64 } }).issues).toEqual([]);
   });
@@ -686,8 +605,6 @@ describe("option validation", () => {
     const { config, issues } = resolveConfig({ sidebar: { rows: ["cost", "total", "session"] } });
     expect(issues).toEqual([]);
     expect(config.layout.labels).toBeUndefined();
-    // The plain rail: every label is the shipped one, `ses` still drawing
-    // `session` because that is its built-in label, not a rename.
     expect(sidebarLines(config, { cost: 0.1913, tree: { cost: 0.1913, count: 0 }, sessionId: "ses_x" })).toEqual([
       "cost      $0.191",
       "total     $0.191 · 0 subagents",
@@ -715,8 +632,6 @@ describe("option validation", () => {
       layout: { labels: { session: "id" } },
     });
     expect(issues).toEqual([]);
-    // Stored under the canonical key, so one rename lands on whichever spelling
-    // the row list carried.
     expect(config.layout.labels).toEqual({ ses: "id" });
     expect(sidebarLines(config, { sessionId: "ses_x" })).toEqual(["id        ses_x"]);
   });
@@ -739,7 +654,6 @@ describe("option validation", () => {
     expect(notObject.config.layout.labels).toBeUndefined();
     expect(notObject.issues.join(" ")).toContain("layout.labels must be an object");
 
-    // A good key beside a bad one survives: only the bad row falls back.
     const mixed = resolveConfig({ layout: { labels: { cost: "session", nope: "x" } } });
     expect(mixed.config.layout.labels).toEqual({ spend: "session" });
     expect(mixed.issues.join(" ")).toContain("layout.labels.nope");
@@ -749,9 +663,7 @@ describe("option validation", () => {
     const { config, issues } = resolveConfig({
       sidebar: { lines: Array.from({ length: 20 }, (_, index) => `line ${index}`), rows: DEFAULT_CONFIG.sidebar.rows },
     });
-    // 20 fixed lines plus 11 live rows, against a 24-line rail.
     expect(issues.join(" ")).toContain("total 31 lines");
-    // With every default row carrying data, the rail stops at the cap.
     const source = {
       caution: "▲ x",
       status: "idle",
@@ -774,9 +686,6 @@ describe("option validation", () => {
   });
 });
 
-// The `notifications` silencing layer: every toast on by default, each flag an
-// explicit opt-out. These pin the defaults, the loud fallbacks, and the
-// file/host precedence the other sections share.
 describe("the notifications section", () => {
   test("ships with every toast on", () => {
     expect(DEFAULT_NOTIFICATIONS).toEqual({ enabled: true, config: true, copy: true, caution: true });
@@ -817,10 +726,6 @@ describe("the notifications section", () => {
     expect(malformedHost.config.notifications).toEqual(DEFAULT_NOTIFICATIONS);
   });
 });
-// The default-rail flips: `caution`, `branch`, and `go` are all available but
-// not on the shipped rail, and each is one edit away. These pin the flips, so a
-// silent edit to a constant cannot put a clock, a VCS call, or an account-wide
-// poll back on a fresh install.
 describe("the shipped default rail", () => {
   test("keeps caution, branch, and go off the default rail", () => {
     expect(DEFAULT_CONFIG.caution.enabled).toBe(false);
@@ -841,20 +746,13 @@ describe("the shipped default rail", () => {
     expect(on.issues).toEqual([]);
     expect(on.config.caution.enabled).toBe(true);
 
-    // The default rail never draws a caution even when the source has one: the
-    // row is off the rail, and enabling it is a second, explicit edit.
     expect(sidebarLines(DEFAULT_CONFIG, { caution: "● shell running 8m41s" })).not.toContain(
       "caution   ● shell running 8m41s",
     );
 
-    // Named but with the annunciator off and nothing to say, it stays silent:
-    // the annunciator has no skeleton and takes no placeholder, so there is
-    // no row under persist — its silence is the design.
     const rows = resolveConfig({ sidebar: { rows: ["caution"] } }).config;
     expect(sidebarLines(rows, {})).toEqual([]);
 
-    // Enabled AND on the rail: the annunciator actually draws its text, so the
-    // opt-in is a real path and not just a flag that changes nothing.
     const onRail = resolveConfig({ caution: { enabled: true }, sidebar: { rows: ["caution"] } }).config;
     expect(sidebarLines(onRail, { caution: "● shell running 8m41s" })).toContain(
       "caution   ● shell running 8m41s",

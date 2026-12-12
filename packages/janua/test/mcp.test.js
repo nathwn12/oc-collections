@@ -34,14 +34,10 @@ test('MCP handshake: tools/list, then spawn, read and kill over stdio', async (t
   const listed = await client.listTools();
   const names = listed.tools.map((tool) => tool.name).sort();
   console.log(`tools/list -> ${names.join(', ')}`);
-  // The MCP surface is PTY-only: six session tools, and no one-shot runner.
-  // A one-shot command belongs to the shell, or to the CLI `janua run`.
   assert.equal(names.length, 6, 'the MCP surface is exactly six tools');
   assert.deepEqual(names, TOOL_NAMES);
   assert.equal(names.includes('run'), false, 'no run tool may be registered');
 
-  // Every tool declares its output shape and its effect on the world, so a
-  // client can validate structuredContent and decide what to auto-approve.
   for (const tool of listed.tools) {
     assert.ok(tool.outputSchema, `${tool.name} must declare an outputSchema`);
     assert.equal(typeof tool.annotations, 'object', `${tool.name} must carry annotations`);
@@ -92,8 +88,6 @@ test('MCP handshake: tools/list, then spawn, read and kill over stdio', async (t
   }
   assert.match(data, /JANUA_MCP_OK/);
 
-  // The running session can be resized over the wire, and the reply states the
-  // geometry in force: one dimension given, the other keeps its spawn-time size.
   const resized = await client.callTool({
     name: 'pty_resize',
     arguments: { sessionId: spawnPayload.sessionId, cols: 100 },
@@ -181,7 +175,6 @@ test('pty_write with waitMs and match returns the answer in the same call', asyn
     },
   })));
 
-  // Without waitMs the call is write-only, and says only that much.
   const bare = JSON.parse(textOf(await client.callTool({
     name: 'pty_write',
     arguments: { sessionId: spawned.sessionId, data: 'no-wait' },
@@ -189,10 +182,6 @@ test('pty_write with waitMs and match returns the answer in the same call', asyn
   console.log(`pty_write(no wait) -> ${JSON.stringify(bare)}`);
   assert.deepEqual(Object.keys(bare), ['ok'], 'without waitMs the payload stays {ok}');
 
-  // With waitMs and match the reply arrives here, not in a second call. The
-  // pattern is the program's echo of *this* line: waiting on 'PROMPT>' would be
-  // satisfied by the prompt the previous write already produced, and the read
-  // would return before the answer it is meant to wait for.
   const answered = JSON.parse(textOf(await client.callTool({
     name: 'pty_write',
     arguments: { sessionId: spawned.sessionId, data: 'hello', waitMs: 5000, match: 'ECHO:hello' },
@@ -241,7 +230,6 @@ test('named sessions: list, read/write/kill by name, reuse, and takeover after e
   const listed = JSON.parse(textOf(await client.callTool({ name: 'pty_list', arguments: { limit: 10 } })));
   assert.equal(listed.sessions[0].name, NAME, 'pty_list must return the name');
 
-  // Read and write accept the name in place of a session id.
   const written = JSON.parse(textOf(await client.callTool({
     name: 'pty_write',
     arguments: { sessionId: NAME, data: 'by-name', waitMs: 5000, match: 'PROMPT>' },
@@ -255,7 +243,6 @@ test('named sessions: list, read/write/kill by name, reuse, and takeover after e
   })));
   assert.equal(typeof readByName.cursor, 'number');
 
-  // A second spawn with a live name returns the same terminal, not a copy.
   const reused = JSON.parse(textOf(await client.callTool({
     name: 'pty_spawn',
     arguments: { command: process.execPath, args: ['-e', ECHO], name: NAME },
@@ -284,8 +271,6 @@ test('named sessions: list, read/write/kill by name, reuse, and takeover after e
   assert.equal(killed.ok, true);
   assert.equal(killed.pid, first.pid);
 
-  // ConPTY reports the exit a moment after the kill: wait for it, then the
-  // name must be free for the next spawn.
   let stopped = JSON.parse(textOf(await client.callTool({
     name: 'pty_read',
     arguments: { sessionId: NAME, waitMs: 1000 },

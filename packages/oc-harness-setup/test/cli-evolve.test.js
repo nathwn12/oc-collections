@@ -1,8 +1,3 @@
-/**
- * Evolve subcommand proof. Real CLI, scratch config dir, hermetic fake host.
- * No network, no live config, no external install. Every doctor run is the
- * real scripts/harness-doctor.mjs staged by a prior setup into the scratch dir.
- */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
@@ -24,8 +19,6 @@ function evolveFixture(prefix) {
   const fakeBin = path.join(base, 'fakebin');
   mkdirSync(fakeBin, { recursive: true });
   writeFakeOpencode(fakeBin);
-  // Law 19 requires two numbered steps before the **Reply:** line; the
-  // template's default TODO body has none, so supply a real body.
   const bodyFile = path.join(base, 'body.md');
   writeFileSync(bodyFile, '1. Do the work.\n2. Verify the result.\n');
   const env = { OPENCODE_CONFIG_DIR: cfg, FAKE_OPENCODE_CONFIG: cfg, PATH: fakePath(fakeBin) };
@@ -44,7 +37,6 @@ const allowsOf = (cfg, id) =>
     .filter((p) => p.action === 'skill' && p.effect === 'allow' && p.resource === id);
 const sha = (p) => createHash('sha256').update(readFileSync(p)).digest('hex');
 
-/* -------------------------------- test 1 ------------------------------ */
 
 test('evolve skill writes the pair and one allow; a repeat needs --force', { skip: WIN_SKIP, timeout: 300000 }, () => {
   const { base, cfg, run, install } = evolveFixture('oc-evolve-skill-');
@@ -71,7 +63,6 @@ test('evolve skill writes the pair and one allow; a repeat needs --force', { ski
   }
 });
 
-/* -------------------------------- test 2 ------------------------------ */
 
 test('evolve playbook adds exactly one router row', { skip: WIN_SKIP, timeout: 300000 }, () => {
   const { base, cfg, run, install, bodyFile } = evolveFixture('oc-evolve-playbook-');
@@ -89,7 +80,6 @@ test('evolve playbook adds exactly one router row', { skip: WIN_SKIP, timeout: 3
   }
 });
 
-/* -------------------------------- test 3 ------------------------------ */
 
 test('invalid kind and id exit 2', { skip: WIN_SKIP, timeout: 120000 }, () => {
   const { base, run } = evolveFixture('oc-evolve-invalid-');
@@ -105,7 +95,6 @@ test('invalid kind and id exit 2', { skip: WIN_SKIP, timeout: 120000 }, () => {
   }
 });
 
-/* -------------------------------- test 4 ------------------------------ */
 
 test('--dry-run writes nothing', { skip: WIN_SKIP, timeout: 300000 }, () => {
   const { base, cfg, run, install } = evolveFixture('oc-evolve-dry-');
@@ -123,7 +112,6 @@ test('--dry-run writes nothing', { skip: WIN_SKIP, timeout: 300000 }, () => {
   }
 });
 
-/* -------------------------------- test 5 ------------------------------ */
 
 test('a setup after evolve still passes', { skip: WIN_SKIP, timeout: 300000 }, () => {
   const { base, cfg, run, install } = evolveFixture('oc-evolve-setup-');
@@ -138,7 +126,6 @@ test('a setup after evolve still passes', { skip: WIN_SKIP, timeout: 300000 }, (
   }
 });
 
-/* -------------------------------- test 6 ------------------------------ */
 
 test('a full install ships five playbooks and doctor law 19 grades them', { skip: WIN_SKIP, timeout: 300000 }, () => {
   const { base, cfg, install } = evolveFixture('oc-evolve-law19-');

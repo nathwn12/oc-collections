@@ -1,10 +1,3 @@
-// MCP server surface: exactly six tools, all of them PTY sessions.
-//
-// pty_spawn / pty_write / pty_read / pty_resize / pty_kill / pty_list.
-// One-shot commands are not an MCP concern: a caller that wants one answer uses
-// the shell, and a script that needs the matcher uses the CLI `janua run`.
-// Every handler funnels through wrap(), so a throw becomes a typed tool error
-// and never escapes into the JSON-RPC transport.
 
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -30,7 +23,6 @@ const INSTRUCTIONS = [
   'sessionId input also accepts a session name.',
 ].join(' ');
 
-/** Wrap a handler so success is a payload and every throw is a typed tool error. */
 function wrap(handler) {
   return async (args) => {
     try {
@@ -41,15 +33,7 @@ function wrap(handler) {
   };
 }
 
-// The skills extension emits the 2025-era shapes: no resultType discriminator,
-// no cache hint unless a 2026-07-28 revision was negotiated, and a skill name
-// only inside frontmatter. A 2026-07-28 client needs the discriminator, ttlMs
-// and cacheScope on the result and a top-level name on every entry. Wrap the
-// two skills handlers at their registration seam: the SDK's own handlers still
-// do all source validation, and this layer only adds the missing wire fields.
 const SKILL_CACHE = Object.freeze({ ttlMs: 0, cacheScope: 'private' });
-// A pass-through standard-schema params validator. It accepts whatever the
-// original handler goes on to validate with its own (stricter) schema.
 const PASS_THROUGH_PARAMS = Object.freeze({
   '~standard': Object.freeze({
     version: 1,
@@ -72,7 +56,6 @@ function completeSkillsShape(result) {
   return out;
 }
 
-// shortcut: SDK-internal handler accessor, valid for @modelcontextprotocol/server 2.4.0; re-check when the SDK majors, or once it exposes a public result post-processor.
 function reinforceSkills(server) {
   const raw = server.server;
   for (const method of [SKILLS_LIST_METHOD, SKILLS_GET_METHOD]) {
@@ -83,17 +66,10 @@ function reinforceSkills(server) {
   }
 }
 
-// Hints say what a tool does to the world, so a client can decide what to
-// auto-approve: none of these reach the network, only pty_kill destroys state,
-// and only pty_read can be repeated for the same answer.
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const MUTATING = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
 const DESTRUCTIVE = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false };
 
-// Output schemas mirror the payloads exactly, so structuredContent is declared
-// rather than merely sent and clients can rely on the fields. v2 wants a schema
-// object here, not a raw shape: a bare { field: z.string() } record is the
-// deprecated form and is only auto-wrapped for inputSchema.
 const SPAWN_OUTPUT = z.object({
   sessionId: z.string().describe('Session id to pass to the other tools.'),
   pid: z.number().describe('Process id of the program in the terminal.'),
@@ -101,9 +77,6 @@ const SPAWN_OUTPUT = z.object({
   name: z.string().nullable().describe('Name given at spawn, or null when the session is anonymous.'),
   reused: z.boolean().describe('True when the name already belonged to a live session and that session was returned instead of a new one.'),
 });
-// pty_write only carries read fields when waitMs > 0, so every one of them is
-// optional: a caller that just types gets {ok}, a caller that waits gets the
-// answer in the same round trip.
 const WRITE_OUTPUT = z.object({
   ok: z.boolean().describe('True when the call did what it says.'),
   data: z.string().optional().describe('Output read after the write; present only when waitMs > 0.'),

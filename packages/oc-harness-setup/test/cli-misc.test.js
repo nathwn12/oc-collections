@@ -1,7 +1,3 @@
-/**
- * CLI misc shard: version, startup guard, version gate, dry-run, package
- * audit, packed-tarball install. In-file order kept from test/cli.test.js.
- */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -41,15 +37,7 @@ test('startup guard fails clearly on Node <22 (faked process.versions)', { skip:
     `stderr names the Node 22 floor: ${r.stderr}`
   );
 });
-/* ---------------- preflight: the 2.2.0 banner, the gate, and its contract ---------------- */
 
-// The gate has three tiers and one documented contract. This test pins EVERY
-// branch plus the documents that describe them, so flipping the code without
-// updating the docs (or the reverse) goes red here:
-//   1.x        refused before any discovery/stage/merge (different dialect)
-//   2.0 / 2.1  warned, then installs (same V2 generation; the deny gate is
-//              unproven there, not silently reconfigured)
-//   2.2.0      clean, no warning
 test('version gate: 1.x refused, 2.0/2.1 warn and install, 2.2.0 clean — docs agree', { skip: WIN_SKIP, timeout: 300000 }, () => {
   const base = mkdtempSync(path.join(os.tmpdir(), 'oc-gate-'));
   const fakeBin = path.join(base, 'fakebin');
@@ -63,15 +51,12 @@ test('version gate: 1.x refused, 2.0/2.1 warn and install, 2.2.0 clean — docs 
   });
 
   try {
-    // 1.x: bail before discovery, stage, or merge — nothing a 1.x host cannot
-    // honour is ever written.
     const cfg1 = path.join(base, 'cfg-1x');
     const r1 = runCli(['setup'], { env: envFor(cfg1, 'opencode v1.4.2'), input: 'y\n' });
     assert.equal(r1.status, 1, `1.x host must abort, got ${r1.status}\nSTDOUT:\n${r1.stdout}\nSTDERR:\n${r1.stderr}`);
     assert.match(r1.stderr || '', /1\.x config dialect/, 'the refusal names the dialect break');
     assert.ok(!existsSync(cfg1), 'a 1.x host writes nothing');
 
-    // 2.0 and 2.1: warned, not refused (declined gate: warn prints, nothing written).
     for (const version of ['opencode v2.0.9', 'opencode v2.1.4']) {
       const cfg = path.join(base, `cfg-${version.replace(/[^\d]/g, '')}`);
       const r = runCli(['setup'], { env: envFor(cfg, version), input: '' });
@@ -81,8 +66,6 @@ test('version gate: 1.x refused, 2.0/2.1 warn and install, 2.2.0 clean — docs 
       assert.ok(!existsSync(cfg), 'a declined gate writes nothing');
     }
 
-    // 2.1 actually installs: the warning is a caution, not a block, and the
-    // manifest records the host the merge targeted.
     const cfg21 = path.join(base, 'cfg-install');
     const r21 = runCli(['setup'], { env: envFor(cfg21, 'opencode v2.1.4'), input: 'y\n' });
     assert.equal(r21.status, 0, `2.1.4 install exit was ${r21.status}\nSTDOUT:\n${r21.stdout}\nSTDERR:\n${r21.stderr}`);
@@ -90,7 +73,6 @@ test('version gate: 1.x refused, 2.0/2.1 warn and install, 2.2.0 clean — docs 
     const m21 = JSON.parse(readFileSync(path.join(cfg21, 'oc-harness-setup.manifest.json'), 'utf8'));
     assert.equal(m21.hostVersion, '2.1.4', 'the install proceeded and journaled the host version');
 
-    // 2.2.0: clean run, banner parsed once, no warning.
     const cfg22 = path.join(base, 'cfg-22');
     const r22 = runCli(['setup'], { env: envFor(cfg22, 'opencode v2.2.0'), input: '' });
     assert.equal(r22.status, 0, `2.2.0 declined gate exit was ${r22.status}\nSTDOUT:\n${r22.stdout}\nSTDERR:\n${r22.stderr}`);
@@ -98,9 +80,6 @@ test('version gate: 1.x refused, 2.0/2.1 warn and install, 2.2.0 clean — docs 
     assert.ok((r22.stdout || '').includes('opencode 2.2.0 — OK'), 'the banner version is parsed out of `opencode v2.2.0`');
     assert.ok(!(r22.stdout || '').includes('opencode opencode'), 'the product name is not echoed twice');
 
-    // The documented contract must state all three tiers, in the same terms the
-    // code implements. A gate flip that leaves a doc behind fails here. Prose is
-    // flattened first: a wrapped line is formatting, not a different contract.
     const flat = (s) => s.replace(/\s+/g, ' ');
     for (const doc of ['README.md', 'docs/GUIDE.md']) {
       const text = flat(readFileSync(path.join(PKG_ROOT, doc), 'utf8'));
@@ -116,9 +95,6 @@ test('version gate: 1.x refused, 2.0/2.1 warn and install, 2.2.0 clean — docs 
 });
 
 test('--dry-run prints the manifest with orchestrator, state/, 18 and creates no files', { skip: WIN_SKIP }, () => {
-  // Hermetic fake opencode: the real CLI creates its config dir on `debug
-  // paths`, which would break the creates-nothing assertion. The fake only
-  // prints, so any created file is the installer's fault.
   const base = mkdtempSync(path.join(os.tmpdir(), 'oc-dry-'));
   const cfgDir = path.join(base, 'config');
   const fakeBin = path.join(base, 'fakebin');
@@ -154,7 +130,6 @@ test('package audit: files list exists, no leaks, 10/7/7 with 1:1 seam', { skip:
   assert.ok(!shipped.some((p) => p.includes(`${path.sep}test${path.sep}`)), 'test/ is not shipped');
   assert.ok(!pkg.files.includes('test') && !pkg.files.includes('CONTRIBUTING.md'), 'test/ and CONTRIBUTING.md not in files');
 
-  // Generic shapes only — no concrete machine, no real session, no model ids.
   const leakTests = [
     { label: 'absolute user path', test: /[a-z]:[\\/]users[\\/]/i },
     { label: 'ses_<id>', test: /ses_[a-z0-9]{16,}/ },
@@ -187,14 +162,6 @@ test('package audit: files list exists, no leaks, 10/7/7 with 1:1 seam', { skip:
   assert.equal(commandIds.length, 7, `7 commands (saw ${commandIds.length})`);
   assert.deepEqual([...commandIds].sort(), [...skillDirs].sort(), 'commands and skills are 1:1');
 
-  // OpenCode 2.2.0 config shape, pinned statically so a 2.1-shaped key goes red
-  // without needing a host on PATH. The live proof (host parses the emitted
-  // config and drops nothing) is test/host-schema.test.js.
-  //   2.2.0 truth: `plugins` is the canonical array of specifier STRINGS;
-  //   `permission`/`plugin` singular are the 1.x dialect the host migrates;
-  //   `permissions` is an array of {action, resource, effect}; `policies`
-  //   entries are filtered by a known action enum (unknown → dropped), so
-  //   `tool.use` is the only action this package may emit.
   const shippedConfig = parseJsoncForTest(readFileSync(path.join(PKG_ROOT, 'opencode.jsonc'), 'utf8'));
   for (const legacy of ['plugin', 'permission', 'mcpServers', 'mcp_servers']) {
     assert.ok(!(legacy in shippedConfig), `opencode.jsonc emits no 1.x \`${legacy}\` key`);
@@ -215,7 +182,6 @@ test('package audit: files list exists, no leaks, 10/7/7 with 1:1 seam', { skip:
   }
   assert.equal(shippedConfig.default_agent, 'orchestrator', 'default_agent is the 2.2.0 snake_case key');
 
-  // T4 packaging: every path the doctor requires ships in the tarball.
   for (const entry of ['gitignore.template', 'AGENTS.md', 'opencode.jsonc', '.docs', 'state-seed', 'scripts', 'agents', 'commands', 'skills', 'reference']) {
     assert.ok(pkg.files.includes(entry), `files ships ${entry}`);
   }
@@ -227,9 +193,6 @@ test('package audit: files list exists, no leaks, 10/7/7 with 1:1 seam', { skip:
 });
 
 test('a packed tarball installs and passes the doctor (no dotfile rename)', { skip: WIN_SKIP, timeout: 300000 }, () => {
-  // On Windows npm is an .cmd shim CreateProcess cannot launch directly
-  // (spawnSync('npm') → ENOENT, spawnSync('npm.cmd') → EINVAL), so npm runs
-  // through the shell as one quoted command string.
   const q = (a) => `"${String(a).replace(/"/g, '""')}"`;
   const npmSync = (args, opts = {}) => spawnSync(`npm ${args.map(q).join(' ')}`, { encoding: 'utf8', shell: true, ...opts });
   const npmProbe = npmSync(['--version']);
@@ -243,8 +206,6 @@ test('a packed tarball installs and passes the doctor (no dotfile rename)', { sk
     const pack = npmSync(['pack', '--json', '--pack-destination', tmp], { cwd: PKG_ROOT });
     assert.equal(pack.status, 0, `npm pack exit was ${pack.status}\nSTDOUT:\n${pack.stdout}\nSTDERR:\n${pack.stderr}`);
     const parsed = JSON.parse(pack.stdout || 'null');
-    // `npm pack --json` prints an array on some versions and a
-    // name-keyed object on others — either way, take entry zero.
     const entries = Array.isArray(parsed) ? parsed : Object.values(parsed || {});
     assert.ok(entries.length > 0 && entries[0].filename, 'npm pack --json names the tarball');
     const tgz = path.join(tmp, entries[0].filename);
@@ -289,9 +250,6 @@ test('a packed tarball installs and passes the doctor (no dotfile rename)', { sk
     assert.ok((r.stdout || '').includes(cfg), 'installed setup logs the literal <cfg> path');
 
     const installedCli = path.join(installedRoot, 'bin', 'cli.js');
-    // This test must never run the installer against the user's real
-    // `~\.config\opencode`: every run below re-asserts the tmpdir guard and
-    // the fake-opencode PATH before spawning the installed CLI.
     const packEnv = () => {
       assert.ok(path.resolve(cfg).startsWith(path.resolve(os.tmpdir())), 'cfg stays under os.tmpdir() — never the real config');
       return {
@@ -302,7 +260,6 @@ test('a packed tarball installs and passes the doctor (no dotfile rename)', { sk
       };
     };
 
-    // 1. Re-run idempotence with the SAME installed CLI, SAME cfg, SAME env.
     const rerun = spawnSync(process.execPath, [installedCli, 'setup'], {
       encoding: 'utf8',
       input: 'y\n',
@@ -314,7 +271,6 @@ test('a packed tarball installs and passes the doctor (no dotfile rename)', { sk
     assert.ok(!(rerun.stdout || '').includes('[FAIL]'), 're-run passes the doctor with no [FAIL]');
     assert.ok(existsSync(path.join(cfg, '.gitignore')), 're-run keeps <cfg>/.gitignore');
 
-    // 2. Uninstall with the SAME installed CLI, SAME cfg, SAME env.
     appendFileSync(path.join(cfg, 'state', 'lessons.md'), '\n- lifecycle note: adopter edit\n');
     const un = spawnSync(process.execPath, [installedCli, 'setup', '--uninstall'], {
       encoding: 'utf8',
@@ -329,7 +285,6 @@ test('a packed tarball installs and passes the doctor (no dotfile rename)', { sk
     assert.ok(readFileSync(path.join(cfg, 'state', 'lessons.md'), 'utf8').includes('lifecycle note: adopter edit'), 'adopter-edited state/lessons.md kept with the adopter edit');
     assert.ok(!existsSync(path.join(cfg, 'oc-harness-setup.manifest.json')), 'uninstall removed the manifest');
 
-    // 3. Reinstall with the SAME installed CLI, SAME cfg, SAME env.
     const re = spawnSync(process.execPath, [installedCli, 'setup'], {
       encoding: 'utf8',
       input: 'y\n',
@@ -344,9 +299,6 @@ test('a packed tarball installs and passes the doctor (no dotfile rename)', { sk
     assert.ok((re.stdout || '').includes('harness-doctor passed'), 'reinstall doctor line shows a pass (harness-doctor passed)');
   } finally {
     if (cfg) {
-      // The installer snapshots the config dir to `<cfg>.bak-oc-harness-setup-<stamp>`
-      // BESIDE it, so removing `cfg` alone leaks one snapshot per run. Sweep only
-      // this fixture's own sibling snapshots (name-prefixed), never the temp root.
       const parent = path.dirname(cfg);
       const prefix = `${path.basename(cfg)}.bak-oc-harness-setup-`;
       for (const name of readdirSync(parent)) {

@@ -4,8 +4,6 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createLifetimeTotals, defaultLifetimeTotalsPath } from "../src/tui/lifetime-totals.js";
 
-// The durable high-water ledger. Each test gets its own directory, so no
-// machine config or earlier test can leak into the file under test.
 
 let directory: string;
 let path: string;
@@ -55,7 +53,6 @@ describe("the lifetime totals ledger", () => {
     first.dispose();
     const fresh = createLifetimeTotals({ path });
     expect(fresh.read("root")).toBe(3.25);
-    // A live figure that shrank after host pruning cannot lower the row.
     fresh.record("root", 0.5);
     expect(fresh.read("root")).toBe(3.25);
   });
@@ -87,12 +84,10 @@ describe("the lifetime totals ledger", () => {
   });
 
   test("an unwritable target never throws", () => {
-    // A directory where the file should be makes both read and rename fail.
     writeFileSync(join(directory, "blocker"), "");
     const blocked = join(directory, "blocker", "totals.json");
     const ledger = createLifetimeTotals({ path: blocked });
     expect(() => ledger.record("root", 9)).not.toThrow();
-    // The in-process high-water still holds even without persistence.
     expect(ledger.read("root")).toBe(9);
     expect(() => ledger.dispose()).not.toThrow();
     expect(ledger.read("root")).toBe(9);
@@ -108,13 +103,8 @@ describe("the lifetime totals ledger", () => {
     const ids = ["r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7"];
     for (const id of ids) ledger.record(id, 10);
 
-    // Eight roots under a four-root cap: the in-memory high-water map must be
-    // bounded, so exactly four roots were dropped. This is red on the
-    // unbounded implementation, where no eviction ever happens.
     expect(evicted.length).toBe(4);
-    // The last recorded root is the drawn one and survives in memory.
     expect(ledger.read("r7")).toBe(10);
-    // Lossless: every evicted root still reads from the on-disk ledger.
     for (const id of evicted) expect(ledger.read(id)).toBe(10);
     ledger.dispose();
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(
@@ -132,8 +122,6 @@ describe("the lifetime totals ledger", () => {
     ledger.record("old", 5);
     ledger.record("b", 5);
     ledger.record("c", 5);
-    // "old" is the least-recently-used root. Drawing it refreshes its
-    // recency, so the cap must drop other roots instead of the drawn one.
     ledger.read("old");
     ledger.record("d", 5);
     ledger.record("e", 5);
@@ -162,13 +150,11 @@ describe("the lifetime totals ledger", () => {
     };
     const ledger = createLifetimeTotals({ path: join(directory, "totals.json"), io, flushIntervalMs: 60_000 });
     for (let value = 1; value <= 100; value += 1) ledger.record("root", value);
-    // Trailing-edge coalesce: nothing reaches disk during the burst.
     expect(writes).toBe(0);
     expect(ledger.read("root")).toBe(100);
     ledger.dispose();
     expect(writes).toBe(1);
     expect(JSON.parse(contents ?? "")).toEqual({ root: 100 });
-    // A second dispose has nothing pending and writes nothing.
     ledger.dispose();
     expect(writes).toBe(1);
   });

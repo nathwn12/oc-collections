@@ -12,9 +12,6 @@ const HOST_IDS = [
   "opentui:runtime-module:%40opentui%2Fcore",
 ] as const;
 
-// That the host loader resolves these ids is the host's contract. What this
-// package can prove alone is the shipped shape: the entry asks the host for
-// its runtime modules, and it imports nothing else except Node builtins.
 test("shipped TUI entry imports host runtime ids, not bare copies", async () => {
   const source = await readFile(tui, "utf8");
   const specifiers = [...source.matchAll(/\bfrom\s+"([^"]+)"/g)].map((match) => match[1] ?? "");

@@ -19,7 +19,6 @@ import { createReporter } from "../dist/report.js"
  * check alone never runs the bridge.
  */
 
-/** Minimal V2 context; records tool transforms and session hook callbacks. */
 function fakeContext() {
   const transforms = []
   const sessionHooks = new Map()
@@ -124,7 +123,6 @@ test("contract: a well-formed V1 tool still registers and runs", async () => {
 })
 
 test("contract: a wrong-typed generation setting never reaches the model request", async () => {
-  // Plain JS on purpose: this is the cast/JS-plugin path the types cannot catch.
   const { ctx, sessionHooks } = fakeContext()
   const warnings = []
   const reporter = createReporter("params", { sink: (line) => warnings.push(line) })
@@ -153,12 +151,7 @@ test("contract: a wrong-typed generation setting never reaches the model request
 
 test("contract: the vendored V1 types reject an unexecutable tool and a non-numeric setting", () => {
   // The compile-time half: `types/v1-contract.assert.ts` carries @ts-expect-error
-  // on every shape the contract must refuse. A looser contract makes those
-  // directives unused (TS2578), so tsc exits non-zero here.
   const config = fileURLToPath(new URL("./types/tsconfig.json", import.meta.url))
-  // TypeScript 7 no longer exports the compiler API or the old bin/tsc
-  // subpath. Resolve the package entry, derive its root, then run its bin
-  // directly; this works with both the TS 5 JS compiler and TS 7 launcher.
   const tsEntry = createRequire(import.meta.url).resolve("typescript")
   const tsBin = path.join(path.dirname(path.dirname(tsEntry)), "bin", "tsc")
   const result = spawnSync(process.execPath, [tsBin, "-p", config], { encoding: "utf8" })

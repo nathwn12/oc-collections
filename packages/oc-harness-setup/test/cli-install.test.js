@@ -1,9 +1,3 @@
-/**
- * CLI install shard: full upgrade install, 0.4.x upgrade, additive policy and
- * merge, doctor (negative, T1, T2), and uninstall. Owns the order-sensitive
- * shared.cfg chain: the upgrade install writes shared, the negative doctor and
- * uninstall read it, so they stay in this file in the original order.
- */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -33,24 +27,20 @@ test('real install upgrades a prior 0.3.3 tree (fake opencode, real doctor)', { 
   mkdirSync(fakeBin, { recursive: true });
   writeFakeOpencode(fakeBin);
 
-  // Prior tree: stale 0.3.3 pack files, a STOCK AGENTS.md (hash matches), and
-  // the 0.5.0 custom `/goal` command + skill that the rename retires.
   const oldAgents = '# old AGENTS contract\n';
   const oldSkill = '---\nname: old\ndescription: old skill\n---\n';
   const editedX = '---\nname: edited\ndescription: edited skill v1\n---\n';
   const editedY = '---\nname: edited\ndescription: edited skill v2, adopter-modified\n---\n';
   const priorAgent = '# old verify agent v1\n';
-  // Adopter-edited but still a legal agent (description+steps), so the doctor
-  // grades the harness rather than this fixture's own file.
   const userAgent = '---\ndescription: my own verifier\nsteps: 12\n---\n# my verifier, adopter-modified\n';
   const priorTree = {
     'agents/build.md': '# old build agent\n',
-    'agents/verify-agent.md': userAgent, // on disk: user-edited (differs from manifest hash)
+    'agents/verify-agent.md': userAgent,
     'commands/build.md': '# old build command\n',
     'commands/goal.md': '# old custom /goal command\n',
     'skills/goal/SKILL.md': '---\nname: goal\ndescription: old goal skill\n---\n',
     'skills/old/SKILL.md': oldSkill,
-    'skills/edited/SKILL.md': editedY, // on disk: adopter-modified (differs from manifest hash X)
+    'skills/edited/SKILL.md': editedY,
     'reference/old.md': '# old reference\n',
     'scripts/old.ps1': '# old script\n',
     'AGENTS.md': oldAgents,
@@ -60,12 +50,9 @@ test('real install upgrades a prior 0.3.3 tree (fake opencode, real doctor)', { 
     const p = path.join(cfg, rel);
     mkdirSync(path.dirname(p), { recursive: true });
     writeFileSync(p, text);
-    // The edited skill journals hash X while the disk holds Y; the edited
-    // agent journals the prior installed bytes while the disk holds the user's.
     const hash = rel === 'skills/edited/SKILL.md' ? sha256Text(editedX)
       : rel === 'agents/verify-agent.md' ? sha256Text(priorAgent)
       : sha256Text(text);
-    // Prior manifests may spell paths with either separator; pin forward slashes here.
     priorFiles.push({ path: rel.split(path.sep).join('/'), hash, action: 'written' });
   }
   writeFileSync(path.join(cfg, 'oc-harness-setup.manifest.json'), JSON.stringify({
@@ -73,8 +60,6 @@ test('real install upgrades a prior 0.3.3 tree (fake opencode, real doctor)', { 
     configDir: cfg, files: priorFiles,
   }, null, 2));
 
-  // Adopter config: model + plugins keys the merge must keep, plus a stale
-  // `skill old allow` (pruned with its skill) and a custom shell rule (kept).
   const adopterConfig = {
     model: 'keeper-model',
     plugins: ['oc-flight-deck', 'adopter-plugin'],
@@ -89,23 +74,18 @@ test('real install upgrades a prior 0.3.3 tree (fake opencode, real doctor)', { 
   const env = {
     OPENCODE_CONFIG_DIR: cfg,
     FAKE_OPENCODE_CONFIG: cfg,
-    // The preserved adopter plugin must resolve in the fake registry or Law 6
-    // (correctly) fails the install — same as a real adopter plugin installed
-    // in the real registry.
     FAKE_OPENCODE_PLUGINS: 'adopter-plugin',
     PATH: fakePath(fakeBin),
   };
   const r = runCli(['setup'], { env, input: 'y\n', cwd: cfg });
   assert.equal(r.status, 0, `setup exit was ${r.status}\nSTDOUT:\n${r.stdout}\nSTDERR:\n${r.stderr}`);
 
-  // The shipped agent roster lands; a freshly copied agent is the pack bytes.
   const agentIds = readdirSync(path.join(cfg, 'agents')).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3));
   assert.deepEqual([...agentIds].sort(), [...EXPECTED_AGENTS].sort(), `${EXPECTED_AGENTS.length} agents installed`);
   const freshAgent = readFileSync(path.join(cfg, 'agents', 'code-agent.md'), 'utf8');
   assert.equal(freshAgent, readFileSync(path.join(PKG_ROOT, 'agents', 'code-agent.md'), 'utf8'), 'a fresh agent carries the shipped bytes');
   assert.ok(!/^model:/m.test(freshAgent), 'a shipped agent carries no model: line');
 
-  // 6 skills + 6 commands land, 12 refs, state files, GLOSSARY.
   const skillDirs = readdirSync(path.join(cfg, 'skills'), { withFileTypes: true })
     .filter((e) => e.isDirectory() && e.name !== '_shared')
     .map((e) => e.name);
@@ -120,30 +100,24 @@ test('real install upgrades a prior 0.3.3 tree (fake opencode, real doctor)', { 
   assert.ok(existsSync(path.join(cfg, 'state', 'lessons.md')), 'state/lessons.md installed');
   assert.ok(existsSync(path.join(cfg, 'GLOSSARY.md')), 'GLOSSARY.md installed');
 
-  // Stale 0.3.3 files are retired (bytes matched the prior manifest).
   for (const rel of ['agents/build.md', 'commands/build.md', 'skills/old/SKILL.md', 'reference/old.md', 'scripts/old.ps1']) {
     assert.ok(!existsSync(path.join(cfg, rel)), `${rel} retired`);
   }
 
-  // Modified prior file is archived with the adopter's bytes, active path gone.
   assert.ok(!existsSync(path.join(cfg, 'skills', 'edited', 'SKILL.md')), 'edited active path is gone');
   const archived = path.join(cfg, 'state', 'archive', 'legacy-0.3.x', 'skills', 'edited', 'SKILL.md');
   assert.ok(existsSync(archived), 'edited skill archived under state/archive/legacy-0.3.x/');
   assert.equal(readFileSync(archived, 'utf8'), editedY, 'archive holds the adopter-modified bytes');
 
-  // Stock AGENTS.md (prior hash matched) is replaced by the current contract.
   const agents = readFileSync(path.join(cfg, 'AGENTS.md'), 'utf8');
   assert.ok(!agents.includes('old AGENTS'), 'old AGENTS.md bytes are gone');
 
-  // Adopter-edited incoming file: their bytes stay untouched and the new
-  // version lands beside the file as `.new` — never archived, never replaced.
   const publicAgent = readFileSync(path.join(PKG_ROOT, 'agents', 'verify-agent.md'), 'utf8');
   assert.equal(readFileSync(path.join(cfg, 'agents', 'verify-agent.md'), 'utf8'), userAgent, 'the adopter-edited agent is byte-identical');
   assert.equal(readFileSync(path.join(cfg, 'agents', 'verify-agent.md.new'), 'utf8'), publicAgent, 'the new agent version landed beside it as .new');
   assert.ok(!existsSync(path.join(cfg, 'state', 'archive', 'legacy-0.3.x', 'agents', 'verify-agent.md')), 'a kept file is never archived');
   assert.match(r.stdout || '', /kept user file agents\/verify-agent\.md, wrote agents\/verify-agent\.md\.new/, 'the keep is reported with the .new path');
 
-  // Merged opencode.jsonc: adopter keys kept, stale skill allows pruned, distro policy wins.
   const merged = JSON.parse(stripLineComments(readFileSync(path.join(cfg, 'opencode.jsonc'), 'utf8')));
   assert.equal(merged.model, 'keeper-model', 'adopter model kept');
   assert.ok((merged.plugins || []).includes('adopter-plugin'), 'adopter plugin kept');
@@ -160,7 +134,6 @@ test('real install upgrades a prior 0.3.3 tree (fake opencode, real doctor)', { 
     assert.ok(typeof p.resource === 'string' && p.resource.length > 0, 'every policy entry has a resource');
   }
 
-  // Journal lists the retirements and the archive entry.
   const manifest = JSON.parse(readFileSync(path.join(cfg, 'oc-harness-setup.manifest.json'), 'utf8'));
   const retired = manifest.files.filter((f) => f.action === 'retired').map((f) => f.path).sort();
   assert.deepEqual(retired, ['agents/build.md', 'commands/build.md', 'commands/goal.md', 'reference/old.md', 'scripts/old.ps1', 'skills/goal/SKILL.md', 'skills/old/SKILL.md'].sort());
@@ -174,12 +147,6 @@ test('real install upgrades a prior 0.3.3 tree (fake opencode, real doctor)', { 
   assert.equal(posix(agentEntry.newPath || ''), 'agents/verify-agent.md.new', 'the kept entry records the .new beside it');
   assert.equal(agentEntry.prevHash, sha256Text(userAgent), 'the kept entry records the adopter bytes it found');
 
-  // Separator-normalization pin: a second run sees the agent still held by
-  // the adopter and must carry forward the earlier kept truth, even though the
-  // prior manifest spelled paths with forward slashes. Otherwise --uninstall
-  // would treat a file the harness never wrote as its own.
-  // Simulate a prior manifest written with the other separator: rewrite every
-  // journal path to forward slashes before the second run reads it.
   const manifestPath = path.join(cfg, 'oc-harness-setup.manifest.json');
   const manifestX = JSON.parse(readFileSync(manifestPath, 'utf8'));
   for (const f of manifestX.files) f.path = String(f.path).replace(/\\/g, '/');
@@ -202,13 +169,10 @@ test('real install upgrades a prior 0.3.3 tree (fake opencode, real doctor)', { 
   shared.editedY = editedY;
   shared.userAgent = userAgent;
 });
-/* ---------------- 0.4.x plugin residue + kept template + same-version re-run ---------------- */
 
 test('0.4.x upgrade drops plugin residue, keeps an edited template with the new one beside it, and keeps a re-added plugin on a same-version re-run', { skip: WIN_SKIP, timeout: 300000 }, () => {
   const shippedTemplate = readFileSync(path.join(PKG_ROOT, 'state-seed', 'template.md'), 'utf8');
   const originalBytes = '# original template v0.4.1\n';
-  // Adopter-edited yet still legal under the doctor's fixed key order, so the
-  // run grades the install policy rather than this fixture's own file.
   const editedBytes = [
     '# adopter-edited template — my own copy',
     'id: <session-id>',
@@ -226,7 +190,6 @@ test('0.4.x upgrade drops plugin residue, keeps an edited template with the new 
   assert.ok(editedBytes !== originalBytes, 'edited bytes differ from the prior hash');
   const origHash = sha256Text(originalBytes);
 
-  // Fixture A: prior 0.4.1 carries the retired distro plugin; template on disk is edited.
   const baseA = mkdtempSync(path.join(os.tmpdir(), 'oc-04x-a-'));
   const cfgA = path.join(baseA, 'cfg');
   mkdirSync(path.join(cfgA, 'state'), { recursive: true });
@@ -263,9 +226,6 @@ test('0.4.x upgrade drops plugin residue, keeps an edited template with the new 
     rmSync(baseA, { recursive: true, force: true });
   }
 
-  // Fixture B: same-version re-run keeps a deliberately re-added plugin, and a
-  // 1.x `[specifier, options]` tuple is reduced to its specifier (2.2.0 drops a
-  // tuple entry outright, so keeping the tuple would silently unload the plugin).
   const baseB = mkdtempSync(path.join(os.tmpdir(), 'oc-04x-b-'));
   const cfgB = path.join(baseB, 'cfg');
   mkdirSync(path.join(cfgB, 'state'), { recursive: true });
@@ -308,12 +268,7 @@ test('0.4.x upgrade drops plugin residue, keeps an edited template with the new 
     rmSync(baseB, { recursive: true, force: true });
   }
 });
-/* ---------------- additive policy: keep the adopter's bytes, update our own ---------------- */
 
-// The install policy is per destination state, never per file name:
-//   package-owned (still matches what we installed) → updated in place
-//   adopter-owned (matches nothing we recorded)     → kept byte-identical,
-//                                                     new bytes beside it as .new
 test('an edited file is kept byte-identical with a .new beside it; an unmodified package file updates in place', { skip: WIN_SKIP, timeout: 300000 }, () => {
   const { base, cfg, run } = makeGoalFixture('oc-additive-');
   try {
@@ -359,7 +314,6 @@ test('an edited file is kept byte-identical with a .new beside it; an unmodified
     rmSync(base, { recursive: true, force: true });
   }
 });
-/* ---------------- additive merge: the adopter's key value wins, and says so ---------------- */
 
 test('a user-set install-owned key survives the merge, is reported, and the shipped deny block still lands', { skip: WIN_SKIP, timeout: 300000 }, () => {
   const { base, cfg, run } = makeGoalFixture('oc-additive-merge-');
@@ -468,18 +422,14 @@ test('uninstall keeps adopter edits, removes harness files, restores originals',
   const r = runCli(['setup', '--uninstall'], { env: shared.env, cwd: shared.cfg });
   assert.equal(r.status, 0, `uninstall exit was ${r.status}\nSTDOUT:\n${r.stdout}\nSTDERR:\n${r.stderr}`);
 
-  // Adopter-modified state survives.
   const lessons = readFileSync(path.join(shared.cfg, 'state', 'lessons.md'), 'utf8');
   assert.ok(lessons.includes('adopter note'), 'modified state/lessons.md kept');
 
-  // Harness files are gone. The adopter-edited orchestrator was never ours, so
-  // it stays byte-identical and only the `.new` beside it is swept.
   for (const rel of ['skills/loop/SKILL.md', 'commands/loop.md']) {
     assert.ok(!existsSync(path.join(shared.cfg, rel)), `${rel} removed`);
   }
   assert.ok(!existsSync(path.join(shared.cfg, 'agents', 'verify-agent.md.new')), 'agents/verify-agent.md.new swept');
 
-  // Pre-install originals come back from the backup.
   assert.equal(readFileSync(path.join(shared.cfg, 'AGENTS.md'), 'utf8'), shared.oldAgents, 'original AGENTS.md restored');
   assert.equal(readFileSync(path.join(shared.cfg, 'agents', 'build.md'), 'utf8'), shared.oldBuildAgent, 'retired file restored from backup');
   assert.equal(readFileSync(path.join(shared.cfg, 'skills', 'edited', 'SKILL.md'), 'utf8'), shared.editedY, 'archived file restored from backup (pre-install bytes Y)');

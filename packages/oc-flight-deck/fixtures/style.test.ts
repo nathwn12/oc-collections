@@ -35,8 +35,6 @@ describe("configurable rail styling", () => {
     expect(sidebarTextLines(config, populatedSource)).toEqual(baselineRail);
 
     const lines = railLines(config, populatedSource);
-    // Every rail line is a live row: the fixed branding lines moved to the
-    // sidebar footer slot in 0.8.0.
     expect(lines.map((line) => line.field)).toEqual([...config.sidebar.rows]);
     expect(lines.map((line) => railLineStyle(config.style, line))).toEqual(
       config.sidebar.rows.map(() => config.style.rows.wildcard),
@@ -50,12 +48,9 @@ describe("configurable rail styling", () => {
     expect(issues).toEqual([]);
 
     const lines = railLines(config, populatedSource);
-    // Every rail line is live: the fixed branding lines moved to the sidebar
-    // footer slot in 0.8.0, and the wildcard must not touch them.
     for (const line of lines) {
       expect(railLineStyle(config.style, line)).toEqual({ color: "warning", attributes: ["bold", "underline"] });
     }
-    // The footer's fixed branding lines still take `style.lines`, not the wildcard.
     const branding = { text: "▸ FLIGHT DECK" };
     expect(railLineStyle(config.style, branding)).toEqual(DEFAULT_STYLE.lines);
   });
@@ -169,9 +164,6 @@ describe("style role descriptors", () => {
 
   test("pins each text-attribute bit to its renderer descriptor literal", () => {
     expect(attributeMask([])).toBeUndefined();
-    // Each of the 8 attribute bits, individually: the local literal must match
-    // the vendored renderer's enum member, and the enum member its numeric
-    // bit — so a renderer change fails loudly instead of desyncing silently.
     expect(attributeMask(["bold"])).toBe(TextAttributes.BOLD);
     expect(TextAttributes.BOLD).toBe(1);
     expect(attributeMask(["dim"])).toBe(TextAttributes.DIM);
@@ -188,7 +180,6 @@ describe("style role descriptors", () => {
     expect(TextAttributes.HIDDEN).toBe(64);
     expect(attributeMask(["strikethrough"])).toBe(TextAttributes.STRIKETHROUGH);
     expect(TextAttributes.STRIKETHROUGH).toBe(128);
-    // Combined bits still OR together.
     expect(attributeMask(["bold", "italic", "strikethrough"])).toBe(
       TextAttributes.BOLD | TextAttributes.ITALIC | TextAttributes.STRIKETHROUGH,
     );
@@ -197,10 +188,6 @@ describe("style role descriptors", () => {
 
 describe("rail line spans", () => {
   test("maps only the flagged window to the error role, inheriting elsewhere", () => {
-    // The decision used to live inline in the JSX, where the render harness
-    // cannot see it: its theme carries no feedback tokens, so a colour assertion
-    // there would pass even if every window turned red. This asserts the role
-    // mapping itself.
     const { config } = resolveConfig({ sidebar: { rows: ["go"] } });
     const source = {
       go: {
@@ -215,12 +202,10 @@ describe("rail line spans", () => {
     expect(line.text).toBe("go        ○ 0 ● 95 ◑ 39");
 
     const spans = railLineSpans(line, railLineStyle(config.style, line));
-    // Only the flagged window's dial and number take `error`; 5h and 1m inherit.
     expect(spans.filter((span) => span.color === "error")).toEqual([{ text: "● 95", color: "error" }]);
     expect(
       spans.filter((span) => span.color !== "error").every((span) => span.color === config.style.rows.wildcard.color),
     ).toBe(true);
-    // The plain view is still the exact join of the runs.
     expect(spans.map((span) => span.text).join("")).toBe(line.text);
   });
 });

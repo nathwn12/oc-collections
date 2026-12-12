@@ -1,7 +1,3 @@
-// Offline proof for the wire layer. Every socket here is a Duplex from
-// node:stream and every timer is a hand-fired fake, so no test opens a real pipe
-// or waits on a clock. A refused connect throws synchronously; the client has to
-// survive that too, because a Discord that is not running is the normal case.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Duplex } from 'node:stream';
@@ -15,8 +11,6 @@ import {
   createClient,
 } from '../src/ipc.mjs';
 
-// Byte for byte what Discord Canary answered to client id 123456789012345678:
-// opcode 2 CLOSE, a 43-byte body, {"code":4000,"message":"Invalid Client ID"}.
 const CLOSE_INVALID_CLIENT_ID = Buffer.from(
   '020000002b0000007b22636f6465223a343030302c226d657373616765223a22496e76616c696420436c69656e74204944227d',
   'hex',
@@ -51,8 +45,6 @@ function fakeSocket(target) {
   socket.path = target;
   socket.writes = writes;
   socket.frames = () => (writes.length ? createDecoder().push(Buffer.concat(writes)) : []);
-  // A Duplex defers pushed readable data to a macrotask. Emitting the event
-  // directly keeps every settlement inside the microtask queue.
   socket.receive = (frame) => socket.emit('data', frame);
   return socket;
 }

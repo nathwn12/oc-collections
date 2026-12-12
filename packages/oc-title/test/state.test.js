@@ -62,8 +62,6 @@ test("deriveState returns parked for an idle record without an outcome", () => {
   expect(deriveState({ time: { busy: 0, idle: 20 } })).toBe("parked");
 });
 
-// A live record proves the shape: outcome is set on every session that ever ran,
-// including ones sitting idle and unarchived, so it cannot mean closed.
 test("deriveState reads outcome as the last run, not as a closed session", () => {
   expect(deriveState({ time: { busy: 0, idle: 20 }, outcome: "succeeded" })).toBe("parked");
   expect(deriveState({ time: { busy: 30, idle: 20 }, outcome: "succeeded" }, 31)).toBe("active");

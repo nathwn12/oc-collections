@@ -1,4 +1,3 @@
-/** @jsxImportSource @opentui/solid */
 import { expect, test } from "bun:test"
 import { RGBA } from "@opentui/core"
 import type { Plugin } from "@opencode/plugin/tui"
@@ -31,7 +30,6 @@ function plugin(id: string, status: "active" | "failed"): InstalledPlugin {
   return { id, source: { type: "package", target: id }, state: { status } }
 }
 
-/** Mirrors the slot render: the store lives at the host boundary, the rendered props are plain values. */
 function harness(items: InstalledPlugin[], open = true) {
   const [state, setState] = createStore({ items, open })
   const onToggle = () => {

@@ -37,7 +37,6 @@ const HEALTHY = {
   flightPlan: { available: true, goalPresent: true, planPresent: true, logPresent: false, blockChars: 12 },
 };
 
-/** Plain-object host store holding the guard value, with write counting. */
 function fakeHost(initialValue: unknown = null) {
   const state: { value: unknown } = { value: initialValue };
   const seen: { keys: string[]; writes: number } = { keys: [], writes: 0 };
@@ -64,7 +63,6 @@ function depsReturning(payload: unknown, calls: string[] = []): GuardDeps {
   return {
     status: async ({ sessionID }: { readonly sessionID: string }) => {
       calls.push(sessionID);
-      // Return a deep copy so a test cannot mutate the fixture through the store.
       return JSON.parse(JSON.stringify(payload)) as unknown;
     },
   };
@@ -109,8 +107,6 @@ describe("guard row tokens", () => {
     expect(statLine("guard", { guard: { flightPlan: { available: false } } })).toBe(
       "guard     unknown",
     );
-    // Unavailable outranks a breach elsewhere: without the full picture the
-    // row must not claim to know the worst signal.
     const breachPlusDown = {
       airworthiness: { available: true, findings: 5 },
       warden: { available: false },
@@ -123,8 +119,6 @@ describe("guard row tokens", () => {
       expect(statLine("guard", { guard })).toBeUndefined();
       expect(statLine("guard", {})).toBeUndefined();
     }
-    // Missing or garbage `available` drops the section; with nothing usable
-    // left there is no row, not a false ok.
     expect(statLine("guard", { guard: { airworthiness: { findings: 2 } } })).toBeUndefined();
     expect(statLine("guard", { guard: { warden: { available: "yes", breaches: 2 } } })).toBeUndefined();
   });
@@ -164,7 +158,6 @@ describe("guard row tokens", () => {
       const line = statLine("guard", { guard });
       expect(line).toMatch(/^guard\s+\S/);
       expect(line).toMatch(/^[\x00-\x7F]*$/);
-      // The longest realistic token still fits the rail budget with room.
       expect(line!.length).toBeLessThanOrEqual(24);
     }
   });
@@ -181,9 +174,6 @@ describe("guard row tokens", () => {
     for (const source of hostile) {
       expect(() => statLine("guard", (source ?? {}) as never)).not.toThrow();
     }
-    // The getter sits on a path `guardToken` actually reads (`warden`, and a
-    // count inside it), so this proves the read path is defensive — not just
-    // that an unread property is ignored.
     expect(() => statLine("guard", { guard: { get warden() { throw new Error("x"); } } })).not.toThrow();
     expect(statLine("guard", { guard: { get warden() { throw new Error("x"); } } })).toBeUndefined();
     expect(
@@ -315,7 +305,6 @@ describe("guard bridge", () => {
     expect(bridge?.status).toBeDefined();
 
     mode = "refused";
-    // Force a re-poll on a new session: the follow fetches immediately.
     bridge?.follow("ses_b");
     const refusedWrites = seen.writes;
     await waitFor(() => seen.writes > refusedWrites, "refused poll to write");
@@ -336,7 +325,6 @@ describe("guard bridge", () => {
 
   test("keeps polling an unavailable RPC so a late install appears", async () => {
     const { host, seen } = fakeHost();
-    // No deps and no client rpc: every poll writes null, but the bridge stays.
     const bridge = startGuardBridge(host, undefined, 5);
     expect(bridge).toBeDefined();
     bridge?.follow("ses_a");
@@ -348,16 +336,12 @@ describe("guard bridge", () => {
   test("follows only session changes", async () => {
     const calls: string[] = [];
     const { host } = fakeHost();
-    // Long poll interval so no timer tick can land during this test:
-    // only explicit follow() calls may add a fetch here.
     const bridge = startGuardBridge(host, depsReturning(HEALTHY, calls), 60_000);
     bridge?.follow("ses_a");
     await waitFor(() => bridge?.status?.warden?.available === true, "first follow poll to land");
     const first = calls.length;
     expect(first).toBeGreaterThanOrEqual(1);
 
-    // Same session: no immediate re-fetch. follow() decides synchronously,
-    // so a macrotask flush is enough to expose a wrongful fetch.
     bridge?.follow("ses_a");
     await flush();
     expect(calls.length).toBe(first);
@@ -396,7 +380,6 @@ describe("guard bridge", () => {
     expect(bridge?.status).toBeUndefined();
     bridge?.dispose();
 
-    // A store that starts failing mid-run stops the timer instead of raising.
     let calls = 0;
     const flaky: GuardHost = {
       storage: {
@@ -430,10 +413,6 @@ describe("guard bridge", () => {
   });
 
   test("invokes the real-client rpc factory directly, never via .call", async () => {
-    // The real client builds `client.rpc` as
-    // `Object.assign(makeRpc(...), raw.rpc)`, so the callable factory carries
-    // a `.call` property (the raw `rpc.call` endpoint) that shadows
-    // `Function.prototype.call`. The bridge must invoke the factory directly.
     const factoryInputs: unknown[] = [];
     const remoteInputs: string[] = [];
     let callPropHits = 0;
@@ -472,7 +451,6 @@ describe("guard bridge", () => {
     });
     const bridge = startGuardBridge(host, { status: () => gate }, 1_000);
     bridge?.follow("ses_a");
-    // The immediate clear wrote null; the gated poll is still in flight.
     expect(state.value).toBeNull();
     bridge?.dispose();
     release(HEALTHY);
@@ -522,10 +500,6 @@ describe("guard bridge", () => {
     };
     const bridge = startGuardBridge(host, deps, 5);
     bridge?.follow("ses_a");
-    // The first poll is held at a gate. Timer ticks skip while a poll is
-    // pending, so the remaining overlap path is a forced follow() poll:
-    // retarget the bridge, let the newer poll land first, and the stale
-    // breach from the held poll must never overwrite it.
     bridge?.follow("ses_b");
     await waitFor(() => bridge?.status?.warden?.breaches === 0, "newer overlapping poll to land");
     releaseFirst({ warden: { available: true, breaches: 9 } });
@@ -551,7 +525,6 @@ describe("guard bridge", () => {
     bridge?.follow("ses_a");
     expect(pending.map((entry) => entry.sessionID)).toEqual(["ses_a", "ses_b", "ses_a"]);
     const breachy = { warden: { available: true, breaches: 4 } };
-    // Resolve newest first, then stale ones out of order.
     pending[2]!.resolve(HEALTHY);
     await waitFor(() => bridge?.status?.warden?.breaches === 0, "newest response to land");
     expect(bridge?.status?.warden?.breaches).toBe(0);
@@ -587,7 +560,6 @@ describe("guard bridge", () => {
     bridge?.follow("ses_a");
     await waitFor(() => writes >= 1, "failing clear write");
     await waitIntervals(4, 5);
-    // Without the fix this keeps failing on every tick; stopped means one write.
     expect(writes).toBe(1);
     bridge?.dispose();
   });
@@ -616,7 +588,6 @@ describe("guard bridge", () => {
     expect(afterFollow).toBeGreaterThanOrEqual(1);
     bridge?.follow(undefined);
     await flush();
-    // No further timer writes after the failing clear stopped it.
     expect(writes).toBe(afterFollow + 1);
     bridge?.dispose();
   });

@@ -12,8 +12,6 @@ import {
   formatEffort,
 } from '../src/presence.mjs';
 
-// The snapshot carries retired fields on purpose: none of them may reach the
-// card. openedAt is when OpenCode opened, not the turn's startedAt.
 const snapshot = {
   model: 'deepseek-v4.1-flash',
   modelName: 'DeepSeek V4.1 Flash 1017',

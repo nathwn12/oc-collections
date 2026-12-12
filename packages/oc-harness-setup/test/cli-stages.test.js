@@ -1,10 +1,3 @@
-/**
- * Staged setup wrapper: the six-stage registry, the additive flags, the
- * progress file, and the guarantee that plain `setup` is unchanged.
- *
- * Every run is hermetic: a scratch config dir under os.tmpdir() and a fake
- * `opencode` on PATH. No network, no live config, no external install.
- */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -29,9 +22,6 @@ function registryFrom(text) {
   return out;
 }
 
-// A piped burst of answers is not how a person uses --ask: each answer is
-// typed after its prompt appears. Feed one line when its prompt is seen, so
-// readline always has a pending question when the line arrives.
 function runAsk(env, cwd, answers) {
   const markers = ['Type y to continue', 'Keep your values', 'Install the playbook'];
   return new Promise((resolve) => {
@@ -65,7 +55,6 @@ function stageFixture(prefix) {
   return { base, cfg, env: { OPENCODE_CONFIG_DIR: cfg, FAKE_OPENCODE_CONFIG: cfg, PATH: fakePath(fakeBin) } };
 }
 
-/* -------------------------------- test 1 ------------------------------ */
 
 test('stage ids and titles come from stages.yaml and --list-stages prints them', { skip: WIN_SKIP }, () => {
   const registry = registryFrom(readFileSync(path.join(PKG_ROOT, 'stages.yaml'), 'utf8'));
@@ -79,7 +68,6 @@ test('stage ids and titles come from stages.yaml and --list-stages prints them',
   for (const s of registry) assert.ok(lines.some((l) => l.includes(s.title)), `title ${s.title} is printed`);
 });
 
-/* -------------------------------- test 2 ------------------------------ */
 
 test('--stage plan stops before any write', { skip: WIN_SKIP }, () => {
   const { base, cfg, env } = stageFixture('oc-stages-plan-');
@@ -97,7 +85,6 @@ test('--stage plan stops before any write', { skip: WIN_SKIP }, () => {
   }
 });
 
-/* -------------------------------- test 3 ------------------------------ */
 
 test('--from verify skips the writes', { skip: WIN_SKIP }, () => {
   const { base, cfg, env } = stageFixture('oc-stages-from-');
@@ -116,10 +103,7 @@ test('--from verify skips the writes', { skip: WIN_SKIP }, () => {
   }
 });
 
-/* -------------------------- --from derivation -------------------------- */
 
-// A --from start skips plan, so its read-only inputs must come from the same
-// derivation the plan stage uses. This was a null-deref crash in makeBackup.
 test('--from write derives its inputs and completes', { skip: WIN_SKIP }, () => {
   const { base, cfg, env } = stageFixture('oc-stages-from-write-');
   try {
@@ -135,7 +119,6 @@ test('--from write derives its inputs and completes', { skip: WIN_SKIP }, () => 
   }
 });
 
-// The last stage id must also work: no writes, no prompt, exit 0.
 test('--from report still exits 0', { skip: WIN_SKIP }, () => {
   const { base, cfg, env } = stageFixture('oc-stages-from-report-');
   try {
@@ -149,7 +132,6 @@ test('--from report still exits 0', { skip: WIN_SKIP }, () => {
   }
 });
 
-/* -------------------------------- test 4 ------------------------------ */
 
 test('plain setup still runs all six stages and exits as before', { skip: WIN_SKIP }, () => {
   const { base, cfg, env } = stageFixture('oc-stages-plain-');
@@ -169,7 +151,6 @@ test('plain setup still runs all six stages and exits as before', { skip: WIN_SK
   }
 });
 
-/* -------------------------------- test 5 ------------------------------ */
 
 test('an unknown stage id exits 2 and names the valid ids', { skip: WIN_SKIP }, () => {
   const r = runCli(['setup', '--stage', 'nope'], { input: '', cwd: PKG_ROOT });
@@ -178,7 +159,6 @@ test('an unknown stage id exits 2 and names the valid ids', { skip: WIN_SKIP }, 
   for (const id of EXPECTED_IDS) assert.ok(out.includes(id), `${id} named in the error`);
 });
 
-/* -------------------------------- test 6 ------------------------------ */
 
 test('--ask with Enter keeps today\'s result', { skip: WIN_SKIP }, async () => {
   const { base, cfg, env } = stageFixture('oc-stages-ask-');
@@ -186,7 +166,6 @@ test('--ask with Enter keeps today\'s result', { skip: WIN_SKIP }, async () => {
     writeFileSync(path.join(cfg, 'opencode.jsonc'), JSON.stringify({
       model: 'adopter/model-1', default_agent: 'mine',
     }, null, 2));
-    // y for the existing consent gate, then Enter for the two new defaults.
     const r = await runAsk(env, base, ['y', '', '']);
     assert.equal(r.status, 0, `ask exit was ${r.status}\nSTDOUT:\n${r.stdout}\nSTDERR:\n${r.stderr}`);
     const out = String(r.stdout || '');
@@ -202,9 +181,7 @@ test('--ask with Enter keeps today\'s result', { skip: WIN_SKIP }, async () => {
   }
 });
 
-/* -------------------------------- test 7 ------------------------------ */
 
-// The retired-distro filter must read a V2 object's package, not String(entry).
 test('older-prior upgrade drops an object entry for the retired distro plugin', { skip: WIN_SKIP }, () => {
   const { base, cfg, env } = stageFixture('oc-stages-retired-');
   try {
