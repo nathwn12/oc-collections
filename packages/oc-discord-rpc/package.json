@@ -1,6 +1,6 @@
 {
   "name": "oc-discord-rpc",
-  "version": "0.4.4",
+  "version": "0.4.9",
   "description": "Publishes a Discord Rich Presence card: app name, the model's human name and a clock from when OpenCode opened.",
   "keywords": [
     "opencode",

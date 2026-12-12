@@ -1,19 +1,21 @@
 #!/usr/bin/env node
-// check-version-cell.mjs - the manifest and its index cell must agree.
+// check-version-cell.mjs - every published package has a static index row.
 //
-// A version bump touches two artifacts: packages/<pkg>/package.json and that
-// package's row in the root README's table. Bumping only the manifest leaves a
-// stale cell, and scripts/check-index.ps1 --structural then fails every leg of
-// the package matrix over one package. This is that same assertion, narrowed to
-// the packages this monorepo publishes and runnable from a package directory, so
-// a publish stops before it ships the drift instead of finding it in CI.
+// The root README index is static: a version bump touches only
+// packages/<pkg>/package.json, which is the single source for the version.
+// This checker proves the other half of that contract instead of equality: each
+// publishable package's manifest names a version, the README carries a row for
+// it (matched by package label, or by its packages/<dir>/ path cell), and that
+// row's Version cell carries no version literal. A literal there is a stale
+// claim waiting for the next bump, so it fails here and in
+// scripts/check-index.ps1 --structural, which names the same failure.
 //
 // The grammar is scripts/index-table.mjs, which restates check-index.ps1's own
 // rules; the parity test beside it proves the two name the same failure.
 //
 // Which packages are checked: scripts/release-target.mjs's ALLOWED, the set this
 // repo releases. A package absent from this tree is not checked, and neither is
-// one this repo does not publish (its row carries no pin by design).
+// one this repo does not publish.
 //
 // Usage:
 //   node scripts/check-version-cell.mjs              every publishable package
@@ -26,14 +28,15 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { ALLOWED } from "./release-target.mjs"
-import { ROOT, cellPin, cellVersion, packageLabel, readInventory, readReadme } from "./index-table.mjs"
+import { ROOT, cellVersion, packageLabel, readInventory, readReadme } from "./index-table.mjs"
 
 export class CheckError extends Error {}
 
 /**
- * Compare every publishable package's manifest version with its Version cell.
- * Returns the lines to print plus the counts; never prints and never exits, so
- * a test can assert both. `packages` narrows the run to those directories.
+ * Verify every publishable package has a static README index row and that its
+ * Version cell carries no version literal. Returns the lines to print plus the
+ * counts; never prints and never exits, so a test can assert both. `packages`
+ * narrows the run to those directories.
  */
 export function checkVersionCells({ root = process.env.OC_INDEX_ROOT || ROOT, packages = null } = {}) {
   const readmePath = path.join(root, "README.md")
@@ -56,25 +59,24 @@ export function checkVersionCells({ root = process.env.OC_INDEX_ROOT || ROOT, pa
       continue
     }
     checked++
-    const row = rows.find((candidate) => candidate.name === label)
+    const relDir = path.relative(root, entry.dir).split(path.sep).join("/")
+    const row =
+      rows.find((candidate) => candidate.name === label) ??
+      rows.find((candidate) => candidate.line.includes(relDir + "/"))
     if (!row) {
       failures.push(`FAIL ${label.padEnd(20)} missing from the table`)
       continue
     }
-    const pin = cellPin(cellVersion(row))
     if (typeof entry.version !== "string" || entry.version.length === 0) {
       failures.push(`FAIL ${label.padEnd(20)} manifest names no version`)
       continue
     }
-    if (!pin) {
-      failures.push(`FAIL ${label.padEnd(20)} version cell names no version (manifest ${entry.version})`)
+    const literal = /\d+\.\d+\.\d+/.exec(cellVersion(row))
+    if (literal) {
+      failures.push(`FAIL ${label.padEnd(20)} version cell carries a version literal (${literal[0]}); versions live in package.json`)
       continue
     }
-    if (pin !== entry.version) {
-      failures.push(`FAIL ${label.padEnd(20)} version ${pin} does not match manifest ${entry.version}`)
-      continue
-    }
-    passes.push(`PASS ${label.padEnd(20)} version ${pin} matches its manifest`)
+    passes.push(`PASS ${label.padEnd(20)} static index row (version in package.json)`)
   }
 
   // A run that matched nothing proves nothing: a narrowed invocation naming no

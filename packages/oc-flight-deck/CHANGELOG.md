@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.14] - 2026-12-12
+
+### Fixed
+
+- The Go row and panel read the account's real limits through the host's in-process `experimental.usage.limits()` call before any keyed HTTP request. The live payload arrives as bare `data.go` windows, which the normaliser now accepts directly. When the host answers without a `go` account, the row reports reason `no-go` instead of a fetch or parse failure, and the keyed endpoint is not called.
+- Go reset instants arriving as Unix seconds are scaled to milliseconds; millisecond values pass through unchanged. A window marked `limited: true` now renders status `limited` regardless of a stale `ok` string in the same payload.
+
 ## [0.25.13] - 2026-12-11
 
 ### Fixed

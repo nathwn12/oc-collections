@@ -44,9 +44,10 @@
  * Modes:
  *   --package <name>              derive and enforce every refusal (release gate)
  *   --package <name> --prepare    the release lane will close the changelog and
- *                                 write the manifest, index cell and lockfile
- *                                 in the runner, so CHANGELOG_EMPTY and
- *                                 MANIFEST_MISMATCH become notes, never refusals
+ *                                 write the manifest and lockfile in the
+ *                                 runner (the root index is static), so
+ *                                 CHANGELOG_EMPTY and MANIFEST_MISMATCH
+ *                                 become notes, never refusals
  *   --package <name> --dry-run    print the derivation, list refusals as
  *                                 "would refuse", exit 0
  *   --package <name> --json       the same result as one JSON object
@@ -55,12 +56,14 @@
  *                                 lane's plan, so it implies --prepare
  *   --all --json                  `{ packages: [...], skipped: [...] }`
  *   --package <name> --version <v> --write-cells
- *                                 write <v> into the package manifest, the root
- *                                 index cell and the lockfile cell (runner only;
- *                                 the caller restores them, never commits)
+ *                                 write <v> into the package manifest and the
+ *                                 lockfile cell (runner only; the root index
+ *                                 stays static; the caller restores them,
+ *                                 never commits)
  *   --package <name> --version <v> --assert-cells
- *                                 assert the package manifest, the root index
- *                                 cell and the lockfile cell all carry <v>
+ *                                 assert the package manifest and the lockfile
+ *                                 cell carry <v> and the root index cell is
+ *                                 static (no version literal)
  *   --tag-exists <tag>            exit 0 when the local tag exists, 1 when it
  *                                 does not (the release lane's never-retag guard)
  *   --check                       run the offline fixtures
@@ -417,7 +420,7 @@ export function evaluate(input) {
   }
 
   const changelogState = changelog === null ? null : readChangelog(changelog.text, version)
-  // With --prepare the lane itself supplies the changelog close and the three
+  // With --prepare the lane itself supplies the changelog close and the
   // version cells in the runner, so a manifest that is behind and a changelog
   // whose [Unreleased] is still empty are facts to report, never blockers.
   const supplied = prepare ? notes : refusals
@@ -444,7 +447,7 @@ export function evaluate(input) {
           ? `${dir}/package.json carries ${manifestVersion}: the release lane writes ${version} in the runner`
           : refusal(
               "MANIFEST_MISMATCH",
-              `derived ${version} != ${dir}/package.json version ${manifestVersion}: set the manifest, the root index cell and the lockfile to ${version}`,
+              `derived ${version} != ${dir}/package.json version ${manifestVersion}: set the manifest and the lockfile to ${version} (the root index is static)`,
             ),
       )
     }
@@ -613,16 +616,21 @@ export function renderAll({ release, skipped }) {
   return lines.join("\n")
 }
 
-/** Assert the three cells that carry the version, each read from its own file. */
+/**
+ * Assert the cells that carry the version, each read from its own file.
+ * The root index cell carries none: it is static and must name no literal.
+ */
 const escapeRe = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
 /**
- * Replace one index table row's version cell (the fourth pipe field). The row,
- * its other cells and the file's line endings stay byte-identical; a missing
- * row or an unrecognised cell throws instead of guessing.
+ * Set one index table row's version cell (the fourth pipe field) to the
+ * static dash. The index carries no version literal - versions live in
+ * package.json - so a legacy backticked version is normalised back to the
+ * dash, never written. The row's other cells and the file's line endings
+ * stay byte-identical; a missing row or an unrecognised cell throws instead
+ * of guessing.
  */
-export function setIndexCell(text, label, version) {
-  if (!VERSION_RE.test(String(version))) throw new Error(`"${version}" is not X.Y.Z`)
+export function setIndexCell(text, label) {
   const eol = text.includes("\r\n") ? "\r\n" : "\n"
   const lines = text.split(/\r?\n/)
   const row = new RegExp(`^\\|\\s*${escapeRe(label)}\\s*\\|`)
@@ -630,17 +638,19 @@ export function setIndexCell(text, label, version) {
   if (at < 0) throw new Error(`README.md has no row for ${label}`)
   const cells = lines[at].split("|")
   if (cells.length < 5) throw new Error(`README.md ${label} row is not a 5-column table row`)
-  if (!/^\s*`[^`]+`\s*$/.test(cells[3])) throw new Error(`README.md ${label} version cell is not a backticked value`)
-  cells[3] = ` \`${version}\` `
+  if (!/^\s*(`[^`]+`|-)\s*$/.test(cells[3])) throw new Error(`README.md ${label} version cell is neither a backticked value nor the static dash`)
+  cells[3] = " - "
   lines[at] = cells.join("|")
   return lines.join(eol)
 }
 
 /**
- * Write the derived version into the three cells a release has to agree on:
- * the package manifest (the tarball's version), the root index row and the
- * lockfile workspace entry. Idempotent. The release lane runs this in the
- * runner and restores the files afterwards; nothing here is committed.
+ * Write the derived version into the two cells that carry it: the package
+ * manifest (the tarball's version) and the lockfile workspace entry. The
+ * root index row is static - no version literal - so it is only normalised
+ * to the dash if a legacy literal is still there. Idempotent. The release
+ * lane runs this in the runner and restores the files afterwards; nothing
+ * here is committed.
  */
 export function writeCells(name, version) {
   if (!VERSION_RE.test(String(version))) throw new Error(`"${version}" is not X.Y.Z`)
@@ -658,7 +668,7 @@ export function writeCells(name, version) {
 
   const readmePath = path.join(ROOT, "README.md")
   const readme = fs.readFileSync(readmePath, "utf8")
-  const rewritten = setIndexCell(readme, name.replace(/^@[^/]+\//, ""), version)
+  const rewritten = setIndexCell(readme, name.replace(/^@[^/]+\//, ""))
   if (rewritten !== readme) {
     fs.writeFileSync(readmePath, rewritten)
     changes.push("README.md")
@@ -695,9 +705,10 @@ export function assertCells(name, version) {
     cells.push({ cell: "index", path: "README.md", value: null })
     problems.push(`README.md has no row for ${label}`)
   } else {
-    const cell = (row.split("|")[3] ?? "").trim().replace(/^`|`$/g, "")
+    const cell = (row.split("|")[3] ?? "").trim()
     cells.push({ cell: "index", path: "README.md", value: cell })
-    if (cell !== version) problems.push(`README.md ${label} version cell ${cell} != ${version}`)
+    const literal = /\d+\.\d+\.\d+/.exec(cell)
+    if (literal) problems.push(`README.md ${label} version cell carries a version literal (${literal[0]}); versions live in package.json`)
   }
 
   const locked = lockVersion(fs.readFileSync(path.join(ROOT, LOCKFILE), "utf8"), dir)
@@ -1077,21 +1088,30 @@ export function runFixtures() {
   const README_FIXTURE = "| janua | MCP | `0.3.1` | x |\n| oc-talk | plugin | `0.1.7` | y |\n"
   const CELL_CASES = [
     {
-      name: "cell-replaces-one-version",
+      name: "cell-normalises-a-legacy-literal-to-the-static-dash",
       label: "janua",
-      version: "0.4.0",
-      expect: "| janua | MCP | `0.4.0` | x |\n| oc-talk | plugin | `0.1.7` | y |\n",
+      expect: "| janua | MCP | - | x |\n| oc-talk | plugin | `0.1.7` | y |\n",
     },
-    { name: "cell-idempotent", label: "janua", version: "0.3.1", expect: README_FIXTURE },
-    { name: "cell-refuses-an-unknown-row", label: "nope", version: "1.0.0", throws: true },
-    { name: "cell-refuses-a-bad-version", label: "janua", version: "0.4", throws: true },
+    {
+      name: "cell-idempotent-on-a-static-dash-row",
+      label: "janua",
+      text: "| janua | MCP | - | x |\n",
+      expect: "| janua | MCP | - | x |\n",
+    },
+    { name: "cell-refuses-an-unknown-row", label: "nope", throws: true },
+    {
+      name: "cell-refuses-an-unrecognised-cell",
+      label: "janua",
+      text: "| janua | MCP | soon | x |\n",
+      throws: true,
+    },
   ]
   for (const fixture of CELL_CASES) {
     total++
     const problems = []
     let result
     try {
-      result = setIndexCell(README_FIXTURE, fixture.label, fixture.version)
+      result = setIndexCell(fixture.text ?? README_FIXTURE, fixture.label)
     } catch (error) {
       if (!fixture.throws) problems.push(`threw: ${error.message}`)
     }
@@ -1431,7 +1451,7 @@ function main() {
         process.exitCode = 1
         return
       }
-      console.log(`cells: ${check.name} carries ${check.version} in the manifest, the index and the lockfile`)
+      console.log(`cells: ${check.name} carries ${check.version} in the manifest and the lockfile; the index stays static`)
       return
     }
 

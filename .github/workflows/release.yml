@@ -9,8 +9,8 @@
 # Nothing takes a version from a human and nothing is committed. Per package,
 # in one job of the matrix, in this order: derive -> skip a tag that already
 # exists -> refuse a mismatch with the plan -> install -> close the changelog ->
-# write the derived version into the manifest, the root index cell and the
-# lockfile -> build, test, pack, cleanroom -> assert the cells -> tag
+# write the derived version into the manifest and the lockfile (the root
+# index stays static) -> build, test, pack, cleanroom -> assert the cells -> tag
 # `<package>@<version>` at the pushed commit -> publish -> verify the registry.
 # The changelog close and the version write exist only in the runner so the
 # tarball carries them; the last step restores every tracked file and proves
@@ -88,7 +88,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
 
@@ -155,7 +155,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
           registry-url: "https://registry.npmjs.org"
@@ -257,9 +257,9 @@ jobs:
           node scripts/close-changelog.mjs "${args[@]}"
 
       - name: Write the version cells in the runner
-        # The manifest is the tarball's version; the root index cell and the
-        # lockfile entry are the other two cells a release has to agree on. The
-        # runner writes all three after install so the pack step verifies the
+        # The manifest is the tarball's version and the lockfile entry is the
+        # other cell a release has to agree on; the root index stays static.
+        # The runner writes both after install so the pack step verifies the
         # exact bytes that publish. Never committed; the last step restores them.
         if: ${{ env.REFUSED != '1' && env.SKIP != '1' }}
         shell: bash
@@ -301,9 +301,10 @@ jobs:
           PACKAGE: ${{ matrix.name }}
         run: node scripts/cleanroom.mjs --package "${PACKAGE}"
 
-      - name: Assert the version cells (manifest, index, lockfile)
-        # Read the three cells back after the write: the tarball, the index
-        # claim and the lockfile must all name this version.
+      - name: Assert the version cells (manifest, lockfile, static index)
+        # Read the cells back after the write: the tarball and the lockfile
+        # must name this version, and the static index must carry no literal
+        # (prepublishOnly runs check-version-cell, which refuses one).
         if: ${{ env.REFUSED != '1' && env.SKIP != '1' }}
         shell: bash
         env:
