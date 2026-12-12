@@ -248,6 +248,44 @@ test('a match that never appears reports matched false after the deadline', asyn
   assert.equal(read.exited, false);
 });
 
+test('a match still in flight while the prompt arrives waits for it', async (t) => {
+  // A worker that answers slowly, as a loaded CI runner's does: output
+  // arriving during the evaluation must not make the reply it lands behind
+  // look like a full window, or the read returns matched: false at once.
+  const delayedFactory = () => {
+    const handlers = {};
+    return {
+      on(event, handler) { handlers[event] = handler; },
+      unref() {},
+      terminate() { return Promise.resolve(0); },
+      postMessage(job) {
+        setTimeout(() => {
+          handlers.message?.({ id: job.id, matched: new RegExp(job.source).test(job.text) });
+        }, 400);
+      },
+    };
+  };
+  const manager = new SessionManager({ matchWorkerFactory: delayedFactory, matchTimeoutMs: 5000 });
+  t.after(() => manager.killAll());
+
+  const { sessionId } = manager.spawn({
+    command: process.execPath,
+    args: [
+      '-e',
+      "process.stdout.write('WELCOME\\r\\n');"
+      + "setTimeout(() => process.stdout.write('READY>'), 100);"
+      + 'setInterval(() => {}, 1000);',
+    ],
+    description: 'prompt lands while a slow match is evaluating',
+  });
+
+  const read = await manager.read(sessionId, { match: 'READY>', waitMs: 5000 });
+  assert.equal(read.matched, true);
+  assert.match(read.data, /WELCOME/);
+  assert.match(read.data, /READY>/);
+  assert.equal(read.exited, false);
+});
+
 test('an invalid match pattern is a typed invalid_args, not a throw', async (t) => {
   const manager = new SessionManager();
   t.after(() => manager.killAll());
