@@ -4650,6 +4650,7 @@ function startCodexQuota(host, deps = {}) {
 
 // src/tui/ticker.ts
 var TICKER_KEY = "flight-deck.frame";
+var TICKER_FLOOR_MS = 250;
 var IDLE_REFRESH_MS = 1000;
 function readFrame2(store) {
   const value = store?.frame;
@@ -5687,7 +5688,7 @@ var tui_default = Plugin.define({
     const dexEnabled = wants("dex");
     const animated = config.sidebar.enabled && (goPanelEnabled || dexEnabled || config.sidebar.rows.some((name) => ANIMATED_FIELDS.some((field) => field === name)));
     let spinnerNeeded = false;
-    const ticker = startTicker(context, animated ? config.refresh : 0, () => spinnerNeeded);
+    const ticker = startTicker(context, animated && config.refresh > 0 ? Math.max(config.refresh, TICKER_FLOOR_MS) : 0, () => spinnerNeeded);
     const wantGuard = config.sidebar.enabled && config.sidebar.rows.includes("guard");
     const bridge = wantGuard ? startGuardBridge(context) : undefined;
     const wantGo = config.sidebar.enabled && (config.sidebar.rows.includes("go") || goPanelEnabled);

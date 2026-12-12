@@ -20,7 +20,7 @@ import { attributeMask, themeColor } from "./style.js";
 import { startGuardBridge } from "./guard.js";
 import { startGoBridge } from "./go.js";
 import { startCodexQuota } from "./codex-quota.js";
-import { startTicker } from "./ticker.js";
+import { startTicker, TICKER_FLOOR_MS } from "./ticker.js";
 import { asCount, asRecord, type SessionLike } from "./coerce.js";
 import { createLifetimeTotals } from "./lifetime-totals.js";
 import { createProjectTotals } from "./project-totals.js";
@@ -166,7 +166,7 @@ export default Plugin.define({
       (goPanelEnabled || dexEnabled ||
         config.sidebar.rows.some((name) => ANIMATED_FIELDS.some((field) => field === name)));
     let spinnerNeeded = false;
-    const ticker = startTicker(context, animated ? config.refresh : 0, () => spinnerNeeded);
+    const ticker = startTicker(context, animated && config.refresh > 0 ? Math.max(config.refresh, TICKER_FLOOR_MS) : 0, () => spinnerNeeded);
 
     const wantGuard = config.sidebar.enabled && config.sidebar.rows.includes("guard");
     const bridge = wantGuard ? startGuardBridge(context) : undefined;
