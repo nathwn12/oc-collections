@@ -45,6 +45,15 @@ The plugin reads the harness service state and needs no other config. The [guide
 
 A default install registers two tools: `talk_send` and `talk_inbox`. The board pair (`talk_board`, `talk_claim`) is opt-in; see the [guide](https://github.com/nathwn12/oc-collections/blob/main/packages/oc-talk/docs/GUIDE.md).
 
+The messaging tools enforce this access matrix: a parent reads its own child or another parent, and a child reads only its own parent.
+
+| Caller | Allowed targets |
+| --- | --- |
+| Parent | Its own child or any other parent |
+| Child (subagent) | Its own parent only |
+
+All other targets are refused, including siblings and another parent's child. A child never contacts other sessions directly: it asks its parent to relay. `talk_inbox` session defaults to the calling session for a parent caller; a child must name its parent explicitly.
+
 ## Requirements
 
 - Node 22 or newer.

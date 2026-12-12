@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `talk_send` and `talk_inbox` enforce parent and child session separation. Parents may address their own children or other parents. Children may address only their own parent. All other targets are refused.
+
 ### Fixed
 
 - The tool contracts now name `session` (never `session_id`), state that a positive `wait` polls for the peer's idle boundary instead of a fixed delay, and say plainly that queue delivery was removed and only `delivery: "steer"` is accepted. The envelope carried by every send and the candidate list returned for unknown or ambiguous titles are spelled out in both tool descriptions and the README.

@@ -92,11 +92,19 @@ function locationKey(ctx) {
   return `${loc.workspaceID ?? ''}:${loc.directory}`;
 }
 
-function fail(error, reason, candidates, truncated) {
+function fail(error, reason, candidates, truncated, extra) {
   const out = { error, reason };
   if (candidates !== undefined) out.candidates = candidates;
   if (truncated) out.truncated = true;
+  if (extra) Object.assign(out, extra);
   return { content: JSON.stringify(out) };
+}
+
+function forbidden(caller, target, reason) {
+  return fail('forbidden', reason, undefined, false, {
+    caller: typeof caller === 'string' ? caller : '',
+    target: typeof target === 'string' ? target : '',
+  });
 }
 
 function done(value) {
@@ -144,13 +152,44 @@ const ID_RE = /^ses_/;
 const SESSION_PAGE_LIMIT = 100;
 const RESOLVE_MAX_PAGES = 20;
 
+function usableParentID(value) {
+  return typeof value === 'string' && (value === '' || ID_RE.test(value));
+}
+
+async function authorizeTarget(callerID, target, signal) {
+  if (typeof callerID !== 'string' || !ID_RE.test(callerID)) {
+    return { ok: false, response: forbidden(callerID || '', target.id, 'caller session role could not be verified') };
+  }
+  let lookup;
+  try {
+    lookup = await getSession(callerID, { signal });
+  } catch {
+    if (signal && signal.aborted) return { ok: false, response: fail('cancelled', 'request cancelled') };
+    return { ok: false, response: forbidden(callerID, target.id, 'caller session role could not be verified') };
+  }
+  if (signal && signal.aborted) return { ok: false, response: fail('cancelled', 'request cancelled') };
+  const caller = lookup && lookup.ok && lookup.session;
+  if (!caller || caller.id !== callerID || !usableParentID(caller.parentID)) {
+    return { ok: false, response: forbidden(callerID, target.id, 'caller session role could not be verified') };
+  }
+  if (!target || typeof target.id !== 'string' || !ID_RE.test(target.id) || !usableParentID(target.parentID)) {
+    return { ok: false, response: forbidden(callerID, target && target.id || '', 'target session role could not be verified') };
+  }
+  const allowed = caller.parentID
+    ? target.id === caller.parentID
+    : target.parentID === '' || target.parentID === callerID;
+  if (!allowed) return { ok: false, response: forbidden(callerID, target.id, 'caller role cannot access target role') };
+  return { ok: true, caller };
+}
+
+// The service omits parentID for a primary session, so an absent value means primary.
 function mapSession(s) {
   return {
     id: s.id,
     title: s.title || '',
     directory: (s.location && s.location.directory) || '',
     updated: (s.time && s.time.updated) || 0,
-    parentID: s.parentID || '',
+    parentID: s.parentID ?? '',
   };
 }
 
@@ -233,7 +272,7 @@ async function resolveTarget(session, scan = scanSessions, get = getSession, opt
       if (g.code === 'session_not_found') return { ok: false, error: 'session_not_found', reason: 'session ' + session + ' is gone: ' + g.detail };
       return { ok: false, error: g.code, reason: 'lookup failed: ' + g.detail };
     }
-    return { ok: true, id: g.session.id, title: g.session.title || '' };
+    return { ok: true, id: g.session.id, title: g.session.title || '', parentID: g.session.parentID ?? '' };
   }
   const scanned = await scan(session, opts);
   if (opts.signal && opts.signal.aborted) return { ok: false, error: 'cancelled', reason: 'request cancelled' };
@@ -251,7 +290,7 @@ async function resolveTarget(session, scan = scanSessions, get = getSession, opt
       candidates: hits.map((s) => ({ id: s.id, title: s.title })),
     };
   }
-  if (hits.length === 1) return { ok: true, id: hits[0].id, title: hits[0].title };
+  if (hits.length === 1) return { ok: true, id: hits[0].id, title: hits[0].title, parentID: hits[0].parentID ?? '' };
   if (hits.length === 0) {
     return {
       ok: false,
@@ -478,13 +517,13 @@ async function ensureTools(ctx) {
     tools.add({
       name: 'talk_send',
       description:
-        'Deliver one text message into another session by `session` (id `ses_...` or unambiguous title substring; never `session_id`), as synthetic session input: it schedules the peer, appears in its inbox as a synthetic note, and never renders as a TUI user turn. ' +
-        'The text carries an envelope with your session id, title and reply target so the peer can answer with talk_send, and metadata.ocTalk carries the same fields for tools; a positive `wait` polls until the peer idles and returns only messages newer than this send, not a fixed delay. ' +
-        'Never guesses: an unknown or ambiguous title returns the candidate list as data, and only `delivery: "steer"` is accepted because queue delivery was removed.',
+        'Send one text message into the live chat under this access matrix: parent→own child, parent→other parent, and child→own parent are allowed; all other pairs are refused. ' +
+        'Subagents must address only their parent: a child never contacts other sessions directly; it asks its parent to relay. ' +
+        'Discover the flat tools `talk_send` and `talk_inbox`; delivery is `steer` into the live chat.',
       input: {
         type: 'object',
         properties: {
-          session: { type: 'string', description: 'Session id (ses_...) or exact title substring' },
+          session: { type: 'string', description: 'Target id or title; a parent may address its child or any parent, and a child may address only its own parent' },
           text: { type: 'string', description: 'Message text; a leading [steer] or STEER: marker is stripped before delivery' },
           delivery: { type: 'string', enum: DELIVERY_VALUES, description: 'Always steer: the synthetic note is admitted with delivery "steer"; queue delivery is removed' },
           wait: { type: 'number', description: 'Seconds to return only messages newer than this send after admission; default 0 (never block)' },
@@ -516,17 +555,10 @@ async function ensureTools(ctx) {
         const t = await resolveTarget(args.session, scanSessions, getSession, { signal });
         if (signal && signal.aborted) return fail('cancelled', 'request cancelled');
         if (!t.ok) return fail(t.error, t.reason, t.candidates, t.truncated);
-        // The sender's identity is resolved before the send so the peer has a reply
-        // target. If the caller session cannot be resolved, keep its id so the peer
-        // can still reply; the envelope carries the id with an empty title.
-        let callerID = context && typeof context.sessionID === 'string' && context.sessionID ? context.sessionID : '';
-        let callerTitle = '';
-        if (callerID) {
-          const cg = await getSession(callerID, { signal });
-          if (signal && signal.aborted) return fail('cancelled', 'request cancelled');
-          if (cg.ok && cg.session && cg.session.id) callerTitle = cg.session.title || '';
-          else callerTitle = '';
-        }
+        const callerID = context && typeof context.sessionID === 'string' && context.sessionID ? context.sessionID : '';
+        const access = await authorizeTarget(callerID, t, signal);
+        if (!access.ok) return access.response;
+        const callerTitle = access.caller.title || '';
         // The baseline is read before the send: the turn boundary this call waits
         // for must be a message that did not exist when the message was sent.
         let baseline = '';
@@ -612,13 +644,13 @@ async function ensureTools(ctx) {
     tools.add({
       name: 'talk_inbox',
       description:
-        'Read one session\'s messages as id, role, text, tools and time, newest first, default 20; peer mail arrives as synthetic notes carrying the `[oc-talk] from` envelope, and `session` (never `session_id`) defaults to the session that called this tool. ' +
-        '`since` keeps only what is newer, `type` filters, `wait` seconds blocks until the session idles again before reading, and an opaque `cursor` from a previous read is reused rather than reconstructed. ' +
-        'Reads only: it never sends, wakes, or steers another session, and an unknown title returns candidates instead of a guess.',
+        'Read one session\'s messages under this access matrix: parent→own child, parent→other parent, and child→own parent are allowed; all other pairs are refused. ' +
+        'Subagents may read only their parent session and must name it explicitly, because the default target applies to parent callers only. ' +
+        'A child never contacts other sessions directly and asks its parent to relay; the flat tools are `talk_send` and `talk_inbox`.',
       input: {
         type: 'object',
         properties: {
-          session: { type: 'string', description: 'Session id (ses_...) or exact title substring; defaults to the calling session' },
+          session: { type: 'string', description: 'Target id or title; a parent may read its child or any parent, and a child may read only its own parent; the default target applies to parent callers only, so a child must name its parent explicitly' },
           since: { type: 'string', description: 'A message id to read newer than, or an opaque cursor from a previous talk_inbox' },
           limit: { type: 'number', description: 'Messages to return, default 20, max 100' },
           type: { type: 'string', description: 'Only messages of this type, e.g. assistant, user, idle' },
@@ -629,9 +661,9 @@ async function ensureTools(ctx) {
       options: { codemode: false },
       execute: async (input, context) => {
         const args = input ?? {};
-        const caller = context && typeof context.sessionID === 'string' ? context.sessionID : '';
+        const caller = context && typeof context.sessionID === 'string' && context.sessionID ? context.sessionID : '';
         const target = args.session === undefined ? caller : args.session;
-        if (!target) return fail('bad_request', 'session must be a session id or title substring');
+        if (!target) return forbidden(caller, '', 'caller session role could not be verified');
         const w = parseWait(args.wait, WAIT_DEFAULT_SECONDS);
         if (!w.ok) return fail(w.error, w.reason);
         let limit = args.limit === undefined ? READ_DEFAULT_LIMIT : Math.floor(args.limit);
@@ -647,6 +679,8 @@ async function ensureTools(ctx) {
         const t = await resolveTarget(target, scanSessions, getSession, { signal });
         if (signal && signal.aborted) return fail('cancelled', 'request cancelled');
         if (!t.ok) return fail(t.error, t.reason, t.candidates, t.truncated);
+        const access = await authorizeTarget(caller, t, signal);
+        if (!access.ok) return access.response;
         const out = {};
         let readSignal = signal;
         let inboxWaitTimer;
