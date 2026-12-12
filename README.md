@@ -48,6 +48,7 @@ bun run pack:check
 ```
 
 `bun run check` runs the vocabulary and launcher guards, the index check and its self-test, the docs check and its self-test, the host-deps check and its self-test, then every workspace's own check. `bun run pack:check` adds a build and verifies each tarball.
+Pre-push hook: run `git config core.hooksPath .githooks` once; it runs `actionlint` on `.github/workflows` if installed (install: https://github.com/rhysd/actionlint/releases, or set `ACTIONLINT`), otherwise it skips.
 
 ```text
 oc-collections/
