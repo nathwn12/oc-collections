@@ -56,7 +56,7 @@ const usage = [
   '  --workspace <name>   the workspace to publish (monorepo only)',
   '  --package <name>     the package to trust (default: the workspace or cwd package)',
   '  --repo <owner/repo>  the GitHub repository for the trust',
-  '  --file <release.yml> the workflow file for the trust',
+  '  --file <npm-release.yml> the workflow file for the trust',
   '  --cwd <dir>          run in this repository (default: the current directory)',
   '  --log <file>         the log path (default: %TEMP%/oc-npm-passkey-<timestamp>.log)',
   '  --dry-run            print the exact sequence; run no npm command',

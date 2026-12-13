@@ -25,6 +25,17 @@ name: ci
 on:
   push:
     branches: [main]
+    tags:
+      - '@nathwn12/oc-bifrost@*'
+      - '@nathwn12/janua@*'
+      - 'oc-discord-rpc@*'
+      - 'oc-flight-deck@*'
+      - 'oc-harness-setup@*'
+      - 'oc-phone-link@*'
+      - 'oc-plugin-view@*'
+      - 'oc-talk@*'
+      - 'oc-title@*'
+      - 'rea-shim@*'
   pull_request:
   workflow_dispatch:
 
@@ -48,6 +59,7 @@ env:
 
 jobs:
   static:
+    if: ${{ github.ref_type != 'tag' }}
     runs-on: windows-latest
     # No install: tracked-file facts, structural checks and Node scripts that
     # need only the tree. Fails in about a second on a missing file.
@@ -141,6 +153,7 @@ jobs:
   # package's output, and a flake fails its own leg while the rest still
   # report. The full local gate (`npm run check`) remains the pre-push proof.
   plan:
+    if: ${{ github.ref_type != 'tag' }}
     runs-on: windows-latest
     timeout-minutes: 5
     outputs:
@@ -217,7 +230,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      # The key prefix differs from release.yml's `-bun-` cache, which holds
+      # The key prefix differs from npm-release.yml's `-bun-` cache, which holds
       # node_modules; these two archives must never be restored into each
       # other's paths.
       - name: Cache bun downloads
@@ -320,3 +333,48 @@ jobs:
         if: always()
         run: |
           echo "scope: ${{ steps.scope.outputs.code == 'true' && 'code changed - the full gate ran' || 'docs-only - build skipped, the check stays green' }}"
+
+  github-release:
+    if: ${{ github.ref_type == 'tag' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+
+      - name: Create the GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          NOTES: ${{ runner.temp }}/release-notes.md
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "GitHub Release $TAG already exists; skipping"
+            exit 0
+          fi
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import path from "node:path";
+            import { ROOT } from "./scripts/workspace-plan.mjs";
+            import { parseTag, resolvePackage } from "./scripts/release-target.mjs";
+            import { highestTag, readOwnedCommits, readTags } from "./scripts/derive-release.mjs";
+            const tag = parseTag(process.env.TAG);
+            const target = resolvePackage(tag.name);
+            const dir = path.relative(ROOT, target.dir).split(path.sep).join("/");
+            const tags = readTags().filter((t) => t !== process.env.TAG);
+            const prev = highestTag(tags, tag.name);
+            const { commits } = readOwnedCommits(prev ? prev.tag : null, dir, ROOT, prev ? prev.version : null);
+            const lines = commits.map((c) => `- ${c.subject} (${c.sha.slice(0, 7)})`);
+            fs.writeFileSync(process.env.NOTES, `# ${tag.name}@${tag.version}\n\n${lines.length > 0 ? lines.join("\n") : "- (no scoped commits)"}\n`);
+          '
+          gh release create "$TAG" --title "$TAG" --notes-file "$NOTES" --verify-tag

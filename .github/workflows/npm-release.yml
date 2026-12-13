@@ -1,0 +1,265 @@
+name: npm-release
+
+on:
+  push:
+    tags:
+      - '@nathwn12/oc-bifrost@*'
+      - '@nathwn12/janua@*'
+      - 'oc-discord-rpc@*'
+      - 'oc-flight-deck@*'
+      - 'oc-harness-setup@*'
+      - 'oc-phone-link@*'
+      - 'oc-plugin-view@*'
+      - 'oc-talk@*'
+      - 'oc-title@*'
+      - 'rea-shim@*'
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Workspace package to release (@nathwn12/oc-bifrost, @nathwn12/janua, oc-discord-rpc, oc-flight-deck, oc-harness-setup, oc-phone-link, oc-plugin-view, oc-talk, oc-title, rea-shim)
+        required: true
+        type: string
+      dry_run:
+        description: Derive, gate and pack without publishing
+        required: true
+        type: boolean
+        default: true
+      skip_ci_gate:
+        description: Skip the successful-CI-check-run requirement
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-release-${{ inputs.package || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          registry-url: "https://registry.npmjs.org"
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+
+      - name: Resolve release target
+        id: target
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          PACKAGE_INPUT: ${{ inputs.package }}
+        run: |
+          set -euo pipefail
+          head="$(git rev-parse HEAD)"
+          if [ "$EVENT" = "push" ]; then
+            tag="$REF_NAME"
+            read name version <<<"$(node --input-type=module -e 'import { parseTag, resolvePackage } from "./scripts/release-target.mjs"; const t = parseTag(process.env.REF_NAME); resolvePackage(t.name); process.stdout.write(`${t.name} ${t.version}`)')"
+            if [ "$(git rev-list -n 1 "$tag")" != "$head" ]; then
+              echo "::error::tag $tag does not point at $head"
+              exit 1
+            fi
+            git tag -d "$tag" > /dev/null
+            node scripts/derive-release.mjs --package "$name" --prepare --json > "$RUNNER_TEMP/derive.json" || { cat "$RUNNER_TEMP/derive.json"; exit 1; }
+            derived="$(node -e 'const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); process.stdout.write(String(r.version))' "$RUNNER_TEMP/derive.json")"
+            if [ "$derived" != "$version" ]; then
+              echo "::error::tag version $version != derived $derived for $name"
+              exit 1
+            fi
+          else
+            if [ -z "$PACKAGE_INPUT" ]; then
+              echo "::error::package input is required"
+              exit 1
+            fi
+            git fetch --tags --force origin
+            git fetch --no-tags origin main
+            main="$(git rev-parse FETCH_HEAD)"
+            if ! git merge-base --is-ancestor "$head" "$main"; then
+              echo "::error::dispatched commit is at ${head}, which is not an ancestor of origin/main (${main}); merge it into main before releasing"
+              exit 1
+            fi
+            node scripts/derive-release.mjs --package "$PACKAGE_INPUT" --prepare --json > "$RUNNER_TEMP/derive.json" || { cat "$RUNNER_TEMP/derive.json"; exit 1; }
+            name="$PACKAGE_INPUT"
+            version="$(node -e 'const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); process.stdout.write(String(r.version))' "$RUNNER_TEMP/derive.json")"
+            tag="${name}@${version}"
+            if git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
+              if [ "$(git rev-list -n 1 "$tag")" != "$head" ]; then
+                echo "::error::tag $tag already exists at a different commit"
+                exit 1
+              fi
+            fi
+          fi
+          {
+            echo "name=$name"
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "sha=$head"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Verify successful CI check-run
+        if: ${{ inputs.skip_ci_gate != true }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          set -euo pipefail
+          state="$(gh api "repos/${{ github.repository }}/commits/${SHA}/check-runs?per_page=100" --jq '[.check_runs[] | select(.name == "static") | "\(.status) \(.conclusion // "")"] | .[0] // "missing"')"
+          echo "static check-run for ${SHA}: ${state}"
+          if [ "$state" != "completed success" ]; then
+            echo "::error::no successful static CI check-run exists for ${SHA}"
+            exit 1
+          fi
+
+      - name: Cache node_modules
+        id: cache-node
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+
+      - name: Install dependencies
+        shell: pwsh
+        run: bun install --frozen-lockfile
+
+      - name: Close the changelog at the release version
+        shell: bash
+        env:
+          PACKAGE: ${{ steps.target.outputs.name }}
+          VERSION: ${{ steps.target.outputs.version }}
+        run: |
+          set -euo pipefail
+          args=(--package "${PACKAGE}" --version "${VERSION}")
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          node scripts/close-changelog.mjs "${args[@]}"
+
+      - name: Write the version cells in the runner
+        shell: bash
+        env:
+          PACKAGE: ${{ steps.target.outputs.name }}
+          VERSION: ${{ steps.target.outputs.version }}
+        run: node scripts/derive-release.mjs --write-cells --package "${PACKAGE}" --version "${VERSION}"
+
+      - name: Assert the version cells (manifest, lockfile, static index)
+        shell: bash
+        env:
+          PACKAGE: ${{ steps.target.outputs.name }}
+          VERSION: ${{ steps.target.outputs.version }}
+        run: node scripts/derive-release.mjs --assert-cells --package "${PACKAGE}" --version "${VERSION}"
+
+      - name: Check the registry for this version
+        id: registry
+        shell: bash
+        env:
+          NAME: ${{ steps.target.outputs.name }}
+          VERSION: ${{ steps.target.outputs.version }}
+          SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          set -uo pipefail
+          published_head="$(npm view "${NAME}@${VERSION}" gitHead 2>/dev/null || true)"
+          if [ -n "${published_head}" ]; then
+            if [ "${published_head}" = "${SHA}" ]; then
+              echo "already=true" >> "$GITHUB_OUTPUT"
+              echo "::notice::${NAME}@${VERSION} already published from ${SHA}; skipping publish"
+            else
+              echo "::error::${NAME}@${VERSION} already published from ${published_head}, not ${SHA}"
+              exit 1
+            fi
+          fi
+
+      - name: Publish (dry run)
+        if: ${{ steps.registry.outputs.already != 'true' && inputs.dry_run }}
+        shell: pwsh
+        env:
+          PACKAGE: ${{ steps.target.outputs.name }}
+        run: npm publish --workspace "$env:PACKAGE" --access public --dry-run
+
+      - name: Publish (OIDC trusted publishing)
+        if: ${{ steps.registry.outputs.already != 'true' && !inputs.dry_run }}
+        shell: pwsh
+        env:
+          PACKAGE: ${{ steps.target.outputs.name }}
+        run: npm publish --workspace "$env:PACKAGE" --access public --provenance
+
+      - name: Verify gitHead on the registry
+        if: ${{ !inputs.dry_run }}
+        shell: bash
+        env:
+          NAME: ${{ steps.target.outputs.name }}
+          VERSION: ${{ steps.target.outputs.version }}
+          SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          set -uo pipefail
+          for attempt in $(seq 1 72); do
+            published_head="$(npm view "${NAME}@${VERSION}" gitHead 2>/dev/null || true)"
+            if [ "${published_head}" = "${SHA}" ]; then
+              echo "${NAME}@${VERSION} gitHead is ${SHA} (attempt ${attempt}/72)"
+              exit 0
+            fi
+            echo "attempt ${attempt}/72: gitHead=${published_head:-unavailable}; waiting 5s"
+            sleep 5
+          done
+          echo "::error::gitHead for ${NAME}@${VERSION} still not ${SHA} after 72 attempts"
+          exit 1
+
+      - name: Verify the released package on the registry
+        if: ${{ !inputs.dry_run }}
+        shell: pwsh
+        env:
+          NAME: ${{ steps.target.outputs.name }}
+        run: |
+          $attempts = 17
+          $waits = @(10, 15, 20) + @(30) * ($attempts - 4)
+          $name = $env:NAME
+          for ($attempt = 1; $attempt -le $attempts; $attempt++) {
+            $output = & pwsh -NoProfile -File scripts/check-index.ps1 --registry --package $name 2>&1
+            $code = $LASTEXITCODE
+            $output | ForEach-Object { Write-Output $_ }
+            $summary = ($output | Where-Object { $_ -match '^registry:' } | Select-Object -Last 1)
+            Write-Output "attempt $attempt/$attempts (exit $code): $summary"
+            if ($code -eq 0) { exit 0 }
+            $fails = @($output | Where-Object { $_ -match '^FAIL' })
+            $notPublished = @($fails | Where-Object { $_ -match 'npm\s+version\s+\S+\s+not published' })
+            if ($fails.Count -eq 0 -or $notPublished.Count -ne $fails.Count) {
+              Write-Output "not a propagation failure; not retrying"
+              exit $code
+            }
+            if ($attempt -eq $attempts) { break }
+            $wait = $waits[$attempt - 1]
+            Write-Output "version not visible yet; waiting $wait seconds before attempt $($attempt + 1)"
+            Start-Sleep -Seconds $wait
+          }
+          Write-Output "version still not visible after $attempts attempts"
+          exit 1
+
+      - name: Restore the runner-written cells
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          git checkout -- .
+          dirty="$(git status --porcelain)"
+          if [ -n "${dirty}" ]; then
+            echo "::error::working tree is not clean after the release:"
+            echo "${dirty}"
+            exit 1
+          fi
+          echo "tree: clean; nothing was committed"
