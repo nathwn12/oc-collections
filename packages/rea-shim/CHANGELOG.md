@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.5.6] - 2026-12-16
+
+### Changed
+
+- Version alignment: manifest and lockfile synced to `0.5.6` (above published `0.5.5`); guide examples re-pinned from `rea-shim@0.5.3` to `rea-shim@0.5.6`. No runtime change: the upstream pin remains `rea-agents@7.1.0` (npm latest, verified at release time).
+
 ## [0.5.3] - 2026-12-11
 
 ### Changed

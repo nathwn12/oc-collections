@@ -2,7 +2,7 @@
 
 ## One command
 
-`npx -y rea-shim@0.5.3`
+`npx -y rea-shim@0.5.6`
 
 With no argument the launcher resolves the pinned upstream with npx and hands stdio to it. `--mcp` is an alias for the same path. `--version` prints the shim version, `--help` prints the short usage, and `--doctor` prints a read-only diagnostic.
 
@@ -16,7 +16,7 @@ With no argument the launcher resolves the pinned upstream with npx and hands st
 
 The shim is not a second MCP server. It is a version pin and a start diagnostic in front of the same upstream command you can run directly. What differs:
 
-| Question | Direct: `npx -y rea-agents@7.1.0 mcp` in each client config | `rea-shim@0.5.3` |
+| Question | Direct: `npx -y rea-agents@7.1.0 mcp` in each client config | `rea-shim@0.5.6` |
 | --- | --- | --- |
 | Upstream version | Whatever each client config says. Configs drift apart. | One pin (`7.1.0`) in `bin/rea-shim.js` for every install. |
 | Moving upstream | Edit every client config by hand. | One reviewed shim release moves the pin. The weekly upstream-watch workflow opens a bump PR when npm moves; it publishes nothing. |
@@ -68,7 +68,7 @@ Project `.mcp.json`, or `~/.claude.json`:
   "mcpServers": {
     "rea": {
       "command": "npx",
-      "args": ["-y", "rea-shim@0.5.3"]
+      "args": ["-y", "rea-shim@0.5.6"]
     }
   }
 }
@@ -83,7 +83,7 @@ Project `.mcp.json`, or `~/.claude.json`:
   "mcpServers": {
     "rea": {
       "command": "npx",
-      "args": ["-y", "rea-shim@0.5.3"]
+      "args": ["-y", "rea-shim@0.5.6"]
     }
   }
 }
@@ -98,7 +98,7 @@ Project `.mcp.json`, or `~/.claude.json`:
   "mcpServers": {
     "rea": {
       "command": "npx",
-      "args": ["-y", "rea-shim@0.5.3"]
+      "args": ["-y", "rea-shim@0.5.6"]
     }
   }
 }
@@ -114,13 +114,13 @@ Project `.mcp.json`, or `~/.claude.json`:
     "rea": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "rea-shim@0.5.3"]
+      "args": ["-y", "rea-shim@0.5.6"]
     }
   }
 }
 ```
 
-Windows note: a GUI client that cannot resolve `npx.cmd` needs the `cmd` wrapper. Use `"command": "cmd"` with `"args": ["/c", "npx", "-y", "rea-shim@0.5.3"]` (VS Code keeps `"type": "stdio"`).
+Windows note: a GUI client that cannot resolve `npx.cmd` needs the `cmd` wrapper. Use `"command": "cmd"` with `"args": ["/c", "npx", "-y", "rea-shim@0.5.6"]` (VS Code keeps `"type": "stdio"`).
 
 ## First investigation, worked example
 
@@ -138,7 +138,7 @@ For a .NET assembly, use the managed inspectors (`inspect_managed_artifact`, the
 
 ## Diagnostics
 
-`npx -y rea-shim@0.5.3 --doctor` prints the Node version, the pinned upstream, the exact child command and the transport contract. It is read-only: it creates no directory and downloads nothing.
+`npx -y rea-shim@0.5.6 --doctor` prints the Node version, the pinned upstream, the exact child command and the transport contract. It is read-only: it creates no directory and downloads nothing.
 
 The report includes:
 
