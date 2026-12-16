@@ -75,7 +75,7 @@
     },
     "packages/oc-harness-setup": {
       "name": "oc-harness-setup",
-      "version": "1.1.6",
+      "version": "1.1.7",
       "bin": {
         "oc-harness-setup": "bin/cli.js",
       },
@@ -143,7 +143,7 @@
     },
     "packages/rea-shim": {
       "name": "rea-shim",
-      "version": "0.5.6",
+      "version": "0.5.7",
       "bin": {
         "rea-shim": "bin/rea-shim.js",
       },

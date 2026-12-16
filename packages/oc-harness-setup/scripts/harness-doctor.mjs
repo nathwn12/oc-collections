@@ -105,7 +105,9 @@ function listDirs(dir) {
 function safeText(p) {
   const normalized = String(p).replace(/\\/g, '/');
   if (/(^|\/)([.]secrets|\.env)(\/|$)|(^|\/)[^/]*\.env(\.|$)/i.test(normalized)) {
-    throw new Error(`refused to read secret-bearing path: ${p}`);
+    const refusal = new Error(`refused to read secret-bearing path: ${p}`);
+    refusal.code = 'SECRET_GUARD_REFUSED';
+    throw refusal;
   }
   const text = readFileSync(p, 'utf8');
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
@@ -1226,8 +1228,14 @@ const exitCode = failLaws.length > 0 ? 1 : driftLaws.length > 0 ? 2 : 0;
 let secretGuardOk = false;
 try {
   safeText(path.join(root, '.' + 'secrets' + path.sep + 'harness-doctor-probe'));
-} catch {
-  secretGuardOk = true;
+} catch (err) {
+  // Only the guard's own refusal counts. An ordinary read error (ENOENT for
+  // the nonexistent probe if the guard is bypassed, EACCES, ...) proves
+  // nothing about the guard and must fail the self-test.
+  secretGuardOk =
+    err?.code === 'SECRET_GUARD_REFUSED' &&
+    typeof err.message === 'string' &&
+    err.message.startsWith('refused to read secret-bearing path:');
 }
 
 const notApplied = [];

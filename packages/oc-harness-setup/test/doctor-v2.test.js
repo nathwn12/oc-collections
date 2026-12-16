@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -37,10 +37,11 @@ function fixturePermissions() {
   ];
 }
 
-function grade(base, configObject, { mcpLines, pluginRows }) {
+function grade(base, configObject, { mcpLines, pluginRows, mutateDoctor }) {
   const cfg = makeDoctorFixture(base, configObject);
   mkdirSync(path.join(cfg, '.docs'), { recursive: true });
   writeFileSync(path.join(cfg, '.docs', 'unwired.md'), 'Model routing is currently unwired.\n');
+  if (mutateDoctor) mutateDoctor(path.join(cfg, 'scripts', 'harness-doctor.mjs'));
   const fakeBin = path.join(base, 'fakebin');
   mkdirSync(fakeBin, { recursive: true });
   writeV2FakeOpencode(fakeBin);
@@ -54,7 +55,7 @@ function grade(base, configObject, { mcpLines, pluginRows }) {
       FAKE_MCP_JSON: JSON.stringify(mcpLines),
     },
   });
-  return { status: r.status, out: `${r.stdout || ''}\n${r.stderr || ''}` };
+  return { status: r.status, out: `${r.stdout || ''}\n${r.stderr || ''}`, cfg };
 }
 
 test('real doctor accepts a V2 disabled-MCP marker and a V2 plugin object', { skip: WIN_SKIP, timeout: 120000 }, () => {
@@ -100,4 +101,63 @@ test('real doctor still fails both MCP directions on a V2 registry mismatch', { 
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
+});
+
+test('secret-guard self-test passes only on the actual guard refusal', { skip: WIN_SKIP, timeout: 120000 }, () => {
+  const config = {
+    default_agent: 'orchestrator',
+    permissions: fixturePermissions(),
+    mcp: { servers: { bladebro: { type: 'local', command: ['node', 'x'] } } },
+    plugins: [{ package: 'bladebro-plugin', options: { strict: true } }],
+  };
+  const runVariant = (label, mutateDoctor) => {
+    const base = mkdtempSync(path.join(os.tmpdir(), `oc-doctor-secret-${label}-`));
+    try {
+      const result = grade(base, config, {
+        mcpLines: ['NAME                 STATUS', '○ bladebro  disabled'],
+        pluginRows: ['bladebro-plugin'],
+        mutateDoctor,
+      });
+      assert.equal(
+        existsSync(path.join(result.cfg, '.secrets')),
+        false,
+        `${label}: no secret directory may be created or touched by the probe`
+      );
+      return result;
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  };
+  const replaceGuardThrow = (replacement) => (script) => {
+    const source = readFileSync(script, 'utf8');
+    const mutated = source.replace('throw refusal;', replacement);
+    assert.notEqual(mutated, source, 'regression setup must actually replace the guard throw');
+    writeFileSync(script, mutated);
+  };
+
+  const intact = runVariant('intact');
+  assert.equal(intact.status, 0, `an intact guard must grade clean:\n${intact.out}`);
+  assert.ok(
+    intact.out.includes('Secret hygiene: guard refuses secret-store/.env paths (self-test passed)'),
+    `the intact guard passes the self-test:\n${intact.out}`
+  );
+
+  // Guard bypassed: the probe path does not exist, so falling through to the
+  // read throws an ordinary ENOENT. That must never count as a guard refusal.
+  const bypassed = runVariant('bypassed', replaceGuardThrow('/* guard bypassed by regression test */'));
+  assert.equal(bypassed.status, 1, `a bypassed guard must fail the run even when every law passes:\n${bypassed.out}`);
+  assert.ok(
+    bypassed.out.includes('Secret hygiene: SELF-TEST FAILED'),
+    `ENOENT from the probe must not satisfy the self-test:\n${bypassed.out}`
+  );
+  assert.ok(!bypassed.out.includes('(self-test passed)'), `a bypassed guard must not report a pass:\n${bypassed.out}`);
+
+  // Any other ordinary error from the probe must fail the same way.
+  const generic = runVariant('generic', replaceGuardThrow("throw new Error('ordinary read failure');"));
+  assert.equal(generic.status, 1, `a generic probe error must fail the run:\n${generic.out}`);
+  assert.ok(
+    generic.out.includes('Secret hygiene: SELF-TEST FAILED'),
+    `a generic error must not satisfy the self-test:\n${generic.out}`
+  );
+  assert.ok(!generic.out.includes('(self-test passed)'), `a generic error must not report a pass:\n${generic.out}`);
 });
