@@ -7,6 +7,8 @@
 
 This guide covers scope refresh, the lifecycle RPC and the event rules behind the title.
 
+Requires OpenCode V2 with @opencode/plugin >=2.3.2 <3 (see README Requirements).
+
 ## Scope refresh
 
 In a long session the state stays right while the scope text goes stale. The

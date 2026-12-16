@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
+### Changed
+
+- The plugin entry now uses `Plugin.define({ id: "oc-title", setup })` from `@opencode/plugin` instead of a plain default-exported object; the default-export shape, the `oc_title_refresh` tool and the `stampLifecycle` RPC are otherwise unchanged.
+- The manifest now declares the `@opencode/plugin` peer range `>=2.3.2 <3` (optional) with an exact `2.5.1` dev pin and `hostRuntime: ["."]`, ships `docs/GUIDE.md` in its `files` list, and gains a `prepublishOnly` version-cell check.
+- Manifest version moves `0.2.3` -> `0.5.0` (minor for the `Plugin.define` adoption and the features below); `0.5.0` also clears the already-published `0.4.0`.
+
 ### Fixed
 
 - A manual rename survives non-closing lifecycle writes: once a title is stamped, a body that is no longer lowercase after unicode folding is an owner edit and is left alone. A closing write still closes the session (including an archived manual rename) with a normalized body.

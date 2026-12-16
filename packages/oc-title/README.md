@@ -41,7 +41,7 @@ The `oc_title_refresh` tool rewrites only that scope, from the session's latest 
 ## Requirements
 
 - Node `^22.23.4 || ^24.22.1 || >=26.12.1`.
-- OpenCode V2 with tool registration and plugin RPC.
+- OpenCode V2 with @opencode/plugin >=2.3.2 <3 (tool registration and plugin RPC).
 - Bun >=1.0.0.
 - Any platform the host runs on.
 

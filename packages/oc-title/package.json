@@ -1,6 +1,6 @@
 {
   "name": "oc-title",
-  "version": "0.2.3",
+  "version": "0.5.0",
   "description": "Sets an OpenCode session title from the session's lifecycle, so the list reads as a board.",
   "keywords": [
     "opencode",
@@ -46,14 +46,27 @@
     "README.md",
     "LICENSE",
     "CHANGELOG.md",
-    "assets"
+    "assets",
+    "docs/GUIDE.md"
   ],
   "scripts": {
     "check": "node --check index.js && node --check rpc.js && node --check refresh.js && node --check state.js && node --check title.js && node --check write.js && bun test .",
-    "test": "bun test ."
+    "test": "bun test .",
+    "prepublishOnly": "node ../../scripts/check-version-cell.mjs . && bun run check"
   },
   "engines": {
     "node": "^22.23.4 || ^24.22.1 || >=26.12.1",
     "bun": ">=1.0.0"
+  },
+  "peerDependencies": {
+    "@opencode/plugin": ">=2.3.2 <3"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "2.5.1"
+  },
+  "peerDependenciesMeta": {
+    "@opencode/plugin": {
+      "optional": true
+    }
   }
 }

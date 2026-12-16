@@ -1,3 +1,4 @@
+import { Plugin } from "@opencode/plugin";
 import { normalizeTitle, stateOf, stateMarkerOf, STATES } from "./title.js";
 import { STATE_FOR, SESSION_EVENT_TYPES, sessionIDOf, seqOf, deriveState, isChild, isClosedRecord, isArchived } from "./state.js";
 import { createWriter, sleep } from "./write.js";
@@ -10,7 +11,7 @@ function withTimeout(promise, ms) {
   const cap = new Promise((resolve) => { timer = setTimeout(resolve, ms); });
   return Promise.race([promise, cap]).finally(() => clearTimeout(timer));
 }
-export default {
+export default Plugin.define({
   id: "oc-title",
   setup(ctx) {
     const trace = process.env.OC_TITLE_TRACE === "1" ? (m) => console.log("oc-title: " + m) : () => {};
@@ -186,4 +187,4 @@ export default {
       await disposeTool();
     };
   },
-};
+});
