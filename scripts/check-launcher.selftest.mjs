@@ -8,7 +8,7 @@
  * Each fixture also carries a COMPETING stale npm/package.json whose name and
  * version differ from the workspace root. That is the exact shape that once
  * made a checker report the nested engine name instead of the workspace
- * package identity: npm-release.yml packs the workspace root, not the nested npm/
+ * package identity: release.yml packs the workspace root, not the nested npm/
  * directory. The self-test proves the checker reports the root package
  * identity, keeps the engine identity separate, and goes red when only stale
  * nested metadata could be selected.

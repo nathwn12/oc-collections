@@ -84,7 +84,7 @@ bun run test        # node test runner over test/*.test.js
 
 ## Release
 
-- A `<package>@<version>` tag is the release (see `docs/RELEASE.md`): pushing the `@nathwn12/oc-bifrost@<version>` tag triggers `.github/workflows/npm-release.yml`, which publishes that one package to npm. A merge to `main` alone does not release, and a bare `v<version>` tag does nothing.
+- A `<package>@<version>` tag is the release (see `docs/RELEASE.md`): pushing the `@nathwn12/oc-bifrost@<version>` tag triggers `.github/workflows/release.yml`, which publishes that one package to npm. A merge to `main` alone does not release, and a bare `v<version>` tag does nothing.
 - Before tagging, derive the next version with `node scripts/derive-release.mjs --all` (bumped from the highest `@nathwn12/oc-bifrost@<version>` tag by the conventional commits since it) and tag the derived version at that commit. In the runner the workflow closes the changelog at the tag version and writes the version into the manifest and lockfile; nothing is committed, so `main` stays byte-identical to the tagged commit.
 - The changelog lives in `CHANGELOG.md`.
 - `dist/` is build output and is not committed in the monorepo — regenerate it with `bun run compile`; `npm publish` runs `prepublishOnly` (`bun run check`), which compiles first.

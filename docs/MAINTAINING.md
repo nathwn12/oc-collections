@@ -16,7 +16,7 @@ Start with the [root README](../README.md) for the public catalog and [RELEASE.m
 | [scripts/pack-check.mjs](../scripts/pack-check.mjs) | Tarball contents and entry-point checks. |
 | [scripts/cleanroom.mjs](../scripts/cleanroom.mjs) | Empty-project install probe. |
 | [.github/workflows/ci.yml](../.github/workflows/ci.yml) | Pull-request checks. |
-| [.github/workflows/npm-release.yml](../.github/workflows/npm-release.yml) | Tag-triggered npm publish and manual dry run. |
+| [.github/workflows/release.yml](../.github/workflows/release.yml) | Tag-triggered npm publish and manual dry run. |
 
 ## Index grammar
 

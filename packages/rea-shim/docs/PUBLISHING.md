@@ -6,9 +6,9 @@ Do not publish, tag or release from an automated session. Publication is an owne
 
 ## Release lane
 
-`rea-shim` is released from the `nathwn12/oc-collections` monorepo. `scripts/derive-release.mjs` derives the next version from the conventional commits since the package's highest tag; tagging `<package>@<version>` at that commit triggers `.github/workflows/npm-release.yml`, which publishes over OIDC with provenance. The `github-release` job in `.github/workflows/ci.yml` creates the GitHub Release for the same tag. A `v<version>` tag does nothing.
+`rea-shim` is released from the `nathwn12/oc-collections` monorepo. `scripts/derive-release.mjs` derives the next version from the conventional commits since the package's highest tag; tagging `<package>@<version>` at that commit triggers `.github/workflows/release.yml`, which publishes over OIDC with provenance. The `github-release` job in `.github/workflows/ci.yml` creates the GitHub Release for the same tag. A `v<version>` tag does nothing.
 
-`rea-shim` is one of the allowlisted packages in `scripts/release-target.mjs`, and the dispatch package list in `.github/workflows/npm-release.yml` matches it. The trusted-publisher binding names `nathwn12/oc-collections` and that workflow. Self-hosted runners are not trusted publishers.
+`rea-shim` is one of the allowlisted packages in `scripts/release-target.mjs`, and the dispatch package list in `.github/workflows/release.yml` matches it. The trusted-publisher binding names `nathwn12/oc-collections` and that workflow. Self-hosted runners are not trusted publishers.
 
 ## Version checklist
 

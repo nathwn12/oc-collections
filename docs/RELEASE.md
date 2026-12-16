@@ -1,6 +1,6 @@
 # Release lane
 
-A `<package>@<version>` tag is the release. `.github/workflows/npm-release.yml`
+A `<package>@<version>` tag is the release. `.github/workflows/release.yml`
 publishes that one package to npm; the `github-release` job in
 `.github/workflows/ci.yml` creates the GitHub Release for the same tag. The two
 workflows trigger independently on the tag push and neither needs the other.

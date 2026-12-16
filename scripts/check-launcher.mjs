@@ -4,7 +4,7 @@
  *
  * Run from the launcher workspace directory (the workspace plan does this), or
  * pass that directory as the first argument. npm publishes the workspace root:
- * npm-release.yml uses `npm publish --workspace <name>`, and pack-check.mjs packs
+ * release.yml uses `npm publish --workspace <name>`, and pack-check.mjs packs
  * the same root. So package identity, bin and files paths all come from
  * <dir>/package.json and resolve against <dir>. This checks the source tree the
  * publish path packs, not an already-packed tarball artifact.

@@ -28,7 +28,7 @@ bun run compile
 - `INSTALL.md` — the npm-only install route.
 - `CHANGELOG.md` — release history.
 - `../../.github/workflows/ci.yml` — the repo's offline checks on pushes and pull requests (the `static` job).
-- `../../.github/workflows/npm-release.yml` — the tag-driven publish workflow.
+- `../../.github/workflows/release.yml` — the tag-driven publish workflow.
 - `assets/` — repo images (icon, signature).
 
 ## Conventions
@@ -47,7 +47,7 @@ bun run compile
 
 ## Release
 
-- Releases are tag-driven: a `<package>@<version>` tag is the release (`docs/RELEASE.md`). Pushing the tag triggers `.github/workflows/npm-release.yml`, which resolves the name and version from the tag, checks the derived version agrees, closes the changelog and writes the version in the runner, then publishes; a merge to `main` alone does not release anything. Derive the next version with `node scripts/derive-release.mjs --all` before tagging. `scripts/release-target.mjs` enforces the guard: the derived version is strictly newer than every published version, and only the ten allowlisted packages (bifrost, janua, discord-rpc, flight-deck, harness-setup, phone-link, plugin-view, talk, title, rea-shim) are releasable.
+- Releases are tag-driven: a `<package>@<version>` tag is the release (`docs/RELEASE.md`). Pushing the tag triggers `.github/workflows/release.yml`, which resolves the name and version from the tag, checks the derived version agrees, closes the changelog and writes the version in the runner, then publishes; a merge to `main` alone does not release anything. Derive the next version with `node scripts/derive-release.mjs --all` before tagging. `scripts/release-target.mjs` enforces the guard: the derived version is strictly newer than every published version, and only the ten allowlisted packages (bifrost, janua, discord-rpc, flight-deck, harness-setup, phone-link, plugin-view, talk, title, rea-shim) are releasable.
 - `dist/` is committed so a clone can inspect the built entries, but the git-install route is gone; npm is the only install route. The `release` workflow rebuilds it (`bun run compile`) before publishing.
 - The changelog lives in `CHANGELOG.md` (Keep a Changelog, Semantic Versioning).
 - The registry is the only install route; there is no git-install track.
