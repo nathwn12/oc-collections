@@ -1,6 +1,6 @@
 # Install - oc-flight-deck
 
-Compatible with OpenCode V2 with `@opencode/plugin` >=2.3.2.
+Compatible with OpenCode V2 with `@opencode/plugin` >=2.3.2 <3.
 
 One route: the npm registry. Plugin entries are bare strings in the `plugins` array of `opencode.jsonc`.
 

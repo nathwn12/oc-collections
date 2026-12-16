@@ -7,6 +7,8 @@
 
 The plugin registers one sidebar rail and one ticker. On every tick it reads what the host already recorded and redraws the rows that changed; it never writes to the session and never blocks a turn.
 
+Requires OpenCode V2 with `@opencode/plugin` >=2.3.2 <3, plus host-supplied `@opentui/core` >=0.8.0, `@opentui/solid` >=0.8.0 and `solid-js` >=1.9.0 <2 (see the README Requirements section).
+
 **Three scopes decide which numbers you see.** `cost`, `tokens`, `cache`, `reasoning` and `tps` roll up the open conversation plus the subagent sessions the host links to it by `parentID`. `project` covers every session in the project. `elapsed` counts active turn time, not wall clock. The link is the host's own: an independently spawned top-level session is not counted as a child, and `project` is the surface for that.
 
 **Refresh behaviour.** The rail ticks every `refresh` milliseconds (default `100`, allowed range 0–60000; values 1–15 clamp up to 16). While nothing is happening the tick backs off to about one second, so an idle session costs almost nothing. `refresh: 0` turns the ticker off entirely: clock-derived rows then move only when the host fires an event, and a row that needs a tick to change its number simply stops moving. Host events always redraw immediately, whatever the interval.

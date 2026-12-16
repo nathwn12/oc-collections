@@ -46,7 +46,9 @@ All settings live in one global file; there are no per-project files. Start from
 ## Requirements
 
 - Node `^22.23.4 || ^24.22.1 || >=26.12.1`.
-- OpenCode V2 with @opencode/plugin >=2.3.2.
+- OpenCode V2 with @opencode/plugin >=2.3.2 <3.
+- `@opentui/core` >=0.8.0 and `@opentui/solid` >=0.8.0 (supplied by the host).
+- `solid-js` >=1.9.0 <2 (supplied by the host).
 - Bun >=1.4.0.
 - Windows or Linux. Both run in CI. macOS is not tested, and no claim is made for it.
 

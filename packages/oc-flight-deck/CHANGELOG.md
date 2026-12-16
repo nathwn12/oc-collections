@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.19] - 2026-12-16
+
+### Changed
+
+- Development pin `@opencode/plugin` 2.4.6 -> 2.5.1 (exact). Peer ranges are capped: `@opencode/plugin` `>=2.3.2 <3` and `solid-js` `>=1.9.0 <2`; `@opentui/core` and `@opentui/solid` stay `>=0.8.0` with dev pins `^0.9.17`. No runtime behaviour changed. This patch clears the published 0.25.18.
+- Documentation: `INSTALL.md` now states the `<3` cap, the README Requirements list the host-supplied `@opentui/core`, `@opentui/solid` and `solid-js` peers, the guide states the current requirements, and `AGENTS.md` describes the tag-driven release lane.
+
 ### Fixed
 
 - The sidebar ticker no longer writes its frame store to the host at the configured refresh while a session is busy: the busy interval is floored at 250ms, so the default 100ms refresh writes 4 times a second instead of 10 against the host effect queue. Idle cadence is unchanged (one write a second), and no row, label or figure changed.
