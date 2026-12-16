@@ -1,6 +1,6 @@
 {
   "name": "@nathwn12/janua",
-  "version": "0.6.3",
+  "version": "0.6.8",
   "description": "Persistent interactive terminals for agents: spawn once, then write and read across calls.",
   "license": "MIT",
   "author": "nathwn12",
