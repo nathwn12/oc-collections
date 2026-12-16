@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-16
+
 ### Changed
 
+- Dev dependency `@opencode/plugin` 2.4.6 -> 2.5.1; peer spelling normalized `^2.3.2` to `>=2.3.2 <3` (equivalent range, matches the README). `docs/GUIDE.md` now ships in the npm tarball. Version 0.7.5 -> 0.8.2 clears the published 0.8.1; no runtime behaviour changed.
 - `talk_send` and `talk_inbox` enforce parent and child session separation. Parents may address their own children or other parents. Children may address only their own parent. All other targets are refused.
 
 ### Fixed

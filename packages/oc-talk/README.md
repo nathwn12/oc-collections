@@ -56,7 +56,7 @@ All other targets are refused, including siblings and another parent's child. A 
 
 ## Requirements
 
-- Node 22 or newer.
+- Node `^22.23.4 || ^24.22.1 || >=26.12.1`.
 - OpenCode V2 with @opencode/plugin >=2.3.2 <3.
 - Any platform the host runs on.
 - The harness's own local service with a readable state file. No network, no telemetry.
