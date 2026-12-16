@@ -120,7 +120,7 @@ jobs:
           SHA: ${{ steps.target.outputs.sha }}
         run: |
           set -euo pipefail
-          state="$(gh api "repos/${{ github.repository }}/commits/${SHA}/check-runs?per_page=100" --jq '[.check_runs[] | select(.name == "static") | "\(.status) \(.conclusion // "")"] | .[0] // "missing"')"
+          state="$(gh api "repos/${{ github.repository }}/commits/${SHA}/check-runs?per_page=100" --jq '[.check_runs[] | select(.name == "static" and .status == "completed" and .conclusion == "success")] | if length > 0 then "completed success" else "missing" end')"
           echo "static check-run for ${SHA}: ${state}"
           if [ "$state" != "completed success" ]; then
             echo "::error::no successful static CI check-run exists for ${SHA}"
