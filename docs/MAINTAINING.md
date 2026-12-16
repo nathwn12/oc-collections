@@ -6,7 +6,7 @@ Start with the [root README](../README.md) for the public catalog and [RELEASE.m
 
 | Path | Job |
 | --- | --- |
-| [packages/](../packages/) | Workspace packages; read each package's `AGENTS.md` before manifest changes. |
+| [packages/](../packages/) | Workspace packages; read the package's `AGENTS.md` where present before manifest changes. |
 | [scripts/workspace-plan.mjs](../scripts/workspace-plan.mjs) | Exact per-workspace check, build and test commands. |
 | [scripts/index-table.mjs](../scripts/index-table.mjs) | Shared README grammar and inventory reader. |
 | [scripts/check-index.ps1](../scripts/check-index.ps1) | Offline structural gate and post-publish registry gate. |
@@ -22,7 +22,7 @@ Start with the [root README](../README.md) for the public catalog and [RELEASE.m
 
 - Keep one root README table: `Package | Kind | Version | What it does | Install`.
 - Every data row starts with `|`; cell one is the bare unscoped label, not a link.
-- Cell three's first backticked token is the exact source `package.json` version, not npm's latest; the root repo row has no pin.
+- Cell three carries no version literal (`-`): versions live in each `package.json`; the root repo row uses `—`.
 - Keep five columns. Group by row order and prose, never heading rows or a second table; put README, npm and artifact links in later cells.
 - Inventory is the root manifest plus `packages/*/package.json` and any `archive/*/package.json`. Package changes also update the workspace plan and release/registry inventories.
 
@@ -45,6 +45,6 @@ Direct workspace-runner checks use `--no-cache`; through a package manager set `
 
 ## Check status
 
-`bun run check` is the maintainer gate. `node scripts/docs-check.mjs --strict` is the separate phase-1 report-only check: its README version-literal findings conflict with required manifest pins, so record them rather than weakening the index contract. [ADR 0001](adr/0001-vendor-docs-gate.yaml) owns that decision.
+`bun run check` is the maintainer gate. `node scripts/docs-check.mjs --strict` is the separate phase-1 report-only check: its package `AGENTS.md` version-literal findings conflict with required manifest pins, so record them rather than weakening the index contract. [ADR 0001](adr/0001-vendor-docs-gate.yaml) owns that decision.
 
 [ARCHITECTURE.md](ARCHITECTURE.md) is a dated generated reference, not the live inventory. [MIGRATIONS.md](MIGRATIONS.md) records package history.

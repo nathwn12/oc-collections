@@ -14,13 +14,13 @@ Versions live in each package.json — this index is static; npm shows the publi
 
 | Package | Kind | Version | What it does | Install |
 | --- | --- | --- | --- | --- |
-| oc-bifrost | plugin | - | Run V1-era OpenCode plugins on V2: supported hooks bridge, the rest refuse out loud. [README](packages/oc-bifrost/README.md) · [npm](https://www.npmjs.com/package/@nathwn12/oc-bifrost) | Add `@nathwn12/oc-bifrost` to `plugins`. |
-| oc-discord-rpc | plugin | - | An OpenCode plugin that publishes a Discord Rich Presence card with the app name, the selected model's human name and a clock that runs from when OpenCode opened. [README](packages/oc-discord-rpc/README.md) · [npm](https://www.npmjs.com/package/oc-discord-rpc) | Add `oc-discord-rpc` to `plugins`. |
-| oc-flight-deck | plugin | - | Live cost, token, cache and context telemetry for every OpenCode session in your sidebar. [README](packages/oc-flight-deck/README.md) · [npm](https://www.npmjs.com/package/oc-flight-deck) | Add `oc-flight-deck` to `plugins`. |
-| oc-phone-link | plugin | - | Drive OpenCode from an Android phone on the same Wi-Fi: in-server beacon, pinned TLS, one PIN, no tray, no QR. [README](packages/oc-phone-link/README.md) · [npm](https://www.npmjs.com/package/oc-phone-link) | Add `oc-phone-link` to `plugins`. [Android APK](https://github.com/nathwn12/oc-collections/releases/tag/oc-phone-link-latest). |
+| oc-bifrost | plugin | - | Run V1-era OpenCode plugins on V2: supported hooks bridge, the rest refuse out loud. [README](packages/oc-bifrost/README.md) · [npm](https://www.npmjs.com/package/@nathwn12/oc-bifrost) | `opencode plugin add @nathwn12/oc-bifrost` |
+| oc-discord-rpc | plugin | - | An OpenCode plugin that publishes a Discord Rich Presence card with the app name, the selected model's human name and a clock that runs from when OpenCode opened. [README](packages/oc-discord-rpc/README.md) · [npm](https://www.npmjs.com/package/oc-discord-rpc) | `opencode plugin add oc-discord-rpc` |
+| oc-flight-deck | plugin | - | Live cost, token, cache and context telemetry for every OpenCode session in your sidebar. [README](packages/oc-flight-deck/README.md) · [npm](https://www.npmjs.com/package/oc-flight-deck) | `opencode plugin add oc-flight-deck` |
+| oc-phone-link | plugin | - | Drive OpenCode from an Android phone on the same Wi-Fi: in-server beacon, pinned TLS, one PIN, no tray, no QR. [README](packages/oc-phone-link/README.md) · [npm](https://www.npmjs.com/package/oc-phone-link) | `opencode plugin add oc-phone-link`. [Android APK](https://github.com/nathwn12/oc-collections/releases/tag/oc-phone-link-latest). |
 | oc-plugin-view | plugin | - | See every loaded OpenCode server plugin in the sidebar, without opening a dialog. [README](packages/oc-plugin-view/README.md) · [npm](https://www.npmjs.com/package/oc-plugin-view) | `opencode plugin add oc-plugin-view` |
-| oc-talk | plugin | - | Two-way cross-session messaging for OpenCode: send an addressed synthetic note to a live session and read the reply. [README](packages/oc-talk/README.md) · [npm](https://www.npmjs.com/package/oc-talk) | Add `oc-talk` to `plugins`. |
-| oc-title | plugin | - | Sets an OpenCode session title from the session's lifecycle, so the list reads as a board. [README](packages/oc-title/README.md) · [npm](https://www.npmjs.com/package/oc-title) | Add `oc-title` to `plugins`. |
+| oc-talk | plugin | - | Two-way cross-session messaging for OpenCode: send an addressed synthetic note to a live session and read the reply. [README](packages/oc-talk/README.md) · [npm](https://www.npmjs.com/package/oc-talk) | `opencode plugin add oc-talk` |
+| oc-title | plugin | - | Sets an OpenCode session title from the session's lifecycle, so the list reads as a board. [README](packages/oc-title/README.md) · [npm](https://www.npmjs.com/package/oc-title) | `opencode plugin add oc-title` |
 | janua | MCP | - | Persistent interactive terminals for agents: spawn once, then write and read across calls. [README](packages/janua/README.md) · [npm](https://www.npmjs.com/package/@nathwn12/janua) | `npx @nathwn12/janua` |
 | oc-harness-setup | CLI | - | A consent-first OpenCode starter for Windows with skills and a doctor gate in one command. [README](packages/oc-harness-setup/README.md) · [npm](https://www.npmjs.com/package/oc-harness-setup) | `npx --yes oc-harness-setup setup` |
 | rea-shim | CLI | - | Unofficial one-line MCP launcher for REA (morluto/rea). No upstream code and no install hook: the official pinned agent is resolved by npx at run time. [README](packages/rea-shim/README.md) · [npm](https://www.npmjs.com/package/rea-shim) | `npx -y rea-shim@latest` |
@@ -59,7 +59,7 @@ oc-collections/
 `-- .github/     workflows, templates and dependabot config
 ```
 
-A merge to `main` is the release: `docs/RELEASE.md` derives each package's version from the commits since its tag, tags it, and publishes over OIDC with provenance. History lives in `CHANGELOG.md`, at the root for the index and beside each listed package for its release.
+A `<package>@<version>` tag is the release: `docs/RELEASE.md` derives each package's version from the commits since its last tag before you tag, then publishes that one package over OIDC with provenance. History lives in `CHANGELOG.md`, at the root for the index and beside each listed package for its release.
 
 ## Status
 
