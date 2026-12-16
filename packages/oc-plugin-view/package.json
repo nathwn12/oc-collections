@@ -1,6 +1,6 @@
 {
   "name": "oc-plugin-view",
-  "version": "0.2.2",
+  "version": "0.2.6",
   "description": "See every loaded OpenCode server plugin in the sidebar, without opening a dialog.",
   "type": "module",
   "license": "MIT",
@@ -38,6 +38,7 @@
     "README.md",
     "LICENSE",
     "CHANGELOG.md",
+    "docs/GUIDE.md",
     "assets",
     "!src/**/*.test.*"
   ],
@@ -57,19 +58,23 @@
     "access": "public"
   },
   "peerDependencies": {
+    "@opentui/core": ">=0.8.0",
     "@opentui/solid": ">=0.8.0",
-    "@opencode/plugin": ">=2.3.2"
+    "@opencode/plugin": ">=2.3.2 <3"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.4.6",
-    "@opentui/core": "0.9.17",
-    "@opentui/solid": "0.9.17",
+    "@opencode/plugin": "2.5.1",
+    "@opentui/core": "^0.9.18",
+    "@opentui/solid": "^0.9.18",
     "@types/bun": "^1.4.5",
     "solid-js": "1.9.20",
     "typescript": "^7.0.2"
   },
   "peerDependenciesMeta": {
     "@opencode/plugin": {
+      "optional": true
+    },
+    "@opentui/core": {
       "optional": true
     },
     "@opentui/solid": {

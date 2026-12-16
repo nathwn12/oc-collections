@@ -34,9 +34,9 @@ Order comes from the position of the entry in the `plugins` array. There is no c
 
 ## Requirements
 
-- Node 22 or newer.
-- OpenCode V2 CLI and TUI, with @opencode/plugin >=2.3.2.
-- `@opentui/core` and `@opentui/solid` 0.8.0 or newer; `solid-js` 1.9.0 or newer.
+- Node `^22.23.4 || ^24.22.1 || >=26.12.1`.
+- OpenCode V2 CLI and TUI, with @opencode/plugin >=2.3.2 <3.
+- `@opentui/core` and `@opentui/solid` 0.8.0 or newer.
 - Bun >=1.4.0.
 - Any platform the host runs on.
 
