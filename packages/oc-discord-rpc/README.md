@@ -32,7 +32,7 @@ To use your own application for different branding, create an application in the
 ## Requirements
 
 - Node `^22.23.4 || ^24.22.1 || >=26.12.1`.
-- OpenCode V2.
+- OpenCode V2 with @opencode/plugin >=2.3.2 <3.
 - The Discord desktop client, running locally on the same machine.
 - macOS is untested; no live card has been observed there.
 

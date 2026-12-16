@@ -99,6 +99,8 @@ Troubleshooting is the verify step under Install above.
 
 ## Requirement history
 
+Current requirement: OpenCode V2 with @opencode/plugin >=2.3.2 <3 (see README Requirements).
+
 An earlier README listed this requirement line. The manifest engines range in the README Requirements section supersedes it:
 
 - Node 20 or newer, or Bun.

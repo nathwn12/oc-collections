@@ -1,4 +1,5 @@
 
+import { Plugin } from '@opencode/plugin';
 import { createClient } from "./ipc.mjs";
 import { resolveOpenedAtMemory, defaultStateFile } from "./epoch.mjs";
 import { buildActivity, planAction, gateAfterAction, normalizeInterval } from "./presence.mjs";
@@ -159,7 +160,7 @@ function fail(trace, where, err) {
   catch {  }
 }
 
-export default {
+export default Plugin.define({
   id: 'oc-discord-rpc',
   async setup(ctx) {
     let trace = () => {};
@@ -578,4 +579,4 @@ export default {
       return () => {};
     }
   },
-};
+});

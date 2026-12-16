@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
+### Changed
+
+- The plugin entry now uses `Plugin.define({ id: 'oc-discord-rpc', setup })` from `@opencode/plugin` instead of a plain default-exported object; the default-export shape and setup behaviour are otherwise unchanged.
+- The manifest now declares the `@opencode/plugin` peer range `>=2.3.2 <3` (optional) with an exact `2.5.1` dev pin and `hostRuntime: ["."]`. `docs/GUIDE.md` now ships in the package `files` list.
+- Manifest version moves `0.4.9` -> `0.5.0` (minor for the `Plugin.define` adoption); `0.5.0` also clears the already-published `0.4.10`.
+
 ## [0.4.9] - 2026-12-12
 
 ### Added
