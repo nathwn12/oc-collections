@@ -230,7 +230,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      # The key prefix differs from npm-release.yml's `-bun-` cache, which holds
+      # The key prefix differs from release.yml's `-bun-` cache, which holds
       # node_modules; these two archives must never be restored into each
       # other's paths.
       - name: Cache bun downloads
