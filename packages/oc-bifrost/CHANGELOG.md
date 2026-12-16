@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+## [1.7.10] - 2026-12-16
+
+### Changed
+
+- The `@opencode/plugin` dev pin moved `2.4.6` -> `2.5.1` (and `@types/node`
+  `^26.6.11` -> `^26.6.12`) together with the repo-root `bun.lock`. The peer
+  range `>=2.2.6 <3` is unchanged; the minimum publishable version clears the
+  already-published `1.7.9`, so the manifest moves `1.7.8` -> `1.7.10`.
+
+### Documentation
+
+- INSTALL §1 now states the host-level managed `plugin.use` rule from OpenCode 2.5.0
+  (#69172): Git/URL host entries need an allow for their exact source as npm records it,
+  wildcards do not match them (only a bare `*` does), and bifrost's own nested
+  `github:`/`registry:`/`preset:` mounts are bifrost-internal imports outside
+  `plugin.use` — except a `wireTui` `file://` cli.json entry, matched by absolute path.
+  No code change: the documented bridge entry remains the bare npm name.
+- `vendor/rtk.ts` is unchanged: its `@opencode-ai/plugin` import is a type-only V1
+  upstream import erased at runtime, and the vendored bytes stay byte-identical
+  (see `vendor/README.md`).
+
 ## [1.7.8] - 2026-12-11
 
 ### Changed

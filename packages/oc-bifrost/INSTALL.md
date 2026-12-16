@@ -32,6 +32,21 @@ package itself — there is no separate `npm i` step:
 }
 ```
 
+> **Managed `plugin.use` policy (host level, since OpenCode 2.5.0).** The host checks what npm
+> actually installs: a Git or URL plugin listed at host level needs an allow rule for its
+> **exact source as npm records it** (e.g. `github:acme/plugin`, `git+https://github.com/acme/plugin.git`);
+> a wildcard such as `allow acme-*` does **not** match Git/URL sources — only a bare `*` does — and
+> under `deny *` such sources are blocked. An npm alias is checked as the real package it installs,
+> a `file:`/local plugin by its absolute path, and a spec npm cannot parse is blocked whenever any
+> `plugin.use` deny exists. Sources: [Policies](https://opencode.ai/docs/policies/) ·
+> [v2.5.0 changelog](https://opencode.ai/changelog/v2.5.0) (#69172).
+>
+> This applies to host-level entries only. Bifrost's own entry above is the bare npm name
+> `@nathwn12/oc-bifrost` — under a default-deny managed policy, allow it by that npm name; the
+> `github:`/`registry:`/`preset:` specifiers in `options.plugins` are resolved and imported by
+> bifrost itself, not passed to the host's `plugin.use`. One exception: `wireTui: true` writes a
+> `file://` tree entry into `cli.json` — that host-level local entry is matched by its absolute path.
+
 ### 1a. Choose the version form — then verify what resolved
 
 **Use the bare name:** `"@nathwn12/oc-bifrost"` - the default. It tracks the newest published release.

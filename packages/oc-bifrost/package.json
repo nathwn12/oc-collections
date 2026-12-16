@@ -1,6 +1,6 @@
 {
   "name": "@nathwn12/oc-bifrost",
-  "version": "1.7.8",
+  "version": "1.7.10",
   "description": "Run V1-era OpenCode plugins on V2: supported hooks bridge, the rest refuse out loud.",
   "keywords": [
     "opencode",
@@ -62,8 +62,8 @@
     "@opencode/plugin": ">=2.2.6 <3"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.4.6",
-    "@types/node": "^26.6.11",
+    "@opencode/plugin": "2.5.1",
+    "@types/node": "^26.6.12",
     "typescript": "^7.0.2"
   },
   "engines": {

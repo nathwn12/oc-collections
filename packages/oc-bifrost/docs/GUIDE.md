@@ -145,7 +145,7 @@ After a restart, the check you care about is the mount report, not the exit stat
 - Mounted remote plugins execute with the host process's full user rights. The pin proves the bytes did not change after the first fetch; it does not sandbox them.
 - The bridge does not fix a plugin's logic. It maps hooks; a V1 plugin that depended on a refused hook is still missing that behaviour.
 - The git ref install route for the bridge package itself fails host-side today. Use the npm route.
-- CI verifies this package on Windows (`windows-latest`); other host platforms are not CI-verified for this package. Node must match the manifest `engines` range: `^22.23.4 || ^24.22.1 || >=26.12.1`.
+- CI verifies this package on Windows (`windows-latest`); other host platforms are not CI-verified for this package. Node must match the manifest `engines` range: `^22.23.4 || ^24.22.1 || >=26.12.1`. The host must provide `@opencode/plugin >=2.2.6 <3` (the manifest peer range).
 
 ## Links
 

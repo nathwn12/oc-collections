@@ -16,6 +16,8 @@ Third-party code redistributed with oc-bifrost. **Nothing vendored is modified e
 | Upstream disclaimer | `rtk-DISCLAIMER.md` |
 | **Changes** | **none — byte-identical** |
 
+`rtk.ts:1` imports `Plugin` type-only from `@opencode-ai/plugin` (the V1 upstream shape); `import type` is erased at runtime load and the vendored bytes are never hand-edited, so the import stays exactly as upstream ships it.
+
 ### Why it is vendored
 
 Upstream's own installer documents writing this file to
