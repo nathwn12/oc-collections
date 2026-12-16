@@ -13,6 +13,8 @@ The beacon is a keyed reverse proxy in front of the OpenCode server on this PC. 
 
 There is no version pin here on purpose: npm's published version changes on every release, so the install line stays true after the next publish. Two version numbers are in play and they are not the same: the beacon is this npm plugin, whose version is the package version shown in the badge above; the Android app has its own version, currently 2.4.0. Both are needed for the four-digit pairing flow below. The plugin starts the beacon during setup and stops it when the session disposes. There is no tray app, no separate service and no QR code: the beacon is a keyed reverse proxy in front of the OpenCode server your PC already runs.
 
+Current requirement: OpenCode V2 with @opencode/plugin >=2.3.2 <3 (see README Requirements).
+
 ## Upgrading from 2.2.0 or 2.3.x
 
 An eight-digit PIN stored by an older beacon cannot work with the four-digit rule. On first start the beacon clears that PIN and its claim and logs one line in `agent.log`: set a four-digit PIN again on the PC. Device keys, paired phones and the owner token are kept, so paired devices stay paired and keep using their existing keys while the new PIN is set. The migration runs once; a state that already stores the PIN length is left untouched, including across restarts.

@@ -9,6 +9,12 @@ are attributed to the app repository's own changelog
 
 ## [Unreleased]
 
+## [2.5.1] - 2026-12-16
+
+### Changed
+
+- Dev dependency `@opencode/plugin` pinned at 2.5.1 (new dev block); peer spelling normalized `^2.3.2` to `>=2.3.2 <3` (equivalent range, matches the README). `docs/GUIDE.md` now ships in the npm tarball and a `prepublishOnly` version-cell + check gate was added. Version 2.4.2 -> 2.5.1 clears the published 2.5.0; no beacon, wire, or APK change.
+
 Ships with the 2.4.0 app. The app and beacon must be upgraded together.
 
 - Upgrading a state written by 2.2.0/2.3.x: a v5 PIN record with no recorded

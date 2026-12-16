@@ -35,7 +35,7 @@ The beacon reads `OC_PHONE_LINK_PORT_BASE`, `OC_PHONE_LINK_BIND_HOST`, `OC_PHONE
 
 ## Requirements
 
-- Node 22 or newer.
+- Node `^22.23.4 || ^24.22.1 || >=26.12.1`.
 - OpenCode V2 with @opencode/plugin >=2.3.2 <3.
 - Any platform the host runs on.
 - An Android phone on the same Wi-Fi, or the tunnel transport.
