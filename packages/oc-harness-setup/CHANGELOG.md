@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.1.7] - 2026-12-17
+
+### Fixed
+
+- Precise doctor secret-guard self-test.
+
 ## [1.1.6] - 2026-12-16
 
 - npm metadata alignment: README wording and keywords refreshed (cosmetic).

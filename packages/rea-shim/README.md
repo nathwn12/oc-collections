@@ -10,10 +10,24 @@
 
 ## Install
 
-Install the launcher to expose the `rea-shim` command declared in its `bin` field, or run it once:
+Install into the current project with the official command:
 
 ```sh
 npm i rea-shim@latest
+```
+
+npm links the `rea-shim` command declared in the package's `bin` field at `node_modules/.bin/rea-shim`. A local install is not put on your `PATH`, so bare `rea-shim` does not resolve outside npm scripts — run `./node_modules/.bin/rea-shim --doctor` instead (Windows: `.\node_modules\.bin\rea-shim.cmd --doctor`).
+
+For a bare `rea-shim` on your `PATH` in every directory, install globally:
+
+```sh
+npm i -g rea-shim@latest
+rea-shim --doctor
+```
+
+Or run it once with npx, installing nothing into your project:
+
+```sh
 npx -y rea-shim@latest
 ```
 

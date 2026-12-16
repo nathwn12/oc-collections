@@ -1,6 +1,6 @@
 {
   "name": "rea-shim",
-  "version": "0.5.6",
+  "version": "0.5.7",
   "description": "Unofficial one-line MCP launcher for REA. No upstream code or install hook: pinned agent resolved by npx at run time.",
   "license": "MIT",
   "repository": {

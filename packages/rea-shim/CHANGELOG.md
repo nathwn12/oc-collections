@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.5.7] - 2026-12-17
+
+### Changed
+
+- Corrected local vs global install instructions. No runtime change.
+
 ## [0.5.6] - 2026-12-16
 
 ### Changed
