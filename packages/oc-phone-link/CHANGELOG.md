@@ -9,6 +9,12 @@ are attributed to the app repository's own changelog
 
 ## [Unreleased]
 
+## [2.5.2] - 2026-12-18
+
+### Changed
+
+- Dev dependency `@opencode/plugin` pinned at 2.6.3 (was 2.5.1); peer range `>=2.3.2 <3` unchanged. Version 2.5.1 -> 2.5.2 clears the published 2.5.1; no beacon, wire, or APK change.
+
 ## [2.5.1] - 2026-12-16
 
 ### Changed
