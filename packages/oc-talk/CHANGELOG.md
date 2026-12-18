@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-18
+
+### Changed
+
+- Dev dependency `@opencode/plugin` 2.5.1 -> 2.6.3 (exact), together with the repo-root `bun.lock`; peer range `>=2.3.2 <3` unchanged and the version-gate test's pin literal is aligned to 2.6.3. Version 0.8.2 -> 0.8.3 clears the published 0.8.2; no runtime behaviour changed.
+
 ## [0.8.2] - 2026-12-16
 
 ### Changed
