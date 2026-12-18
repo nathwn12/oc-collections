@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-18
+
+### Changed
+
+- The `@opencode/plugin` dev pin moved `2.5.1` -> `2.6.3` (exact), together with the repo-root `bun.lock`. The peer range `>=2.3.2 <3` is unchanged; manifest version moves `0.5.0` -> `0.5.1`, clearing the already-published `0.5.0`. The `Plugin.define` entry shape and setup behaviour are unchanged on 2.6.3; no runtime behaviour changed.
+
 ## [0.5.0] - 2026-12-16
 
 ### Changed
