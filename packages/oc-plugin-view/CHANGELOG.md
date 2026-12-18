@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-12-18
+
+### Changed
+
+- Development pin `@opencode/plugin` 2.5.1 -> 2.6.3 (exact), together with the repo-root `bun.lock`; `@opentui/core` / `@opentui/solid` dev pins stay `^0.9.18`. Peer ranges unchanged (`@opencode/plugin` `>=2.3.2 <3`). This patch clears the published 0.2.6; no runtime behaviour changed.
+
 ## [0.2.6] - 2026-12-16
 
 ### Changed

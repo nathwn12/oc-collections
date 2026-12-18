@@ -1,6 +1,6 @@
 {
   "name": "oc-plugin-view",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "description": "See every loaded OpenCode server plugin in the sidebar, without opening a dialog.",
   "type": "module",
   "license": "MIT",
@@ -63,7 +63,7 @@
     "@opencode/plugin": ">=2.3.2 <3"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.5.1",
+    "@opencode/plugin": "2.6.3",
     "@opentui/core": "^0.9.18",
     "@opentui/solid": "^0.9.18",
     "@types/bun": "^1.4.5",
