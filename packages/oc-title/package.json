@@ -1,6 +1,6 @@
 {
   "name": "oc-title",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Sets an OpenCode session title from the session's lifecycle, so the list reads as a board.",
   "keywords": [
     "opencode",
@@ -62,7 +62,7 @@
     "@opencode/plugin": ">=2.3.2 <3"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.5.1"
+    "@opencode/plugin": "2.6.3"
   },
   "peerDependenciesMeta": {
     "@opencode/plugin": {
