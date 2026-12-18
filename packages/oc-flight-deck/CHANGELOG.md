@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.20] - 2026-12-18
+
+### Changed
+
+- Development pin `@opencode/plugin` 2.5.1 -> 2.6.3 (exact), together with the repo-root `bun.lock`. Peer ranges unchanged (`@opencode/plugin` `>=2.3.2 <3`); the install-contract test's pin literal and `AGENTS.md` are aligned to 2.6.3. No runtime behaviour changed and the compiled `dist/` is byte-identical. This patch clears the published 0.25.19.
+
 ## [0.25.19] - 2026-12-16
 
 ### Changed

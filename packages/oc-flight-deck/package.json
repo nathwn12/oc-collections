@@ -1,6 +1,6 @@
 {
   "name": "oc-flight-deck",
-  "version": "0.25.19",
+  "version": "0.25.20",
   "description": "Live cost, token, cache and context telemetry for every OpenCode session in your sidebar.",
   "keywords": [
     "opencode",
@@ -67,7 +67,7 @@
     "access": "public"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.5.1",
+    "@opencode/plugin": "2.6.3",
     "@opentui/core": "^0.9.17",
     "@opentui/solid": "^0.9.17",
     "@types/bun": "^1.4.5",
