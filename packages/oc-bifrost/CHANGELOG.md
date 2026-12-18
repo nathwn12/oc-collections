@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.7.11] - 2026-12-18
+
+### Changed
+
+- The `@opencode/plugin` dev pin moved `2.5.1` -> `2.6.3` together with the repo-root `bun.lock`. The peer range `>=2.2.6 <3` is unchanged; the minimum publishable version clears the already-published `1.7.10`, so the manifest moves `1.7.10` -> `1.7.11`. No runtime behaviour changed: this package uses none of the surfaces 2.6 removed (the legacy GUI SDK), and the plugin types it compiles against keep their shapes.
+
 ## [1.7.10] - 2026-12-16
 
 ### Changed
