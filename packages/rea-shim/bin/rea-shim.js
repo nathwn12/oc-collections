@@ -1,22 +1,7 @@
 #!/usr/bin/env node
 'use strict';
-//
-// rea-shim: thin, builtins-only MCP launcher for morluto/rea.
-//
-// It ships no upstream code and performs no install of its own. At run time it
-// resolves the official pinned rea-agents release with npx and hands stdio to
-// the child:
-//   Windows: cmd.exe /d /c npx -y rea-agents@7.0.0 mcp
-//   POSIX:   npx -y rea-agents@7.0.0 mcp
-// The child owns stdout, which carries JSON-RPC frames only. Every shim
-// diagnostic goes to stderr, and the child's exit status is forwarded. Native
-// analysis providers (Ghidra, Hopper, IDA, Kuna) are upstream's own concern;
-// no Ghidra/JDK discovery, env injection or bootstrap lives here.
-// --doctor is read-only. Pin verified against the npm registry and the
-// mcp.json shipped by morluto/rea.
-//
 
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -24,7 +9,7 @@ const PKG = require('../package.json');
 
 const NAME = 'rea-shim';
 const UPSTREAM = 'rea-agents';
-const PIN = '7.0.0';
+const PIN = '7.1.0';
 const SPEC = UPSTREAM + '@' + PIN;
 
 function log(message) {
@@ -55,8 +40,6 @@ function childDescriptor(env = process.env) {
 }
 
 function displayCommand(descriptor) {
-  // Stable, truthful label: the basename of the resolved command. The full
-  // resolved path is printed by --doctor and by a start failure.
   return process.platform === 'win32' ? path.basename(descriptor.command) : descriptor.command;
 }
 
@@ -75,25 +58,76 @@ function runServer() {
   const descriptor = childDescriptor();
   log('starting upstream: ' + [displayCommand(descriptor)].concat(descriptor.args).join(' '));
   let failed = false;
+  let childExited = false;
+  let killedByUs = false;
+  let terminating = false;
+  let escalation = null;
   const child = spawn(descriptor.command, descriptor.args, {
     stdio: 'inherit',
     windowsHide: true,
     shell: false,
     detached: false,
   });
+  function markChildExited() {
+    childExited = true;
+    if (escalation) clearTimeout(escalation);
+  }
+  for (const stream of [child.stdin, child.stdout, child.stderr]) {
+    if (stream) stream.on('end', markChildExited);
+  }
+  function killChild(signal) {
+    if (childExited || !child.pid) return;
+    killedByUs = true;
+    if (process.platform === 'win32') {
+      try {
+        spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], {
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+      } catch {}
+      return;
+    }
+    try { child.kill(signal); } catch {}
+  }
+  function forwardSignal(signal) {
+    if (terminating || childExited) return;
+    terminating = true;
+    process.exitCode = 1;
+    killChild(signal);
+    escalation = setTimeout(() => {
+      if (!childExited) killChild('SIGKILL');
+    }, 2000);
+    escalation.unref();
+  }
+  process.on('SIGINT', () => forwardSignal('SIGINT'));
+  process.on('SIGTERM', () => forwardSignal('SIGTERM'));
+  process.on('exit', () => {
+    const believedAlive = !childExited && !killedByUs
+      && child.exitCode === null && child.signalCode === null;
+    if (believedAlive) killChild('SIGKILL');
+  });
   child.on('error', (error) => {
     failed = true;
+    markChildExited();
     log('cannot start child: ' + error.message);
     process.exitCode = 1;
   });
   child.on('exit', (code, signal) => {
+    markChildExited();
     if (failed) return;
+    if (terminating) {
+      process.exitCode = 1;
+      return;
+    }
     if (signal) {
       log('child terminated by signal ' + signal);
       process.exitCode = 1;
       return;
     }
     process.exitCode = code === null ? 1 : code;
+  });
+  child.on('close', () => {
+    markChildExited();
   });
   return child;
 }
@@ -123,5 +157,3 @@ function main() {
 }
 
 if (require.main === module) main();
-
-module.exports = { PIN, SPEC, childDescriptor, doctorText, main, runServer };

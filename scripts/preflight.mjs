@@ -76,7 +76,7 @@ export const HOOK_MARKER = "managed by scripts/preflight.mjs"
 
 const nodeStep = (name, args) => ({ group: "static", name, cmd: process.execPath, args })
 
-/** The ci.yml `static` steps, in gate order, plus the root check's launchers. */
+/** The ci.yml `static` steps, in gate order, plus supersets the root gate runs and CI static does not: launchers, and test:scripts coverage as node steps. */
 export const STATIC_STEPS = [
   nodeStep("vocabulary", ["scripts/check-vocabulary.mjs"]),
   nodeStep("launchers", ["scripts/check-launchers.mjs"]),
@@ -94,6 +94,9 @@ export const STATIC_STEPS = [
   },
   nodeStep("docs check", ["scripts/check-docs.mjs"]),
   nodeStep("docs self-test", ["scripts/check-docs.selftest.mjs"]),
+  nodeStep("mcp conformance", ["scripts/mcp-conformance.mjs", "--node", "packages/janua/bin/janua-cli.js"]),
+  nodeStep("launcher self-test", ["scripts/check-launcher.selftest.mjs"]),
+  nodeStep("scripts tests", ["--test", "scripts/check-version-cell.test.mjs", "scripts/preflight.test.mjs", "scripts/release-target.test.mjs", "scripts/set-version.test.mjs", "scripts/workspace-plan.test.mjs"]),
 ]
 
 /**
@@ -219,6 +222,12 @@ export async function runPreflight({
     log(`preflight: unknown argument ${unknown.join(" ")}`)
     log(USAGE)
     return { exitCode: 2, passed: 0, failed: 0, failures: [], results: [] }
+  }
+
+  const undefinedPaths = paths.filter((p) => p.replace(/\\/g, "/").split("/").includes("undefined"))
+  if (undefinedPaths.length > 0) {
+    log("preflight: undefined/ cache paths must not enter the tree: " + undefinedPaths.join(", "))
+    return { exitCode: 1, passed: 0, failed: undefinedPaths.length, failures: [], results: [] }
   }
 
   const jobsAt = argv.findIndex((arg) => arg === "--jobs" || arg.startsWith("--jobs="))

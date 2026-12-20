@@ -1,5 +1,3 @@
-// The board rules that the rewrite added: strict parse, plan claims, atomic write.
-// These assert behaviour a reader can verify from the file, not internal calls.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -91,6 +89,30 @@ test('a claim preserves top-level extras and writes a version, leaving no temp o
   assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((f) => f.endsWith('.tmp') || f.endsWith('.lock')), []);
 });
 
+test('a failed fsync refuses the claim and leaves the board untouched', async () => {
+  const dir = tmp();
+  const file = path.join(dir, '.nstack', 'board.yaml');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const before = 'version: 1\nrows: []\n';
+  fs.writeFileSync(file, before, 'utf8');
+  const original = fs.fsyncSync;
+  const boom = new Error('injected fsync failure');
+  boom.code = 'EIO';
+  fs.fsyncSync = () => { throw boom; };
+  let result;
+  try {
+    result = await claim(file, (list) => plan(list, { caller: 'ses_a', seam: 'parser', state: 'active' }));
+  } finally {
+    fs.fsyncSync = original;
+  }
+  assert.equal(result.ok, false);
+  assert.equal(result.error, 'board_unwritable');
+  assert.match(result.reason, /fsync/);
+  assert.match(result.reason, /EIO/);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((f) => f.endsWith('.tmp') || f.endsWith('.lock')), []);
+});
+
 test('readBoard treats a missing file as an empty board and names the path', () => {
   const file = path.join(tmp(), '.nstack', 'board.yaml');
   const out = readBoard(file);
@@ -130,8 +152,6 @@ test('parse accepts the flow row shape the harness writes', () => {
   assert.equal(out.rows[0].state, 'active');
 });
 
-// The harness board, sanitized: a fixture derived from the live file, because a
-// hand-written shape proves nothing about the file the tool actually meets.
 test('parse accepts the sanitized harness board unchanged', () => {
   const text = fs.readFileSync(new URL('./fixtures/harness-board.yaml', import.meta.url), 'utf8');
   const out = parseBoard(text);
@@ -144,7 +164,6 @@ test('parse accepts the sanitized harness board unchanged', () => {
   }
 });
 
-// ---------------------------------------------------------------- the lock
 
 test('a fresh foreign lock refuses the claim instead of stealing it', async () => {
   const dir = tmp();
@@ -171,8 +190,6 @@ test('a stale lock is stolen and the claim then releases its own', async () => {
   assert.equal(fs.existsSync(file + '.lock'), false);
 });
 
-// The window the rewrite left open: a lock that was stolen and re-taken while its
-// first owner still held it must not be unlinked by that owner on the way out.
 test('a release leaves a lock that another claimant now owns', async () => {
   const dir = tmp();
   const file = path.join(dir, 'board.yaml');
@@ -183,7 +200,6 @@ test('a release leaves a lock that another claimant now owns', async () => {
   assert.equal(fs.readFileSync(file + '.lock', 'utf8'), 'second-owner');
 });
 
-// ---------------------------------------------------------------- the pruning
 
 test('a claim drops the caller own closed rows for other seams', async () => {
   const dir = tmp();

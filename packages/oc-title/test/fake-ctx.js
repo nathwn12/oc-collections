@@ -1,5 +1,3 @@
-// One controllable fake ctx, shared by every plugin test.
-// No real timers longer than 50 ms; every poll uses 2 ms ticks.
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -8,8 +6,8 @@ export function createFakeCtx(options = {}, settings = {}) {
     wrapGet = false,
     wrapList = false,
     updateDelayMs = 0,
-    failUpdates = null, // Set<sessionID> | true | (args) => boolean
-    getMisses = 0, // How many get calls return no record before one succeeds.
+    failUpdates = null,
+    getMisses = 0,
   } = settings;
 
   let missed = 0;
@@ -135,8 +133,6 @@ export function createFakeCtx(options = {}, settings = {}) {
         const record = records.get(sessionID);
         return wrapGet ? { data: record } : record;
       },
-      // Mirrors the documented V2 SessionContext.context: the full message
-      // array for one session, with no invented message.list surface.
       async context({ sessionID } = {}) {
         return messages.get(sessionID) ?? [];
       },
@@ -149,7 +145,6 @@ export function createFakeCtx(options = {}, settings = {}) {
         inFlight++;
         try {
           if (updateDelayMs > 0) await sleep(updateDelayMs);
-          // Record exactly what the plugin sent; never merge or reshape it.
           updates.push({ ...args });
           const { sessionID, title, metadata } = args;
           const record = records.get(sessionID);
@@ -164,7 +159,6 @@ export function createFakeCtx(options = {}, settings = {}) {
       },
     },
 
-    // Test-facing helpers -------------------------------------------------
     seed(sessionID, record) {
       records.set(sessionID, { id: sessionID, ...record });
       return records.get(sessionID);
@@ -199,7 +193,10 @@ export function createFakeCtx(options = {}, settings = {}) {
       attachedCleanup = cleanup;
     },
     async flush() {
-      // Settle writes only; subscriptions stay live so events can still be pushed.
+      await settle();
+    },
+    async ready() {
+      await ctx.waitFor(() => subscriptions.length > 0);
       await settle();
     },
     async cleanup() {

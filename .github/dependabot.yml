@@ -9,6 +9,11 @@ updates:
       time: "03:30"
       timezone: "Asia/Manila"
     open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    labels:
+      - "dependencies"
+    rebase-strategy: "auto"
     groups:
       minor-and-patch:
         patterns:
@@ -16,7 +21,6 @@ updates:
         update-types:
           - "minor"
           - "patch"
-
     ignore:
       # Kept on 7.2.0 deliberately: @opentui/core, which draws these cells,
       # still bundles string-width 7.2.0 and measures U+26A0 as two cells.
@@ -39,6 +43,11 @@ updates:
       time: "03:30"
       timezone: "Asia/Manila"
     open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    labels:
+      - "dependencies"
+    rebase-strategy: "auto"
     groups:
       minor-and-patch:
         patterns:

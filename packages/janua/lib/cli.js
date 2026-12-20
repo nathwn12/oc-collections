@@ -1,13 +1,3 @@
-// janua's command line.
-//
-// Two entry points on one binary:
-//   - `janua run ...` is the one-shot layer: a command, its output, its exit
-//     code, no MCP client and no orchestrator required;
-//   - bare `janua` or `janua mcp` is the stdio MCP server, exactly as before,
-//     so an existing client config keeps working.
-//
-// stdout belongs to whichever mode is active: the command's own output for
-// `run`, JSON-RPC frames for the server. Diagnostics always go to stderr.
 
 import { createRequire } from 'node:module';
 import { SessionManager } from './sessions.js';
@@ -80,9 +70,6 @@ function integerOption(argv, index, flag) {
   return value;
 }
 
-// Parse `janua run` arguments. A `--` ends option parsing; without it the first
-// token that is not an option starts the command, so the common case needs no
-// separator.
 function parseRunArgs(argv) {
   const parsed = { args: [] };
   let index = 0;
@@ -187,14 +174,10 @@ async function runCommand(argv) {
     await writeStderr(`janua: ${code}: ${message}\n`);
     return 2;
   } finally {
-    // A CLI run is one-shot: nothing it spawned can outlive this process, so
-    // every session goes whether the run exited, matched, timed out, or failed.
     await manager.killAll();
   }
 }
 
-// `janua upgrade` prints what it did: staged, verified, switched. A failure
-// prints the typed error and exits non-zero with the pointer untouched.
 function formatUpgrade(receipt, marker) {
   if (receipt.alreadyCurrent) {
     return `janua upgrade: ${receipt.to} is already current\n`;
@@ -224,7 +207,6 @@ async function upgradeCommand(argv) {
     return 2;
   }
 
-  // Loaded here so run and the MCP server never pay for the upgrade code.
   const { upgrade, RUN_MARKER } = await import('./upgrade.js');
   try {
     const receipt = await upgrade(version === undefined ? {} : { version });
@@ -238,8 +220,6 @@ async function upgradeCommand(argv) {
   }
 }
 
-// The MCP server is imported lazily so `janua run` does not pay for the MCP
-// stack, and its shutdown behaviour is the one the old binary had.
 async function startMcp() {
   const [{ StdioServerTransport }, { createServer }] = await Promise.all([
     import('@modelcontextprotocol/server/stdio'),
@@ -258,12 +238,8 @@ async function startMcp() {
     }
   }
 
-  // `exit` handlers cannot await asynchronous OS cleanup. All controlled
-  // shutdown paths wait for killAll before exiting instead.
   process.on('SIGINT', () => { void shutdown(0); });
   process.on('SIGTERM', () => { void shutdown(0); });
-  // The client closing stdin is the normal end of a stdio MCP session: without
-  // this the PTY handles would keep the process alive after the transport dies.
   process.stdin.on('end', () => { void shutdown(0); });
   process.stdin.on('close', () => { void shutdown(0); });
 
@@ -287,8 +263,6 @@ export async function main(argv = process.argv.slice(2)) {
   }
   if (first === 'run') {
     const code = await runCommand(rest);
-    // The CLI is one call: the process ends here and every PTY closes with it.
-    // stdout has already been flushed by runCommand.
     process.exit(code);
   }
   if (first === 'upgrade') {

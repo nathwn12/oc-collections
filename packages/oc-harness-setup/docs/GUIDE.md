@@ -1,20 +1,26 @@
 <h1 align="center">oc-harness-setup guide</h1>
 
+## Before you install — fresh-start disclaimer
+
+No fresh start is required. Setup backs up the whole config tree first to a sibling folder named `<configDir>.bak-oc-harness-setup-<stamp>`. It then merges `opencode.jsonc` instead of replacing it, so your model, provider, keys, MCP servers, and plugins survive. A file you edited stays byte-identical, and the incoming version lands beside it as `<name>.new` with a journal entry.
+
+If your tree predates the manifest (a legacy 0.3.x install with no `oc-harness-setup.manifest.json`): review the printed plan listing by hand, because there is no prior hash to classify against. Remove any unlisted `/goal` paths yourself if they collide with the host's native `/goal`. An `opencode.json`-only tree gains an `opencode.jsonc` beside it, and setup leaves the `.json` untouched.
+
 ## How it works
 
 `setup` is a one-shot installer, not a runtime. It runs six ordered stages declared in `stages.yaml`. At the plan stage it reads a file manifest, prints it and waits for your `y`; then it writes into your OpenCode config directory. It ships no plugin and starts no process: everything it lays down is markdown, JSON, and one doctor script that Node runs.
 
-**What lands where.** The config dir receives `opencode.jsonc` (merged, never replaced), `AGENTS.md`, `agents/` (10 seats), `commands/` (7 commands), `skills/` (7 skills), `playbooks/` (five procedures), `reference/` (12 on-demand files behind one index), `scripts/harness-doctor.mjs`, `gitignore.template`, and `.docs/`. Templates stay inside the package; `evolve` reads them there. Setup records stage progress in `state/setup-state.yaml` in the config dir. Your state dir is seeded once with `state/lessons.md` and `state/template.md` and is never overwritten afterwards.
+**What lands where.** The config dir receives `opencode.jsonc` (merged, never replaced), `AGENTS.md`, `agents/` (10 seats), `commands/` (7 commands), `skills/` (7 skills), `playbooks/` (five procedures), `reference/` (12 on-demand files behind one index), `scripts/harness-doctor.mjs`, `gitignore.template`, and `.docs/`. Templates stay inside the package; `evolve` reads them there. Setup records stage progress in `state/setup-state.yaml` in the config dir. Your state dir is seeded with `state/lessons.md` and `state/template.md`. A state file can later be updated only in the `overwritten` class, when its current hash matches the prior manifest.
 
 **The loop it installs.** Brief → seat → skill → evidence → verify → memory. One routing table in `reference/flow.md` gives each seat its trigger, owned paths, and check. The verifier never authored the work it grades, and no seat certifies its own output.
 
-**Consent gate.** The full manifest prints before anything moves: destination, incoming file count, and the policy line naming how many files update in place, how many are kept beside a `.new` copy, how many are added, and how many are skipped as identical. Nothing is written until you type `y`; `--dry-run` prints the same manifest and exits.
+**Consent gate.** The full manifest prints before anything moves: destination, incoming file count, and the policy line naming how many files update in place, how many are kept beside a `.new` copy, how many are added, and how many are skipped as identical. Nothing is written until you type `y`; `--dry-run` prints the same manifest and exits. On a confirmed run, setup first backs up the whole config tree to the sibling backup described above.
 
 **Merge policy.** Your config is merged, not replaced. The pack owns runtime policy — the `permissions[]`/`policies[]` deny block, `default_agent: orchestrator`, and the skill allow entries — while your model, provider, keys, MCP servers, plugins and any other key survive untouched. A key you set that the pack also owns is reported rather than silently overruled.
 
-**Journal and uninstall.** Every written path is recorded in `oc-harness-setup.manifest.json` inside the config dir, with a SHA-256 per file. `setup --uninstall` reads that manifest and removes exactly what it lists, restoring the pre-install originals from its backup path.
+**Journal and uninstall.** Every written path — including `evolve` artifacts — is recorded in `oc-harness-setup.manifest.json` inside the config dir, with a SHA-256 per file. `setup --uninstall --dry-run` (or `--ci`) previews the change and writes nothing. A real uninstall removes journaled additions, restores journaled originals from the backup, and keeps unlisted files. See [Uninstall](#uninstall).
 
-**Doctor gate.** Every setup run reaches a doctor gate: the verify stage runs `scripts/harness-doctor.mjs` against the config dir. It grades 19 laws and names the failing law with the fix. A failing doctor exits non-zero, and re-running setup is idempotent, so read the named fix, apply it and run again.
+**Doctor gate.** Every setup run reaches a doctor gate: the verify stage runs `scripts/harness-doctor.mjs` against the config dir. It grades 19 laws and names the failing law with the fix. A failing doctor exits non-zero, and re-running setup is idempotent, so read the named fix, apply it and run again. Run `doctor` any time to repeat that check: it passes through to `harness-doctor.mjs`, writes nothing, and exits `0` clean, `1` FAIL, or `2` DRIFT.
 
 ## Stages
 
@@ -33,14 +39,14 @@
 
 Progress is recorded in `state/setup-state.yaml` in the config dir. Plain `setup` still runs every stage and remains the upgrade path; recorded progress never makes it skip work.
 
-## Configuration
+## Configure it
 
 Two environment variables, and the config keys the pack owns.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `OPENCODE_CONFIG_DIR` | the path the OpenCode CLI reports, else the platform default under your config home | Overrides the config dir. Use it when the CLI cannot report a path. A relative value is rejected because the host echoes it verbatim. |
-| `OPENCODE_CONFIG` | unset | The host's own single-file config pointer, honoured when present so the installer targets the config the host actually reads. |
+| `OPENCODE_CONFIG_DIR` | the path the OpenCode CLI reports, else the platform default under your config home | Overrides the config dir. Use it when the CLI cannot report a path. A relative value is absolutized against the current working directory before use. |
+| `OPENCODE_CONFIG` | unset | Warn-only. The host's own single-file config pointer is not honoured as the target: when it is set, setup warns and still targets the resolved config dir. |
 
 | Key in `opencode.jsonc` | What the pack sets | Why |
 | --- | --- | --- |
@@ -54,15 +60,17 @@ Everything else in that file is yours. There are no model pins and no credential
 
 | Command | Arguments | What it returns | Exit |
 | --- | --- | --- | --- |
-| `oc-harness-setup setup` | none (the default when you pass no command) | Runs all six stages: prints the plan, waits for `y`, installs, runs the doctor and reports | `0` on a clean install, `1` when the doctor fails or an argument is unknown |
+| `oc-harness-setup setup` | none (the default when you pass no command) | Runs all six stages: prints the plan, waits for `y`, installs, runs the doctor and reports | `0` on a clean install, `1` on fail or abort, `2` on a usage error |
 | `oc-harness-setup setup --dry-run` | — | The same plan, and nothing is written | `0` |
 | `oc-harness-setup setup --list-stages` | — | The ordered stage list, then exits without writing | `0` |
 | `oc-harness-setup setup --stage <id>` | a stage id | Runs up to and including that stage, then stops | `0` |
 | `oc-harness-setup setup --from <id>` | a stage id | Starts at that stage and runs to the end | `0` |
 | `oc-harness-setup setup --ask` | — | Asks about keeping existing config values on a collision, then asks "Install the playbooks?"; both default to yes | `0` |
 | `oc-harness-setup setup --ci` | — | The manifest only, refusing to mutate | `0` |
-| `oc-harness-setup setup --uninstall` | `--dry-run` / `--ci` also accepted | Removes exactly the manifest-listed files and restores originals; a preview writes nothing | `0`, or `1` on a doctor failure during setup |
+| `oc-harness-setup setup --allow-downgrade` | — | Proceeds when the prior manifest is newer than this package; without it, setup aborts before writing | `0`, or `1` on abort |
+| `oc-harness-setup setup --uninstall` | `--dry-run` / `--ci` preview; `--purge-backups` deletes backup siblings (opt-in) | A preview writes nothing; a real run removes journaled files (including journaled `evolve` artifacts), restores journaled originals, and keeps unlisted files | `0` on preview or restore, `1` on fail or abort, `2` on a usage error |
 | `oc-harness-setup evolve <kind> <id>` | a kind (`skill`, `command`, `agent`, `playbook`) and an id | Writes the artifact and its required companions, runs the doctor and reports the verdict | `0` when the doctor is clean, `1` when it fails or the input is bad, `2` for a usage error |
+| `oc-harness-setup doctor` | — | Passes through to `harness-doctor.mjs` against the config dir and writes nothing | `0` clean, `1` FAIL, `2` DRIFT |
 | `oc-harness-setup --version` | — | The package version | `0` |
 | `oc-harness-setup --help` | — | The usage block | `0` |
 
@@ -74,6 +82,36 @@ npx --yes oc-harness-setup setup --dry-run
 
 It prints the destination config dir, the incoming file count split into new and already-identical, and the policy line — then exits without touching the disk. Restart OpenCode after a real install so the new agents, commands and skills load.
 
+## Uninstall
+
+`setup --uninstall` reads `oc-harness-setup.manifest.json` in the config dir and reverses only what the journal lists. Preview first:
+
+```bash
+npx --yes oc-harness-setup setup --uninstall --dry-run
+```
+
+`--dry-run` and `--ci` print what will be removed, restored, and kept, and write nothing. Run the real uninstall without either flag when the preview matches your intent.
+
+- **Removed:** journaled files setup added, including journaled `evolve` artifacts and journaled `.new` companions.
+- **Restored:** files setup overwrote or retired, restored from the printed sibling backup `<configDir>.bak-oc-harness-setup-<stamp>`.
+- **Kept:** anything the manifest never listed: files you created after install, custom files, and unjournaled leftovers. Backup siblings are kept by default too.
+
+`--purge-backups` is opt-in. Pass it with a real uninstall to also delete every sibling `<configDir>.bak-oc-harness-setup-*` directory. Without it, backups stay.
+
+**No manifest:** if `oc-harness-setup.manifest.json` is missing, uninstall bails: it exits `1` and writes nothing. Remove the setup-added paths by hand — the What lands where list above, plus any artifacts you created with `evolve` — and restore your own files from a sibling backup if you have one.
+
+**Full restore:** replace the config dir with the printed backup sibling to restore the whole pre-install tree in one move.
+
+Uninstall exits `0` on preview or restore, `1` on fail or abort, and `2` on a usage error.
+
+## Reinstall and upgrade
+
+There is no `update` command. Re-running `setup` is both reinstall and upgrade.
+
+- A prior manifest carries hashes forward, so migration is implicit: unmodified files update in place, edited files keep your bytes and gain a `.new` beside them, and stale pack paths retire or archive per [Safe upgrade](#safe-upgrade).
+- Downgrade guard: if the prior manifest version is newer than this package version, setup aborts before writing. Pass `--allow-downgrade` only when you mean to go back.
+- Restart your OpenCode session after reinstall or upgrade so the new agents, commands, and skills load.
+
 ## Safe upgrade
 
 - Your `opencode.jsonc` settings, providers, MCP servers, plugins, and state survive.
@@ -84,7 +122,7 @@ It prints the destination config dir, the incoming file count split into new and
 - The custom `/goal` looper ships as `/loop` (`commands/loop.md` plus `skills/loop/SKILL.md`); a fresh install writes neither `commands/goal.md` nor `skills/goal`, and both `/loop` bodies name the host's native `/goal` session-continuation command so the distinction is explicit.
 - An upgrade settles a tracked `/goal` path only when a prior manifest entry lists it with a recorded hash, per file: matching bytes are retired, differing bytes are archived under `state/archive/legacy-0.3.x/`.
 - A `/goal` path the prior manifest never listed, an entry with no recorded hash, or an install with no prior manifest is left in place — so it can still collide with the native `/goal` name; remove it yourself if it does.
-- `setup --dry-run` previews all of it; `--uninstall` restores the pre-upgrade snapshot.
+- `setup --dry-run` previews all of it; `--uninstall` restores the journaled pre-upgrade originals (preview first — see [Uninstall](#uninstall)).
 
 ## Playbooks
 
@@ -108,17 +146,17 @@ The command writes the artifact from the matching template and adds the companio
 
 **Setup warns on a 2.0 or 2.1 host.** The merged `permissions[]`/`policies[]` deny gate is not proven there, so the install proceeds with a warning rather than a claim. 2.2.0 or newer is the tested floor.
 
-**The config dir cannot be found.** The CLI is asked first, then `OPENCODE_CONFIG_DIR`, then the platform default. Set `OPENCODE_CONFIG_DIR` explicitly — a relative value is rejected, so give an absolute path.
+**The config dir cannot be found.** The CLI is asked first, then `OPENCODE_CONFIG_DIR`, then the platform default. Set `OPENCODE_CONFIG_DIR` explicitly to an absolute path. A relative value is absolutized against the current working directory before use.
 
 **The doctor fails.** It names the law and the fix. Apply the fix and re-run `setup`; it is idempotent. Removing `state/template.md`, for example, fails the doctor by name.
 
-**The doctor did not run at all.** If `scripts/harness-doctor.mjs` is missing from the config dir, setup warns that the 19 laws are unverified and exits `0`. That is a warning, not a pass.
+**The doctor did not run at all.** If `scripts/harness-doctor.mjs` is missing from the config dir, setup warns that the 19 laws are not checked and exits `0`. That is a warning, not a pass.
 
 **A file I edited got a `.new` beside it.** By design: your bytes were kept and the new version landed next to them. Merge by hand, then delete the `.new`.
 
 **An `apiKey` is rejected by the doctor.** A literal key fails; a pointer to one passes. Keep credentials out of `opencode.jsonc`.
 
-**Uninstall left something behind.** Uninstall removes only manifest-listed paths. A file you created after the install, or one the manifest never listed, is not ours to delete and is kept.
+**Uninstall left something behind.** Uninstall removes and restores only journal-listed paths, including journaled `evolve` artifacts. Unlisted files stay yours, and backup siblings stay too unless you passed `--purge-backups`. If there is no manifest, uninstall bails — remove the setup-added paths by hand (see [Uninstall](#uninstall)).
 
 **`/goal` collides with the host's native command.** A fresh install ships `/loop`, not `/goal`. If an old `/goal` pair predates the manifest, it is left in place — remove it yourself.
 
@@ -127,8 +165,9 @@ The command writes the artifact from the matching template and adds the companio
 - Windows 10/11 only. macOS and Linux are not supported, and the installer refuses rather than half-working.
 - OpenCode 2.2.0 or newer is the tested floor; 2.0/2.1 warns, 1.x is refused before anything is written.
 - It is an installer, not a manager: there is no `update` command, no daemon, and no runtime. Re-running `setup` is the upgrade path.
-- It cannot verify a law it did not ship. A missing doctor script is reported as unverified, never as green.
-- It never deletes a file it did not install. Leftovers you own stay yours, including a colliding `/goal`.
+- It cannot verify a law it did not ship. A missing doctor script is reported as not checked, never as green.
+- It never deletes a file it did not install or journal. Backup siblings it created are deleted only when you pass `--purge-backups` on uninstall. Leftovers you own stay yours, including a colliding `/goal`.
+- A prior manifest newer than this package blocks setup before writing, unless you pass `--allow-downgrade`.
 - No plugin, no model pins, no credentials: if you want a plugin or a pinned model, that is your config to write.
 - The pack owns runtime policy keys; a key you set that the pack also owns is reported rather than merged both ways.
 

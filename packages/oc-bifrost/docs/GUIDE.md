@@ -68,7 +68,7 @@ Four levels appear: `full`, `partial`, `unsupported`, and `mounted` (a plugin sh
 
 The file appends across loads and rolls over at 256 KiB, so the newest report survives whole. Control characters are escaped before they land on disk. A sink failure is warned about once and never breaks a mount.
 
-## Configuration
+## Configure it
 
 One file, `oc-bifrost.jsonc`, in the OpenCode config directory. The directory resolves as `$OPENCODE_CONFIG_DIR` when set, else `$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode` — the same root the host reports from `opencode debug paths`. An `options` key on the plugin entry wins key by key over the file.
 
@@ -145,12 +145,13 @@ After a restart, the check you care about is the mount report, not the exit stat
 - Mounted remote plugins execute with the host process's full user rights. The pin proves the bytes did not change after the first fetch; it does not sandbox them.
 - The bridge does not fix a plugin's logic. It maps hooks; a V1 plugin that depended on a refused hook is still missing that behaviour.
 - The git ref install route for the bridge package itself fails host-side today. Use the npm route.
-- Windows and macOS/Linux both work only as far as OpenCode V2 itself does; the bridge makes no platform claim of its own.
+- CI verifies this package on Windows (`windows-latest`); other host platforms are not CI-verified for this package. Node must match the manifest `engines` range: `^22.23.4 || ^24.22.1 || >=26.12.1`. The host must provide `@opencode/plugin >=2.2.6 <3` (the manifest peer range).
 
 ## Links
 
 - Source: <https://github.com/nathwn12/oc-collections/tree/main/packages/oc-bifrost>
 - Package: <https://www.npmjs.com/package/@nathwn12/oc-bifrost>
+- Third-party notices: <https://github.com/nathwn12/oc-collections/blob/main/packages/oc-bifrost/THIRD-PARTY-NOTICES.md>
 - Compatibility matrix: <https://github.com/nathwn12/oc-collections/blob/main/packages/oc-bifrost/src/compat-matrix.ts>
 - Setup guide: [INSTALL.md](../INSTALL.md)
 - Verification record: [PROOF.md](../PROOF.md)

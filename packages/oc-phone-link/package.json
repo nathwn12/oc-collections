@@ -1,6 +1,6 @@
 {
   "name": "oc-phone-link",
-  "version": "2.4.2",
+  "version": "2.5.2",
   "description": "Drive OpenCode from an Android phone on the same Wi-Fi: in-server beacon, pinned TLS, one PIN, no tray, no QR.",
   "license": "MIT",
   "author": "nathwn12",
@@ -13,10 +13,11 @@
     "android",
     "remote-control",
     "beacon",
-    "phone"
+    "phone",
+    "server"
   ],
   "engines": {
-    "node": ">=22"
+    "node": "^22.23.4 || ^24.22.1 || >=26.12.1"
   },
   "type": "module",
   "main": "./index.js",
@@ -37,13 +38,19 @@
     "README.md",
     "LICENSE",
     "CHANGELOG.md",
+    "docs/GUIDE.md",
     "assets"
   ],
   "scripts": {
-    "test": "node --test beacon.test.mjs"
+    "check": "node --check index.js && node --check beacon.mjs && node --test beacon.test.mjs",
+    "test": "node --test beacon.test.mjs",
+    "prepublishOnly": "node ../../scripts/check-version-cell.mjs . && bun run check"
   },
   "peerDependencies": {
-    "@opencode/plugin": "*"
+    "@opencode/plugin": ">=2.3.2 <3"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "2.6.3"
   },
   "peerDependenciesMeta": {
     "@opencode/plugin": {

@@ -7,8 +7,6 @@ import { loadConfigFile } from "../src/tui/file-config.js";
 import { createGoLookReader } from "../src/tui/go-look.js";
 import { goPanelLines } from "../src/tui/go-panel.js";
 
-// Breathe ring, bar cells, and placeholder as escapes so this file stays
-// ASCII, like the go-panel tests.
 const REST = String.fromCharCode(0x25cb);
 const NOW = 1_700_000_000_000;
 
@@ -27,7 +25,6 @@ afterEach(() => {
   }
 });
 
-/** Write the config file and force a mtime the reader cannot miss. */
 function writeConfig(directory: string, body: string, mtimeMs: number): string {
   const path = join(directory, "flight-deck.jsonc");
   writeFileSync(path, body);
@@ -36,7 +33,6 @@ function writeConfig(directory: string, body: string, mtimeMs: number): string {
   return path;
 }
 
-/** The setup path: load, merge with host options, resolve, take the layout. */
 function setupLayout(directory: string, hostOptions: unknown): unknown {
   const file = loadConfigFile(directory);
   const { config } = resolveConfig(mergeOptions(file.options, hostOptions));
@@ -57,13 +53,11 @@ describe("go look reader", () => {
     void first;
     const reader = createGoLookReader({ directory, initial: setupLayout(directory, undefined) });
 
-    // The first render takes the cheap path: primed at creation, no re-read.
     const before = asRecord(reader.current());
     expect(before["reset"]).toBe(false);
     expect(before["blink"]).toBe(true);
     expect(reader.reads()).toBe(0);
 
-    // The owner's second edit: the reset countdown AND the breathing mark go.
     writeConfig(
       directory,
       `{ "sidebar": { "footer": { "go": { "reset": false, "blink": false } } } }`,
@@ -74,7 +68,6 @@ describe("go look reader", () => {
     expect(after["blink"]).toBe(false);
     expect(reader.reads()).toBe(1);
 
-    // And the render follows: no reset column, no mark column.
     const lines = goPanelLines(undefined, NOW, after);
     expect(lines[0]?.text.startsWith(`${REST} `)).toBe(false);
     expect(lines[0]?.text).not.toContain("1h");
@@ -98,18 +91,14 @@ describe("go look reader", () => {
     const reader = createGoLookReader({ directory, initial: setupLayout(directory, undefined) });
     const good = reader.current();
 
-    // Malformed: unparseable text with a newer mtime still re-reads (cheaply,
-    // once) but never replaces the look and never throws.
     writeConfig(directory, `{ "sidebar": { "footer": { "go": `, 1_700_000_100_000);
     expect(() => reader.current()).not.toThrow();
     expect(reader.current()).toBe(good);
 
-    // Deleted outright: the look survives that too.
     rmSync(join(directory, "flight-deck.jsonc"));
     expect(() => reader.current()).not.toThrow();
     expect(reader.current()).toBe(good);
 
-    // A file that parses but is not an object is reported, not adopted.
     writeConfig(directory, `[1, 2, 3]`, 1_700_000_200_000);
     expect(reader.current()).toBe(good);
   });
@@ -122,12 +111,8 @@ describe("go look reader", () => {
 
     const setup = asRecord(reader.current());
     expect(setup["blink"]).toBe(false);
-    // The host's `sidebar.footer` replaces the file's wholesale (the merge is
-    // per section, not per key), so the file's `reset: false` does not apply
-    // while the host claims the footer: the default comes back.
     expect(setup["reset"]).toBe(true);
 
-    // A later file edit enabling the mark cannot override the host's look.
     writeConfig(
       directory,
       `{ "sidebar": { "footer": { "go": { "reset": true, "blink": true } } } }`,
@@ -144,7 +129,6 @@ describe("go look reader", () => {
     expect(reader.current()).toBeUndefined();
     expect(reader.reads()).toBe(0);
 
-    // A file created after setup is a change like any other: it is adopted.
     writeConfig(directory, `{ "sidebar": { "footer": { "go": { "reset": false } } } }`, 1_700_000_100_000);
     expect(asRecord(reader.current())["reset"]).toBe(false);
     expect(reader.reads()).toBe(1);

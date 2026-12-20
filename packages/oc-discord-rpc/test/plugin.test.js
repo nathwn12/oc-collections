@@ -1,7 +1,3 @@
-// Offline contract tests for the plugin wiring and its pure reducer. Nothing
-// here opens a Discord pipe: a recording client replaces the factory and a
-// fake clock/timer queue replaces the host clock, so the interval gate is
-// proved by advancing time rather than by sleeping.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,18 +6,14 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { createState, applyEvent, selectSnapshot, revisionOf, splitModel } from '../src/state.mjs';
 import { DEFAULT_LARGE_IMAGE, DEFAULT_APP_ID } from '../src/index.js';
-import { OPENED_AT_MAX_AGE_MS, defaultStateFile, resolveOpenedAt } from '../src/epoch.mjs';
+import { DEFAULT_STORAGE_KEY, OPENED_AT_MAX_AGE_MS, OPENED_AT_MEMORY_KEY, defaultStateFile, resolveOpenedAt, resolveOpenedAtMemory, resolveOpenedAtWithStorage } from '../src/epoch.mjs';
 import { buildActivity } from '../src/presence.mjs';
 
 const ENTRY = path.join(import.meta.dirname, '..', 'src', 'index.js');
 let loads = 0;
-// Each load is a fresh module instance, which is also how /reload looks to the
-// plugin. The legacy suite keeps its old meaning: the injected clock alone
-// anchors the card, with zero uptime and no file I/O. The epoch tests below
-// override this seam with real temp files when they need persistence.
 const load = async () => {
   const mod = await import(pathToFileURL(ENTRY).href + '?n=' + ++loads);
-  mod.__setEpochEnv({ uptime: () => 0, read: () => null, write: () => {} });
+  mod.__setEpochEnv({ uptime: () => 0, read: () => null, write: () => {}, memoryStore: {} });
   return mod;
 };
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -87,7 +79,6 @@ function scripted(events) {
 const ev = (type, data) => ({ type, data });
 const created = (id, extra = {}) => ev('session.created', { sessionID: id, ...extra });
 const selected = (id, model) => ev('session.model.selected', { sessionID: id, model });
-// v2.4.2 Step.Started: the model actually used on a step, not a picker choice.
 const stepStarted = (id, model, at = 1) => ({
   type: 'session.step.started',
   data: {
@@ -177,7 +168,6 @@ test("an explicit appId of '' / null / false stays inert: no client, one log lin
   }
 });
 
-// No appId is injected here: these exercise the production resolution path.
 async function bootAppId(options, envValue) {
   const saved = process.env.OC_DISCORD_APP_ID;
   if (envValue === undefined) delete process.env.OC_DISCORD_APP_ID;
@@ -631,8 +621,6 @@ test('the {data} session list shape seeds the model', async () => {
   await cleanup();
 });
 
-// A subscribe generator that accepts events pushed by the test, so a second
-// pump can be forced after a failed or stale catalogue fetch.
 function pushable() {
   const queue = [];
   let wake;
@@ -727,8 +715,6 @@ test('twenty providers cap both catalogue maps and a re-request still resolves',
     'both catalogue maps stop at the cap, not grow with provider count',
   );
 
-  // The four oldest entries are gone; only the cache was lost, so one extra
-  // RPC each still resolves the human name. A survivor needs no RPC at all.
   for (const i of [0, 1, 2, 3]) {
     const before = calls;
     p.push(choice(i));
@@ -886,7 +872,6 @@ test('a scoped sweep with no model retries unfiltered before giving up', async (
   await cleanup();
 });
 
-// --- Sticky model: a transient cannot strip both card lines -----------------
 
 test('a card with a model survives a burst of model-less session.created events', async (t) => {
   const p = pushable();
@@ -943,14 +928,12 @@ test('a session reporting a different model wins over the remembered one', async
   await cleanup();
 });
 
-// --- A real step is a model signal; a worker's step is not ------------------
 
 test('a root-session step updates the card when no picker event fired for it', async () => {
   const p = pushable();
   const deepseek = { id: 'deepseek-v4.1-flash', providerID: 'opencode-go', variant: 'high' };
   const gpt = { id: 'gpt-6.2-sol', providerID: 'openai', variant: 'medium' };
   const { rec, cleanup } = await boot([], {}, undefined, 'OpenCode', {
-    // Production boot path: a sweep seeds the already-open session's model.
     session: { list: async () => [{ id: 'ses_root', model: deepseek, time: { updated: 10 } }] },
     event: { subscribe: p.subscribe },
   });
@@ -958,15 +941,12 @@ test('a root-session step updates the card when no picker event fired for it', a
   assert.equal(seeded.details, 'Coding with DeepSeek V4.1 Flash');
   assert.equal(seeded.state, 'Reasoning High');
 
-  // The user is now on a root session whose step uses GPT. No model.selected
-  // event fired for it, so the step is the only signal with the real model.
   p.push(stepStarted('ses_root', gpt, 2));
   await tick(); await tick(); await tick();
   const shown = rec.sends().at(-1);
   assert.equal(shown.details, 'Coding with GPT 6.2 Sol', 'the actual step model reaches the card');
   assert.equal(shown.state, 'Reasoning Medium');
 
-  // An explicit picker change still owns the card after a step.
   p.push(selected('ses_root', { id: 'other/model', variant: 'low' }));
   await tick(); await tick(); await tick();
   assert.equal(rec.sends().at(-1).details, 'Coding with Other Model');
@@ -987,7 +967,6 @@ test('a worker session step never overrides the root session model on the card',
     });
     const before = rec.sends().at(-1);
     assert.equal(before.details, 'Coding with DeepSeek V4.1 Flash');
-    // Root/worker attribution arrives once at created; children never own the card.
     p.push(created('ses_worker', { parentID: 'ses_root', title: 'worker' }));
     await tick(); await tick();
     p.push(stepStarted('ses_worker', gpt, 3));
@@ -1010,35 +989,27 @@ test('a step from an unrelated root never takes over the card, known or unknown'
     const deepseek = { id: 'deepseek-v4.1-flash', providerID: 'opencode-go', variant: 'high' };
     const gpt = { id: 'gpt-6.2-sol', providerID: 'openai', variant: 'medium' };
     const { rec, cleanup } = await boot([], {}, undefined, 'OpenCode', {
-      // Production boot path: a sweep seeds the session the card represents.
       session: { list: async () => [{ id: 'ses_root', model: deepseek, time: { updated: 10 } }] },
       event: { subscribe: p.subscribe },
     });
     assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash');
 
-    // Register a second root, then restore the real current session.
     p.push(created('ses_other', { title: 'other' }));
     await tick(); await tick();
     p.push(selected('ses_root', deepseek));
     await tick(); await tick();
     assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash');
 
-    // A previously known unrelated root: its step carries a model but must
-    // never claim the card or seed its model.
     p.push(stepStarted('ses_other', gpt, 2));
     await tick(); await tick(); await tick();
     assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash', 'a known unrelated root step cannot own the card');
     assert.doesNotMatch(JSON.stringify(rec.sends().at(-1)), /gpt/i);
 
-    // A never-before-seen unrelated root: the same rule, with no record.
     p.push(stepStarted('ses_unseen', { id: 'unseen-model', providerID: 'opencode-go' }, 3));
     await tick(); await tick(); await tick();
     assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash', 'an unknown root step cannot own the card');
     assert.doesNotMatch(JSON.stringify(rec.sends().at(-1)), /unseen/i);
 
-    // Follow-on: a model-less update on the real current session still leaves
-    // its model on the card. If a foreign step had taken ownership, this event
-    // would be ignored and the foreign model would still be on screen.
     p.push(status('ses_root', 'busy'));
     await tick(); await tick(); await tick();
     assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash');
@@ -1061,22 +1032,16 @@ test('a step arriving before its parent metadata cannot seed the card as a root'
     });
     assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash');
 
-    // No created event yet, so this step's parentID is unknown and it looks
-    // like a new modeled root. It still must not displace the shown session.
     p.push(stepStarted('ses_child', gpt, 2));
     await tick(); await tick(); await tick();
     assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash', 'an unclassified step cannot own the card');
     assert.doesNotMatch(JSON.stringify(rec.sends().at(-1)), /gpt/i);
 
-    // Parent metadata arrives later; the session is now a known child and
-    // still cannot own the card, even though its step already carried a model.
     p.push(created('ses_child', { parentID: 'ses_root', title: 'worker', model: gpt }));
     await tick(); await tick(); await tick();
     assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash');
     assert.doesNotMatch(JSON.stringify(rec.sends().at(-1)), /gpt/i);
 
-    // Follow-on: the real current session still drives the card, both on a
-    // model-less update and on a later explicit picker change.
     p.push(status('ses_root', 'busy'));
     await tick(); await tick(); await tick();
     assert.equal(rec.sends().at(-1).details, 'Coding with DeepSeek V4.1 Flash');
@@ -1128,7 +1093,6 @@ test('a genuinely empty state still produces the bare card', () => {
   assert.equal('state' in activity, false);
 });
 
-// --- Downgrade suppression: no reduced card on screen ----------------------
 
 test('a reduced card is held and the previous payload stays current', async (t) => {
   const p = pushable();
@@ -1252,7 +1216,6 @@ test('the interval gate still applies to an upgrade that follows a cancelled hol
   await cleanup();
 });
 
-// --- Stable presence clock: reload, restart and hostile state files --------
 
 function epochDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-discord-epoch-'));
@@ -1260,18 +1223,18 @@ function epochDir(t) {
   return dir;
 }
 
-// Two calls to bootEpoch are two module instances: exactly what a /reload does.
-async function bootEpoch(env, start, t) {
+async function bootEpoch(env, start, t, extraCtx = {}) {
   const mod = await load();
   const clock = fakeClock(start);
   const rec = recorder();
   mod.__setClock({ now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
   mod.__setClientFactory(() => rec.client);
-  mod.__setEpochEnv(env);
+  mod.__setEpochEnv({ memoryStore: {}, ...env });
   const cleanup = await mod.default.setup({
     options: { appId: '123456', minIntervalMs: 0 },
     app: { name: 'OpenCode' },
     event: { subscribe: scripted([created('s1')]) },
+    ...extraCtx,
   });
   await tick();
   t.after(() => cleanup());
@@ -1285,21 +1248,22 @@ test('the persisted record lives in the host state home under ~/.local/state/ope
   assert.equal(OPENED_AT_MAX_AGE_MS, 12 * 60 * 60 * 1000);
 });
 
-test('a reload in the same process reuses the exact persisted epoch', async (t) => {
+test('a reload in the same process reuses the exact memory epoch', async (t) => {
   const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const memoryStore = {};
   const start = 1795869962203;
-  const first = await bootEpoch({ stateFile, pid: 4242, uptime: () => 3 }, start, t);
+  const first = await bootEpoch({ stateFile, pid: 4242, uptime: () => 3, memoryStore }, start, t);
   const record1 = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   assert.equal(record1.openedAt, start - 3000);
   assert.equal(record1.hostPid, 4242);
+  assert.equal(record1.source, 'host uptime');
 
-  // Same pid, later now, and a very different uptime: only the record can
-  // explain an identical epoch. A fresh Date.now() or uptime would move it.
-  const second = await bootEpoch({ stateFile, pid: 4242, uptime: () => 30 }, start + 60000, t);
+  const second = await bootEpoch({ stateFile, pid: 4242, uptime: () => 30, memoryStore }, start + 60000, t);
   const record2 = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   assert.equal(record2.openedAt, record1.openedAt, 'the epoch is identical, not merely close');
   assert.equal(record2.hostPid, 4242);
   assert.equal(record2.updatedAt, start + 60000, 'reuse refreshes the live host stamp');
+  assert.equal(record2.source, 'process memory');
   assert.equal(second.rec.sends()[0].timestamps.start, first.rec.sends()[0].timestamps.start);
   assert.equal(second.rec.sends()[0].timestamps.start, Math.floor(record1.openedAt / 1000));
 });
@@ -1313,9 +1277,6 @@ test('a different pid with a fresh record restarts the clock for the new host', 
   const expected = now - uptime * 1000;
   const { rec } = await bootEpoch({ stateFile, pid: 2222, uptime: () => uptime }, now, t);
 
-  // A real restart is a new host instance even inside the freshness window:
-  // the old epoch belongs to the previous service, so this card counts from
-  // this process's own start. Same-pid /reload is covered above and differs.
   assert.equal(rec.sends()[0].timestamps.start, Math.floor(expected / 1000));
   const record = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   assert.notEqual(record.openedAt, openedAt, 'a restart does not inherit the old epoch');
@@ -1412,4 +1373,389 @@ test('a throwing trace logger cannot fail setup', (t) => {
     trace: () => { throw new Error('broken logger'); },
   });
   assert.equal(openedAt, now - 2000);
+});
+
+
+function fakeStorage(initial) {
+  const calls = [];
+  let value = initial;
+  return {
+    calls,
+    async get(key) { calls.push({ method: 'get', key }); return value; },
+    async set(key, record) { calls.push({ method: 'set', key, record }); value = record; },
+    async remove(key) { calls.push({ method: 'remove', key }); value = undefined; },
+  };
+}
+
+test('a fresh same-host record in ctx.storage reuses the exact epoch', async () => {
+  const now = 1795869962203;
+  const openedAt = now - 3000;
+  const storage = fakeStorage({ openedAt, hostPid: 4242, updatedAt: openedAt });
+  const resolved = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 30, pid: 4242, storage,
+  });
+  assert.equal(resolved, openedAt);
+  assert.deepEqual(storage.calls.map((call) => call.method), ['get', 'set']);
+  assert.equal(storage.calls[0].key, DEFAULT_STORAGE_KEY);
+  assert.deepEqual(storage.calls[1].record, { openedAt, hostPid: 4242, updatedAt: now });
+});
+
+test('a storage record from another pid or past the freshness window re-derives', async () => {
+  const now = 1795869962203;
+  const records = [
+    { openedAt: now - 1000, hostPid: 1111, updatedAt: now - 1000 },
+    { openedAt: now - OPENED_AT_MAX_AGE_MS - 1, hostPid: 2222, updatedAt: now - OPENED_AT_MAX_AGE_MS - 1 },
+  ];
+  for (const record of records) {
+    const storage = fakeStorage(record);
+    const uptime = 7;
+    const resolved = await resolveOpenedAtWithStorage({
+      now: () => now, uptime: () => uptime, pid: 2222, storage,
+    });
+    assert.equal(resolved, now - uptime * 1000);
+    assert.deepEqual(storage.calls.at(-1).record, {
+      openedAt: resolved, hostPid: 2222, updatedAt: now,
+    });
+  }
+});
+
+test('a missing, malformed or throwing ctx.storage read with no raw record falls back to uptime', async (t) => {
+  const now = 1795869962203;
+  const stateFile = path.join(epochDir(t), 'missing.json');
+  for (const value of [undefined, 'not json', 42, ['array']]) {
+    const storage = fakeStorage(value);
+    const resolved = await resolveOpenedAtWithStorage({
+      now: () => now, uptime: () => 5, pid: 9, storage, stateFile,
+    });
+    assert.equal(resolved, now - 5000);
+    assert.equal(storage.calls.at(-1).record.hostPid, 9);
+  }
+  const storage = { get: async () => { throw new Error('storage offline'); }, set: async () => {} };
+  const resolved = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 5, pid: 9, storage, stateFile,
+  });
+  assert.equal(resolved, now - 5000);
+});
+
+test('a non-finite resolution removes stale ctx.storage state instead of writing garbage', async () => {
+  const storage = fakeStorage({ openedAt: 1, hostPid: 9, updatedAt: 1 });
+  const resolved = await resolveOpenedAtWithStorage({
+    now: () => Number.NaN, uptime: () => 5, pid: 9, storage,
+  });
+  assert.equal(Number.isFinite(resolved), false);
+  assert.deepEqual(storage.calls.map((call) => call.method), ['get', 'remove']);
+  assert.equal(storage.calls[1].key, DEFAULT_STORAGE_KEY);
+});
+
+test('a throwing ctx.storage set or remove never fails resolution', async () => {
+  const now = 1795869962203;
+  const storage = {
+    get: async () => ({ openedAt: now - 100, hostPid: 9, updatedAt: now - 100 }),
+    set: () => { throw new Error('read-only'); },
+    remove: () => { throw new Error('read-only'); },
+  };
+  await assert.doesNotReject(() => resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 1, pid: 9, storage,
+  }));
+  const rejected = {
+    get: async () => null,
+    set: async () => { throw new Error('rejected write'); },
+  };
+  await assert.doesNotReject(() => resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 1, pid: 9, storage: rejected,
+  }));
+  await tick();
+});
+
+test('setup prefers a seeded memory holder and mirrors it to the state file', async (t) => {
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const start = 1795869962203;
+  const openedAt = start - 4000;
+  const memoryStore = { openedAt, pid: 4242 };
+  const { rec } = await bootEpoch(
+    { stateFile, pid: 4242, uptime: () => 40, memoryStore }, start, t,
+  );
+  assert.equal(rec.sends()[0].timestamps.start, Math.floor(openedAt / 1000));
+  assert.deepEqual(JSON.parse(fs.readFileSync(stateFile, 'utf8')), {
+    openedAt, hostPid: 4242, updatedAt: start, source: 'process memory',
+  });
+});
+
+test('an empty ctx.storage migrates a fresh same-host raw record and keeps its epoch', async (t) => {
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const now = 1795869962203;
+  const openedAt = now - 3000;
+  fs.writeFileSync(stateFile, JSON.stringify({ openedAt, hostPid: 4242, updatedAt: openedAt }));
+  const storage = fakeStorage(null);
+  const resolved = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 30, pid: 4242, stateFile, storage,
+  });
+  assert.equal(resolved, openedAt, 'an upgrade from the raw file does not restart the clock');
+  assert.deepEqual(storage.calls.map((call) => call.method), ['get', 'set', 'set']);
+  assert.deepEqual(storage.calls[1].record, { openedAt, hostPid: 4242, updatedAt: openedAt },
+    'the raw record is seeded into storage verbatim');
+  assert.deepEqual(storage.calls[2].record, { openedAt, hostPid: 4242, updatedAt: now },
+    'the reused epoch is refreshed in storage');
+});
+
+test('a never-resolving ctx.storage get is bounded and still migrates the raw record', async (t) => {
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const now = 1795869962203;
+  const openedAt = now - 3000;
+  fs.writeFileSync(stateFile, JSON.stringify({ openedAt, hostPid: 4242, updatedAt: openedAt }));
+  const calls = [];
+  const storage = {
+    get: () => new Promise(() => {}),
+    set: async (key, record) => { calls.push({ key, record }); },
+  };
+  const started = Date.now();
+  const resolved = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 30, pid: 4242, stateFile, storage, storageTimeoutMs: 10,
+  });
+  assert.ok(Date.now() - started < 500, 'a hung store cannot stall setup');
+  assert.equal(Number.isFinite(resolved), true);
+  assert.equal(resolved, openedAt, 'the raw file supplies the epoch when the store times out');
+  assert.deepEqual(calls.map((call) => call.record), [
+    { openedAt, hostPid: 4242, updatedAt: openedAt },
+    { openedAt, hostPid: 4242, updatedAt: now },
+  ], 'the raw record is migrated verbatim, then refreshed');
+});
+
+test('setup ignores a raw state-file epoch and mirrors the memory anchor instead', async (t) => {
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const start = 1795869962203;
+  const staleOpenedAt = start - 4000;
+  fs.writeFileSync(stateFile, JSON.stringify({ openedAt: staleOpenedAt, hostPid: 4242, updatedAt: staleOpenedAt }));
+  const memoryStore = {};
+  const { rec } = await bootEpoch(
+    { stateFile, pid: 4242, uptime: () => 40, memoryStore }, start, t,
+  );
+  const expected = start - 40000;
+  assert.equal(rec.sends()[0].timestamps.start, Math.floor(expected / 1000),
+    'the raw file never supplies the anchor; process uptime does');
+  assert.equal(memoryStore.openedAt, expected);
+  assert.deepEqual(JSON.parse(fs.readFileSync(stateFile, 'utf8')), {
+    openedAt: expected, hostPid: 4242, updatedAt: start, source: 'host uptime',
+  }, 'the mirror is overwritten with the memory anchor');
+});
+
+test('an injected read migrates into empty storage but never overrides a valid storage record', async (t) => {
+  const now = 1795869962203;
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const rawOpenedAt = now - 9000;
+  const raw = { openedAt: rawOpenedAt, hostPid: 4242, updatedAt: rawOpenedAt };
+  let reads = 0;
+  const read = () => { reads++; return raw; };
+
+  const empty = fakeStorage(undefined);
+  const migrated = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 40, pid: 4242, stateFile, storage: empty, read,
+  });
+  assert.equal(migrated, rawOpenedAt, 'the injected read is the migration fallback');
+  assert.equal(reads, 1);
+  assert.deepEqual(empty.calls[1].record, raw);
+
+  const storedOpenedAt = now - 3000;
+  const storage = fakeStorage({ openedAt: storedOpenedAt, hostPid: 4242, updatedAt: storedOpenedAt });
+  reads = 0;
+  const resolved = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 30, pid: 4242, stateFile, storage, read,
+  });
+  assert.equal(resolved, storedOpenedAt, 'the storage record wins over the injected read');
+  assert.equal(reads, 0, 'the injected read is not consulted when storage holds a record');
+  assert.equal(fs.existsSync(stateFile), false, 'the raw file is not even opened');
+});
+
+test('a get-only storage still persists through an injected write', async (t) => {
+  const now = 1795869962203;
+  const openedAt = now - 3000;
+  const storage = { get: async () => ({ openedAt, hostPid: 4242, updatedAt: openedAt }) };
+  const writes = [];
+  const resolved = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 30, pid: 4242,
+    stateFile: path.join(epochDir(t), 'discord-rpc.json'), storage,
+    write: (_file, record) => writes.push(record),
+  });
+  assert.equal(resolved, openedAt);
+  assert.deepEqual(writes, [{ openedAt, hostPid: 4242, updatedAt: now }],
+    'a missing set is not an excuse to drop persistence');
+});
+
+test('storage.set and an injected write both receive the refreshed record', async (t) => {
+  const now = 1795869962203;
+  const openedAt = now - 3000;
+  const storage = fakeStorage({ openedAt, hostPid: 4242, updatedAt: openedAt });
+  const writes = [];
+  const resolved = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 30, pid: 4242,
+    stateFile: path.join(epochDir(t), 'discord-rpc.json'), storage,
+    write: (_file, record) => writes.push(record),
+  });
+  assert.equal(resolved, openedAt);
+  assert.deepEqual(storage.calls.map((call) => call.method), ['get', 'set']);
+  assert.deepEqual(storage.calls[1].record, { openedAt, hostPid: 4242, updatedAt: now },
+    'storage is refreshed even though a raw writer was injected');
+  assert.deepEqual(writes, [{ openedAt, hostPid: 4242, updatedAt: now }],
+    'the injected writer still receives the refreshed record');
+});
+
+test('a migration seeds and refreshes storage even with an injected write', async (t) => {
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const now = 1795869962203;
+  const openedAt = now - 3000;
+  fs.writeFileSync(stateFile, JSON.stringify({ openedAt, hostPid: 4242, updatedAt: openedAt }));
+  const storage = fakeStorage(null);
+  const writes = [];
+  const resolved = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 30, pid: 4242, stateFile, storage,
+    write: (_file, record) => writes.push(record),
+  });
+  assert.equal(resolved, openedAt);
+  assert.deepEqual(storage.calls.map((call) => call.method), ['get', 'set', 'set'],
+    'the migration seed and the refresh both reach storage');
+  assert.deepEqual(storage.calls[1].record, { openedAt, hostPid: 4242, updatedAt: openedAt });
+  assert.deepEqual(storage.calls[2].record, { openedAt, hostPid: 4242, updatedAt: now });
+  assert.deepEqual(writes, [{ openedAt, hostPid: 4242, updatedAt: now }],
+    'the injected writer still receives only the refresh');
+});
+
+test('a get-only storage with no injected write persists to the raw state file', async (t) => {
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const now = 1795869962203;
+  const openedAt = now - 3000;
+  const storage = { get: async () => ({ openedAt, hostPid: 4242, updatedAt: openedAt }) };
+  const resolved = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 30, pid: 4242, stateFile, storage,
+  });
+  assert.equal(resolved, openedAt);
+  assert.deepEqual(JSON.parse(fs.readFileSync(stateFile, 'utf8')), {
+    openedAt, hostPid: 4242, updatedAt: now,
+  });
+});
+
+test('event.subscribe receives only the session types the card consumes', async () => {
+  let options;
+  const { cleanup } = await boot((opts) => {
+    options = opts;
+    return scripted([])(opts);
+  });
+  assert.deepEqual(options.types.slice().sort(), [
+    'session.agent.selected', 'session.created', 'session.idle', 'session.model.selected',
+    'session.renamed', 'session.status', 'session.step.started',
+  ]);
+  assert.ok(options.signal instanceof AbortSignal);
+  await cleanup();
+});
+
+test('rejecting epoch storage set, injected write and remove are traced, not swallowed', async () => {
+  const now = 1795869962203;
+  const traces = [];
+  const trace = (message) => traces.push(message);
+  const storage = {
+    get: async () => ({ openedAt: now - 100, hostPid: 9, updatedAt: now - 100 }),
+    set: () => { throw new Error('sync write failed'); },
+    remove: async () => { throw new Error('rejected remove'); },
+  };
+  const resolved = await resolveOpenedAtWithStorage({ now: () => now, uptime: () => 1, pid: 9, storage, trace });
+  assert.equal(resolved, now - 100);
+  await tick();
+  assert.ok(traces.some((m) => m.includes('sync write failed')), traces.join(' | '));
+
+  traces.length = 0;
+  let setCalls = 0;
+  const migrating = {
+    get: async () => null,
+    set: async () => { setCalls++; if (setCalls === 1) throw new Error('rejected seed'); },
+  };
+  const raw = { openedAt: now - 3000, hostPid: 4242, updatedAt: now - 3000 };
+  const migrated = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 30, pid: 4242, storage: migrating, trace,
+    read: () => raw,
+  });
+  assert.equal(migrated, raw.openedAt);
+  await tick();
+  assert.ok(traces.some((m) => m.includes('rejected seed')), traces.join(' | '));
+
+  traces.length = 0;
+  const getOnly = { get: async () => ({ openedAt: now - 100, hostPid: 9, updatedAt: now - 100 }) };
+  const injected = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 1, pid: 9, storage: getOnly, trace,
+    write: async () => { throw new Error('rejected injected write'); },
+  });
+  assert.equal(injected, now - 100);
+  await tick();
+  assert.ok(traces.some((m) => m.includes('rejected injected write')), traces.join(' | '));
+
+  traces.length = 0;
+  const removed = await resolveOpenedAtWithStorage({
+    now: () => Number.NaN, uptime: () => 1, pid: 9, storage, trace,
+  });
+  assert.equal(Number.isFinite(removed), false);
+  await tick();
+  assert.ok(traces.some((m) => m.includes('rejected remove')), traces.join(' | '));
+});
+
+
+test('first setup anchors from process uptime and stores openedAt with pid', async (t) => {
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const memoryStore = {};
+  const start = 1795869962203;
+  const { rec } = await bootEpoch({ stateFile, pid: 4242, uptime: () => 3, memoryStore }, start, t);
+  assert.equal(memoryStore.openedAt, start - 3000);
+  assert.equal(memoryStore.pid, 4242);
+  assert.equal(rec.sends()[0].timestamps.start, Math.floor((start - 3000) / 1000));
+});
+
+test('a fresh module instance sharing the memory holder reuses the identical openedAt', async (t) => {
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const memoryStore = {};
+  const start = 1795869962203;
+  const first = await bootEpoch({ stateFile, pid: 4242, uptime: () => 3, memoryStore }, start, t);
+  const second = await bootEpoch({ stateFile, pid: 4242, uptime: () => 30, memoryStore }, start + 60000, t);
+  assert.equal(second.rec.sends()[0].timestamps.start, first.rec.sends()[0].timestamps.start);
+  assert.equal(second.rec.sends()[0].timestamps.start, Math.floor((start - 3000) / 1000));
+});
+
+test('a cleared memory holder (restart) re-anchors to clock minus process uptime', async (t) => {
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const start = 1795869962203;
+  const first = await bootEpoch({ stateFile, pid: 4242, uptime: () => 3, memoryStore: {} }, start, t);
+  const restartedAt = start + 60000;
+  const second = await bootEpoch({ stateFile, pid: 5151, uptime: () => 2, memoryStore: {} }, restartedAt, t);
+  assert.equal(second.rec.sends()[0].timestamps.start, Math.floor((restartedAt - 2000) / 1000));
+  assert.notEqual(second.rec.sends()[0].timestamps.start, first.rec.sends()[0].timestamps.start);
+});
+
+test('the mirror file carries source and is never read back', async (t) => {
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const memoryStore = {};
+  const start = 1795869962203;
+  await bootEpoch({ stateFile, pid: 4242, uptime: () => 3, memoryStore }, start, t);
+  assert.deepEqual(JSON.parse(fs.readFileSync(stateFile, 'utf8')), {
+    openedAt: start - 3000, hostPid: 4242, updatedAt: start, source: 'host uptime',
+  });
+  fs.writeFileSync(stateFile, JSON.stringify({ openedAt: start - 999999, hostPid: 9999, updatedAt: start, source: 'host uptime' }));
+  const second = await bootEpoch({ stateFile, pid: 4242, uptime: () => 30, memoryStore }, start + 60000, t);
+  assert.equal(second.rec.sends()[0].timestamps.start, Math.floor((start - 3000) / 1000), 'tampered mirror cannot move the anchor');
+  const record2 = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  assert.equal(record2.openedAt, start - 3000);
+  assert.equal(record2.source, 'process memory');
+});
+
+test('the default memory holder lives on globalThis under Symbol.for and resets when cleared', (t) => {
+  delete globalThis[OPENED_AT_MEMORY_KEY];
+  t.after(() => { delete globalThis[OPENED_AT_MEMORY_KEY]; });
+  const writes = [];
+  const write = (file, record) => writes.push(record);
+  const now = 1795869962203;
+  const first = resolveOpenedAtMemory({ now: () => now, uptime: () => 3, pid: 4242, write });
+  assert.equal(first, now - 3000);
+  assert.equal(globalThis[OPENED_AT_MEMORY_KEY].openedAt, first);
+  assert.equal(globalThis[OPENED_AT_MEMORY_KEY].pid, 4242);
+  const second = resolveOpenedAtMemory({ now: () => now + 60000, uptime: () => 30, pid: 4242, write });
+  assert.equal(second, first);
+  delete globalThis[OPENED_AT_MEMORY_KEY];
+  const third = resolveOpenedAtMemory({ now: () => now + 120000, uptime: () => 2, pid: 4242, write });
+  assert.equal(third, now + 120000 - 2000);
+  assert.deepEqual(writes.map((w) => w.source), ['host uptime', 'process memory', 'host uptime']);
 });

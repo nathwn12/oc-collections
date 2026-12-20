@@ -8,7 +8,6 @@ import { ownedProcess } from "./owned-process.js";
 const record = (v: unknown): Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {};
 
-/** Codex's authenticated account, not the OpenCode Go provider's allowance. */
 export function quota(limits: unknown, account: unknown): GoUsage | undefined {
   if (record(account).type !== "chatgpt") return;
   const bucket = record(record(record(limits).rateLimitsByLimitId).codex);
@@ -26,7 +25,6 @@ export function quota(limits: unknown, account: unknown): GoUsage | undefined {
   return windows.length ? { windows } : undefined;
 }
 
-/** Bypass Scoop's launcher: ownership must refer to the native proxy itself. */
 export function executable(pathValue = process.env.PATH ?? ""): string | undefined {
   for (const directory of pathValue.split(process.platform === "win32" ? ";" : ":")) {
     if (!isAbsolute(directory)) continue;
@@ -38,7 +36,7 @@ export function executable(pathValue = process.env.PATH ?? ""): string | undefin
         try {
           const target = /^path\s*=\s*"([^"\r\n]+)"\s*$/m.exec(readFileSync(shim, "utf8"))?.[1];
           if (target && isAbsolute(target) && /[\\/]codex\.exe$/i.test(target) && existsSync(target)) return target;
-        } catch { /* not a supported native installation */ }
+        } catch {  }
         return;
       }
     }
@@ -46,11 +44,6 @@ export function executable(pathValue = process.env.PATH ?? ""): string | undefin
   }
 }
 
-/**
- * Windows uses a private stdio server enclosed in an owned Job Object.
- * Other platforms connect to the existing daemon. Never read OAuth files,
- * create threads, or kill a PID tree. Resolve only after the owned process closes.
- */
 export function readCodex(signal?: AbortSignal, options: {
   command?: string; args?: string[]; timeoutMs?: number;
 } = {}): Promise<{ limits: unknown; account: unknown } | undefined> {
@@ -76,7 +69,6 @@ export function readCodex(signal?: AbortSignal, options: {
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
       child.stdin.end();
-      // A hung proxy is the exact child handle, never a launcher or PID tree.
       killTimer = setTimeout(() => { result = undefined; child.kill("SIGKILL"); }, 500);
     };
     const abort = () => finish();

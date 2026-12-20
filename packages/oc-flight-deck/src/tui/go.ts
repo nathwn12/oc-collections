@@ -1,32 +1,3 @@
-// Live Zen Go usage for the Flight Deck `go` row.
-//
-// This is the poll bridge only. The model it writes (./go-usage.ts) is pure; the
-// row renderer is Stage 2. Shape is deliberately cloned from ./guard.ts — poll
-// into the host's memory store, expose a reactive getter, never throw — with
-// the differences the account-wide scope forces:
-//
-//   * Guard is per-session, so it waits for `follow(sessionID)` before fetching.
-//     Go usage is account-wide: one API key, one shared quota, no session to
-//     target — so the timer starts at construction and there is no `follow`.
-//   * The key is resolved on every poll - from the host's credential store
-//     (direct or wrapped), then the provider catalog's resolved `settings.apiKey`
-//     - so a key loaded, rotated, or activated after startup is picked up
-//     without a restart. Every source is guarded and bounded, so a hung read
-//     becomes a named reason, not a stall.
-//
-// Why the store bridge at all is documented in ./guard.ts and ./ticker.ts: the
-// host's Solid and the plugin's are separate module instances, so only the
-// host-owned `context.storage.memory` store can wake the host render.
-//
-// The bridge never throws. Any failure - no store, no key, refused request,
-// non-OK status, malformed JSON - stores `null`, which the getter reads as
-// `undefined` so the persist layer renders the placeholder. A missing key is
-// explicitly not an error: it is the row's documented "no key" dash path.
-//
-// A blank panel must never be silent about WHY it is blank, so the store also
-// carries a {@link GoNoDataReason} beside the null value: the bridge records
-// which stage failed (see the type) and exposes it as `reason`. The two are
-// written together, so a reader can never see a null value with a stale reason.
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -34,96 +5,51 @@ import { join } from "node:path";
 
 import { normalizeGoUsage, type GoUsage, type GoWindow } from "./go-usage.js";
 
-/**
- * Why the bridge has no usage to show.
- *
- * Additive to `value`: a reader that only wants the usage is unchanged, while
- * a surface that has to explain a blank panel reads this alongside it. The set
- * is closed so a renderer can trust it, and each value names the failed stage,
- * not a symptom:
- *
- *   * `"no-client"` - none of the host's credential sources could be asked at
- *     all: the client was absent, its `list` was not a function, or it answered
- *     with something that was not a usable list. The key lookup never had a
- *     chance to run.
- *   * `"http"`      - a key was resolved and the usage request threw or came
- *     back non-OK.
- *   * `"parse"`     - the request succeeded but the body did not normalize into
- *     any known window shape.
- *   * `"timeout"`   - a credential source never settled inside its hard bound,
- *     so the poll stopped waiting rather than stalling forever.
- *   * `"pending"`   - a bridge exists but has produced neither a value nor a
- *     reason yet (its first poll is still in flight).
- */
-export type GoNoDataReason = "no-client" | "no-key" | "no-go-key" | "http" | "parse" | "timeout" | "pending";
+export type GoNoDataReason =
+  | "no-client"
+  | "no-key"
+  | "no-go-key"
+  | "no-go"
+  | "http"
+  | "parse"
+  | "timeout"
+  | "pending";
 
-/** The value kept in the host's memory store. Null means "no data". */
 interface GoStoreState {
   value: GoUsage | null;
-  /**
-   * Why `value` is null, or null when there is a value (or the reason is not
-   * yet known). Written atomically with `value` so the two never disagree.
-   */
   reason: GoNoDataReason | null;
 }
 
-/** The store the host hands back: read-only to us, reactive to the host. */
 interface GoStore {
   readonly value?: unknown;
   readonly reason?: unknown;
 }
 
-/** The mutation function the host hands back. */
 type GoUpdate = (mutation: (draft: GoStoreState) => void) => void;
 
-/**
- * The credential store as the bridge reads it.
- *
- * Minimal on purpose, like `storage` above: the bridge needs one capability, so
- * it names one capability and stays trivially stubbable. It is no longer a
- * stand-in for a declaration the pin lacked - the pinned `@opencode/plugin`
- * client (`@opencode/client` 2.1.3) declares `credential.list()`, so the call
- * below is direct and type-checked. The runtime `typeof list === "function"`
- * check stays because the host binary is what actually answers: a host whose
- * client predates the method yields no key instead of throwing.
- */
-interface GoCredentialClient {
-  readonly credential?: GoCredentialStore;
-  /**
-   * Some contexts wrap the client one level deeper. Reached only through
-   * `credential.list` again, and only when the direct store yielded nothing.
-   */
-  readonly api?: { readonly credential?: GoCredentialStore };
+interface GoExperimentalUsage {
+  readonly limits?: () => Promise<unknown>;
 }
 
-/**
- * The one method the bridge calls on the credential group.
- *
- * The return stays `unknown` deliberately: the payload arrives over the wire
- * and is validated entry by entry at runtime, so trusting a declared element
- * type here would only move the failure into the loop.
- */
+interface GoExperimentalClient {
+  readonly usage?: GoExperimentalUsage;
+}
+
+interface GoCredentialClient {
+  readonly credential?: GoCredentialStore;
+  readonly experimental?: GoExperimentalClient;
+  readonly api?: { readonly credential?: GoCredentialStore; readonly experimental?: GoExperimentalClient };
+}
+
 interface GoCredentialStore {
   readonly list: () => Promise<unknown>;
 }
 
-/** The one host capability the bridge needs, so it stays trivially stubbable. */
 export interface GoHost {
   readonly storage?: {
-    /**
-     * Typed as `unknown` on the return on purpose: this is reached across a
-     * beta version boundary, so the shape is checked at runtime instead of
-     * trusted from a type that may not match the binary.
-     */
     memory(key: string, options: { readonly initial: GoStoreState }): unknown;
   };
-  /** The host's HTTP client, reached only for its credential store. */
   readonly client?: GoCredentialClient;
-  /**
-   * The host's data collections, reached only for the provider catalog: the
-   * provider RPC does not redact, so the resolved `settings.apiKey` may be
-   * there when the credential store is not.
-   */
   readonly data?: {
     readonly on?: unknown;
     readonly location?: {
@@ -132,71 +58,34 @@ export interface GoHost {
   };
 }
 
-/** Injectable key accessor and fetch, so tests never touch the network. */
 export interface GoDeps {
-  /** Synchronous key override; short-circuits the store. */
   readonly key?: () => string | undefined;
-  /** Async key override; used when `key` is absent, ahead of the store. */
   readonly resolveKey?: () => Promise<string | undefined>;
   readonly fetchJson?: (url: string, init: RequestInit) => Promise<unknown>;
-  /** Overrides the credential-source hard bound, so a hung store is testable fast. */
   readonly credentialTimeoutMs?: number;
 }
 
 interface GoBridge {
-  /**
-   * Current usage, read from the host's store.
-   *
-   * This must be read inside the slot render, while the host's reactive scope
-   * is active, or it will not register as a dependency and nothing will update.
-   * `undefined` means no data, so the persist layer renders the placeholder.
-   */
   readonly usage: GoUsage | undefined;
-  /**
-   * Why {@link usage} is `undefined`, or `undefined` when there IS a value (or
-   * the reason is not yet known). Read it inside the same render as `usage` so
-   * the host registers the dependency and a blank panel can name its cause.
-   */
   readonly reason: GoNoDataReason | undefined;
-  /** Stops the timer. Safe to call more than once. */
   dispose(): void;
 }
 
-/** Namespaced so it cannot collide with another plugin's memory keys. */
 export const GO_KEY = "flight-deck.go";
 
-/**
- * How often the bridge re-reads usage.
- *
- * Account-wide quota moves far more slowly than per-session telemetry, and the
- * endpoint is remote, so a poll per minute keeps the row fresh without a
- * request storm. Deliberately not `config.refresh` (that drives the spinner).
- */
 export const GO_POLL_MS = 60_000;
 
-/** The Zen Go usage endpoint. Fixed: usage is account-wide, not per-session. */
 export const GO_USAGE_URL = "https://opencode.ai/zen/go/v1/usage";
 
 const GO_INTEGRATION_IDS: readonly string[] = ["opencode", "opencode-go"];
 
 const GO_TIMEOUT_MS = 10_000;
 
-/**
- * The hard bound on any single credential source.
- *
- * A credential read that never settles must not stall the poll forever, so it
- * races this bound and resolves to the `"timeout"` reason instead.
- */
 export const GO_CREDENTIAL_TIMEOUT_MS = 6_000;
 
-/** Where the poll's observation log lives, under the OS temp directory. */
 const GO_LOG_DIR = "opencode";
 const GO_LOG_FILE = "flight-deck-go.log";
 
-/**
- * Opt-in switch for the observation log: the log is written only when this
- * environment variable is `"1"`, so the default is quiet (no disk write).
- */
 export const GO_LOG_ENV = "FLIGHT_DECK_GO_LOG";
 
 function goLogEnabled(): boolean {
@@ -207,14 +96,8 @@ function goLogEnabled(): boolean {
   }
 }
 
-/** The log is overwritten once it holds this many lines, so it stays small. */
 export const GO_LOG_MAX_LINES = 200;
 
-/**
- * Fetch and parse a usage payload. A non-OK response throws so the poll's one
- * catch handles both transport and status failures; the body is only parsed
- * once the status is known good.
- */
 async function defaultFetchJson(url: string, init: RequestInit): Promise<unknown> {
   const response = await fetch(url, init);
   if (!response.ok) {
@@ -225,9 +108,6 @@ async function defaultFetchJson(url: string, init: RequestInit): Promise<unknown
   return response.json();
 }
 
-// A host whose store does not match the documented shape is treated as no store
-// at all: half-opening one would throw on every poll instead of degrading.
-// Validated exactly as ./ticker.ts and ./guard.ts validate theirs.
 function openStore(storage: NonNullable<GoHost["storage"]>): { store: GoStore; update: GoUpdate } | undefined {
   let opened: unknown;
   try {
@@ -244,13 +124,8 @@ function openStore(storage: NonNullable<GoHost["storage"]>): { store: GoStore; u
   return { store: store as GoStore, update: update as GoUpdate };
 }
 
-/**
- * Canonical window order, matching ./go-usage.ts, so a stored value reads back
- * in the same order the fetch path wrote it.
- */
 const GO_WINDOW_ORDER: readonly GoWindow["id"][] = ["5h", "1w", "1m"];
 
-/** A finite number, or `undefined` when the value is not one. Never throws. */
 function asStoredNumber(value: unknown): number | undefined {
   try {
     return typeof value === "number" && Number.isFinite(value) ? value : undefined;
@@ -259,17 +134,6 @@ function asStoredNumber(value: unknown): number | undefined {
   }
 }
 
-/**
- * Validate one stored window AS a {@link GoUsage} entry, not a raw payload.
- *
- * The store already holds normalised windows (`{ id, ratio, ... }`), so the
- * raw-payload normaliser must not run here: it only understands `percent` /
- * `used` / `limit`, and a window carrying only `ratio` would fall through
- * `buildWindow` and be dropped, leaving the panel on `pending` despite a good
- * poll. Only the `5h`/`1w`/`1m` ids survive; a present `ratio` must be finite
- * (clamped to `[0, 1]`); `resetAtMs`/`status`/`used`/`limit` are preserved when
- * readable. Never throws.
- */
 function asStoredWindow(entry: unknown, seen: Set<GoWindow["id"]>): GoWindow | undefined {
   try {
     if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return undefined;
@@ -358,23 +222,17 @@ function readUsage(store: GoStore | undefined): GoUsage | undefined {
   }
 }
 
-/** The closed set of reasons, so a corrupt store value can never leak through. */
 export const GO_NO_DATA_REASONS: readonly GoNoDataReason[] = [
   "no-client",
   "no-key",
   "no-go-key",
+  "no-go",
   "http",
   "parse",
   "timeout",
   "pending",
 ];
 
-/**
- * Why the store has no value, or `undefined` when it has one or the reason is
- * unreadable. Validated against the closed set for the same reason the frame
- * and usage are: the store is reached across a version boundary and may be
- * written by a hot-reloaded sibling.
- */
 function readReason(store: GoStore | undefined): GoNoDataReason | undefined {
   try {
     const reason = store?.reason;
@@ -385,11 +243,6 @@ function readReason(store: GoStore | undefined): GoNoDataReason | undefined {
   }
 }
 
-/**
- * Write the value and its reason as one mutation, so a reader can never observe
- * a null value paired with a stale reason. A non-null value always clears the
- * reason; a null value carries the reason that produced it.
- */
 function writeValue(
   opened: { store: GoStore; update: GoUpdate },
   value: GoUsage | null,
@@ -411,7 +264,6 @@ function resolveKeyFn(deps: GoDeps | undefined): (() => string | undefined) | un
     try {
       if (typeof deps.key === "function") return deps.key;
     } catch {
-      // fall through to the async override, then the store
     }
   }
   return undefined;
@@ -422,13 +274,11 @@ function resolveAsyncKeyFn(deps: GoDeps | undefined): (() => Promise<string | un
     try {
       if (typeof deps.resolveKey === "function") return deps.resolveKey;
     } catch {
-      // fall through to the store
     }
   }
   return undefined;
 }
 
-/** A credential entry's key, or undefined unless it is a usable `key` value. */
 function keyOfValue(value: unknown): string | undefined {
   if (value === null || typeof value !== "object") return undefined;
   const record = value as Record<string, unknown>;
@@ -437,7 +287,6 @@ function keyOfValue(value: unknown): string | undefined {
   return typeof key === "string" && key.length > 0 ? key : undefined;
 }
 
-/** Read a property without letting a hostile getter or proxy throw. */
 function safeGet(target: unknown, key: string): unknown {
   try {
     if (target === null || (typeof target !== "object" && typeof target !== "function")) return undefined;
@@ -447,42 +296,29 @@ function safeGet(target: unknown, key: string): unknown {
   }
 }
 
-/** The credential-source bound, overridable for tests, defaulting to 6s. */
 function resolveCredentialTimeout(deps: GoDeps | undefined): number {
   if (deps !== undefined) {
     try {
       const value = deps.credentialTimeoutMs;
       if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
     } catch {
-      // fall through to the default bound
     }
   }
   return GO_CREDENTIAL_TIMEOUT_MS;
 }
 
-/** Where a resolved key came from, for the observation log only. */
-export type GoKeySource = "credential" | "provider" | "none";
+export type GoKeySource = "credential" | "provider" | "none" | "experimental";
 
-/** One source's outcome: a key, or why it had none, plus whether it answered. */
 interface KeyAttempt {
   readonly key?: string;
   readonly reason?: GoNoDataReason;
-  /** True when the source answered with a readable collection, key or not. */
   readonly answered: boolean;
 }
 
-/** The settled-or-not result of one guarded, timed source call. */
 type Settled =
   | { readonly ok: true; readonly value: unknown }
   | { readonly ok: false; readonly timedOut: boolean };
 
-/**
- * Await `call()` under a hard bound.
- *
- * A promise that never settles resolves to `timedOut: true` instead of stalling
- * the poll forever; a synchronous throw or a rejection is an error, not a
- * timeout. Never rejects.
- */
 function settleCall(call: () => unknown, ms: number): Promise<Settled> {
   let produced: unknown;
   try {
@@ -512,13 +348,6 @@ function settleCall(call: () => unknown, ms: number): Promise<Settled> {
   });
 }
 
-/**
- * The list inside a credential response.
- *
- * The RPC may hand back a bare array or wrap it in an envelope (`{ data: [...] }`,
- * `{ output: [...] }`); every one of those is accepted. Only a value that yields
- * no array at all is not a usable list.
- */
 function asList(value: unknown): unknown[] | undefined {
   if (Array.isArray(value)) return value;
   if (value === null || typeof value !== "object") return undefined;
@@ -530,13 +359,6 @@ function asList(value: unknown): unknown[] | undefined {
   return undefined;
 }
 
-/**
- * Whether a credential entry is the active one.
- *
- * Robust on purpose: the API may serialise `active` as a boolean `true` or a
- * numeric `1`, so any truthy value counts. The active entry is the credential
- * the user selected, and it differs per user - it is never hard-coded.
- */
 function isActive(value: unknown): boolean {
   return Boolean(value);
 }
@@ -563,14 +385,6 @@ function goKeyMatchFromEntries(entries: readonly unknown[]): GoKeyMatch {
   return fallback ?? { connected };
 }
 
-/**
- * Ask one credential store for the Zen Go key.
- *
- * Guarded and timed: a store that is absent, whose `list` is not a function,
- * that throws, times out, or answers with a non-list yields `"no-client"` or
- * `"timeout"` with no key; a store that answers without a usable entry yields
- * `"no-key"`. Never throws.
- */
 async function credentialAttempt(store: unknown, ms: number): Promise<KeyAttempt> {
   const list = safeGet(store, "list");
   if (typeof list !== "function") return { reason: "no-client", answered: false };
@@ -601,7 +415,6 @@ function providerKeyOf(info: unknown): string | undefined {
   return typeof apiKey === "string" && apiKey.length > 0 ? apiKey : undefined;
 }
 
-/** Unwrap a one-item envelope (`{ data: ProviderInfo }`) before reading it. */
 function unwrapOne(value: unknown): unknown {
   if (value === null || typeof value !== "object") return value;
   const data = (value as Record<string, unknown>)["data"];
@@ -649,34 +462,58 @@ async function providerAttempt(provider: unknown, ms: number): Promise<KeyAttemp
   return { reason: "no-client", answered: false };
 }
 
+type ExperimentalAttempt =
+  | { readonly handled: false }
+  | { readonly handled: true; readonly usage: GoUsage | null; readonly reason?: GoNoDataReason };
+
+async function experimentalLimitsAttempt(host: GoHost, ms: number): Promise<ExperimentalAttempt> {
+  try {
+    const client = safeGet(host, "client");
+    const candidates: readonly unknown[] = [
+      safeGet(safeGet(client, "experimental"), "usage"),
+      safeGet(client, "usage"),
+    ];
+    for (const usageGroup of candidates) {
+      const limits = safeGet(usageGroup, "limits");
+      if (typeof limits !== "function") continue;
+      const settled = await settleCall(() => (limits as () => unknown).call(usageGroup), ms);
+      if (!settled.ok) return { handled: false };
+      const data = safeGet(settled.value, "data");
+      const go = safeGet(data, "go");
+      if (data === null || data === undefined || go === null || go === undefined) {
+        return { handled: true, usage: null, reason: "no-go" };
+      }
+      let normalized: GoUsage | null;
+      try {
+        normalized = normalizeGoUsage(go) ?? normalizeGoUsage({ usage: go }) ?? null;
+      } catch {
+        normalized = null;
+      }
+      return normalized === null
+        ? { handled: true, usage: null, reason: "parse" }
+        : { handled: true, usage: normalized };
+    }
+    return { handled: false };
+  } catch {
+    return { handled: false };
+  }
+}
+
 function resolveFetchJson(deps: GoDeps | undefined): (url: string, init: RequestInit) => Promise<unknown> {
   if (deps !== undefined) {
     try {
       if (typeof deps.fetchJson === "function") return deps.fetchJson;
     } catch {
-      // fall through to the real fetch
     }
   }
   return defaultFetchJson;
 }
 
-/** The HTTP status a failure carried, or `"n/a"` when it carried none. */
 function httpOf(error: unknown): string {
   const status = error !== null && typeof error === "object" ? (error as { status?: unknown }).status : undefined;
   return typeof status === "number" && Number.isFinite(status) ? String(status) : "n/a";
 }
 
-/**
- * The observation boundary: ONE bounded line per poll outcome, so a failure is
- * readable next time.
- *
- * Written under the OS temp directory, resolved via `os.tmpdir()`, and only
- * when `FLIGHT_DECK_GO_LOG=1` (see {@link GO_LOG_ENV}): the default is quiet.
- * It records which source was consulted, whether it produced a key, the HTTP
- * status, the parse result, and the reason - and NEVER the key or any part of
- * it. Best effort: a log that cannot be written must never affect the poll.
- * Rotated by overwriting once the file holds {@link GO_LOG_MAX_LINES} lines.
- */
 function logPoll(entry: {
   readonly src: GoKeySource;
   readonly key: boolean;
@@ -701,24 +538,9 @@ function logPoll(entry: {
     if (lines >= GO_LOG_MAX_LINES) writeFileSync(path, line);
     else appendFileSync(path, line);
   } catch {
-    // Observation must never break the observed.
   }
 }
 
-/**
- * Start polling Go usage into the host's memory store, or return `undefined`
- * when there is no usable store.
- *
- * Unlike ./guard.ts there is no `follow`: usage is account-wide, so the timer
- * starts here and reads the key afresh on every poll. The first poll fires
- * immediately so the row populates without waiting a full interval.
- *
- * Assumption: `deps` is a test-only override. Production omits it, so on each
- * poll the key is resolved from the host's credential sources - the credential
- * store, then the provider catalog's `settings.apiKey` (late or rotated keys
- * recover) - each under a hard bound, and the request is the real `fetch` with
- * a bounded timeout.
- */
 export function startGoBridge(
   host: GoHost | undefined,
   deps?: GoDeps | undefined,
@@ -767,21 +589,18 @@ export function startGoBridge(
     let timedOut = false;
     let connected = false;
 
-    // a. the host's own credential store.
     const direct = await credentialAttempt(directStore, credentialTimeoutMs);
     if (direct.key !== undefined) return { key: direct.key, src: "credential" };
     answered = answered || direct.answered;
     connected = connected || direct.reason === "no-go-key";
     timedOut = timedOut || direct.reason === "timeout";
 
-    // b. a context that wraps the client one level deeper.
     const wrapped = await credentialAttempt(wrappedStore, credentialTimeoutMs);
     if (wrapped.key !== undefined) return { key: wrapped.key, src: "credential" };
     answered = answered || wrapped.answered;
     connected = connected || wrapped.reason === "no-go-key";
     timedOut = timedOut || wrapped.reason === "timeout";
 
-    // c. the provider catalog's resolved credential.
     const provider = await providerAttempt(providerSource, credentialTimeoutMs);
     if (provider.key !== undefined) return { key: provider.key, src: "provider" };
     answered = answered || provider.answered;
@@ -792,12 +611,7 @@ export function startGoBridge(
   };
 
   let timer: ReturnType<typeof setInterval> | undefined;
-  // Generation invalidated on dispose, so a poll that outlives its bridge —
-  // after disposal or a hot reload where the host store is shared — cannot
-  // overwrite newer data.
   let generation = 0;
-  // Monotonic request sequence so overlapping polls resolve in start order, not
-  // finish order: only the newest request of the current generation may write.
   let nextSeq = 0;
   let latestSeq = 0;
   let disposed = false;
@@ -816,6 +630,19 @@ export function startGoBridge(
     latestSeq = mySeq;
     const stillCurrent = () => myGeneration === generation && mySeq === latestSeq && !disposed;
 
+    const experimental = await experimentalLimitsAttempt(host, credentialTimeoutMs);
+    if (experimental.handled) {
+      if (stillCurrent() && !writeValue(opened, experimental.usage, experimental.reason ?? "parse")) stopTimer();
+      logPoll({
+        src: "experimental",
+        key: false,
+        http: "ok",
+        parse: experimental.usage === null ? "no" : "ok",
+        reason: experimental.usage === null ? (experimental.reason ?? "parse") : "none",
+      });
+      return;
+    }
+
     let key: string | undefined;
     let keySrc: GoKeySource = "none";
     let keyReason: GoNoDataReason = "no-key";
@@ -827,8 +654,6 @@ export function startGoBridge(
     } catch {
       key = undefined;
     }
-    // No key is the row's "no key" dash path, not an error: store null and
-    // make no request, so a keyless install never touches the endpoint.
     if (typeof key !== "string" || key.length === 0) {
       if (stillCurrent() && !writeValue(opened, null, keyReason)) stopTimer();
       logPoll({ src: keySrc, key: false, http: "n/a", parse: "n/a", reason: keyReason });
@@ -842,8 +667,6 @@ export function startGoBridge(
         signal: AbortSignal.timeout(GO_TIMEOUT_MS),
       });
     } catch (error) {
-      // Refused, timed out, non-OK status, or a transport failure: no data,
-      // not an error.
       if (stillCurrent() && !writeValue(opened, null, "http")) stopTimer();
       logPoll({ src: keySrc, key: true, http: httpOf(error), parse: "n/a", reason: "http" });
       return;
@@ -855,8 +678,6 @@ export function startGoBridge(
     } catch {
       normalized = null;
     }
-    // A body that normalized to nothing is the `"parse"` reason; a real value
-    // clears the reason inside `writeValue`.
     if (stillCurrent() && !writeValue(opened, normalized, "parse")) stopTimer();
     logPoll({
       src: keySrc,
@@ -897,7 +718,6 @@ export function startGoBridge(
   timer = setInterval(() => {
     void poll();
   }, cadence);
-  // Populate the row now instead of after the first full cadence.
   void poll();
 
   return {

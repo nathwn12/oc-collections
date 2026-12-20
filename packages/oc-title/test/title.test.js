@@ -88,8 +88,6 @@ test("normalizeTitle preserves inner punctuation exactly", () => {
   );
 });
 
-// A UTF-16 slice can end between the two halves of an emoji; the title then
-// carries a lone surrogate that no encoder can represent.
 test("cleanBody never splits a surrogate pair at the cap", () => {
   const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
   const straddling = "a".repeat(199) + "\u{1F600}";

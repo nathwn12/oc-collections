@@ -16,9 +16,6 @@ import {
   type CautionThresholds,
 } from "../src/tui/caution.js";
 
-// The annunciator's value is entirely in when it stays quiet. A caution light
-// that fires on a slow build is one you learn to ignore, so most of these tests
-// assert silence: an exempt tool, a settled tool, a healthy session.
 
 const MINUTE = 60_000;
 const NOW = 1_700_000_000_000;
@@ -54,8 +51,6 @@ function run(options: {
     shells: options.shells ?? [],
     now: options.now ?? NOW,
     sessionRunning: options.sessionRunning ?? true,
-    // The older cases describe a genuinely open turn; the closed-turn cases
-    // below pass `false` explicitly.
     openTurn: options.openTurn ?? true,
     lastMessageAt: options.lastMessageAt,
     thresholds: { ...thresholds, ...options.overrides },
@@ -118,7 +113,6 @@ describe("rule 1 — a tool that has not come back", () => {
   });
 
   test("silent when the host recorded no start time", () => {
-    // No start means no measurable duration, and a guess is worse than silence.
     expect(run({ parts: [part("shell", "running", {})] })).toEqual([]);
   });
 
@@ -130,7 +124,6 @@ describe("rule 1 — a tool that has not come back", () => {
   });
 
   test("never flags an exempt tool, however long it runs", () => {
-    // `question` waits for a person: by the clock that is a hang.
     expect(run({ parts: [part("question", "running", {}, { ran: NOW - 60 * MINUTE })] })).toEqual([]);
   });
 
@@ -148,9 +141,6 @@ describe("rule 1 — a tool that has not come back", () => {
 
 describe("rule 2 — a shell the host still reports as running", () => {
   test("catches a backgrounded command the tool part can no longer see", () => {
-    // A backgrounded command returns its tool result immediately, so the part
-    // settles while the process keeps going. This is the only signal that
-    // survives that, and it is why this rule is separate from rule 1.
     const found = run({
       parts: [part("shell", "completed", {}, { ran: NOW - 9 * MINUTE, completed: NOW - 8 * MINUTE })],
       shells: [shell("running", 8 * MINUTE)],
@@ -213,8 +203,6 @@ describe("rule 3 — the same call over and over", () => {
 
 describe("rule 4 — the same call failing over and over", () => {
   test("flags an identical error repeated, which is the real death spiral", () => {
-    // Measured on real history: the genuine loop was an agent calling the same
-    // unavailable tool and being refused each time, not repeating a success.
     const found = run({
       parts: [
         part("bash", "error", { command: "ls" }),
@@ -255,7 +243,6 @@ describe("rule 5 — an open turn, but nothing is moving", () => {
     part("read", "completed", { path: "a" }, { ran: NOW - ago - 1_000, completed: NOW - ago });
 
   test("stays silent for a closed turn however stale the running flag is", () => {
-    // The owner's measurement: `no progress 30m` while the session was idle.
     expect(run({ parts: [settled(60 * MINUTE)], lastMessageAt: NOW - 30 * MINUTE, openTurn: false })).toEqual([]);
     expect(
       run({ parts: [], lastMessageAt: NOW - 30 * MINUTE, sessionRunning: true, openTurn: false }),
@@ -266,8 +253,6 @@ describe("rule 5 — an open turn, but nothing is moving", () => {
     expect(
       kinds(run({ parts: [], lastMessageAt: NOW - 12 * MINUTE, sessionRunning: true, openTurn: true })),
     ).toEqual(["silent-turn"]);
-    // An open turn alone does not outrank the host flag: the flag must also say
-    // running, exactly as before.
     expect(
       run({
         parts: [],
@@ -332,7 +317,6 @@ describe("ordering, helpers and wording", () => {
     expect(glyphFor(found[0])).toBe(CAUTION_GLYPH);
     expect(glyphFor(undefined)).toBe("○");
     expect(WATCH_GLYPH).toBe("▲");
-    // Single-cell marks, so the annunciator row lines up with the others.
     expect(CAUTION_GLYPH).toBe("●");
     expect(CAUTION_GLYPH.length).toBe(1);
   });
@@ -342,7 +326,6 @@ describe("ordering, helpers and wording", () => {
     const mark = cautionMark(severe);
     expect(mark.tone).toBe("error");
     expect(mark.glyph).toBe(CAUTION_GLYPH);
-    // The mark's text is the exact row value, glyph first.
     expect(mark.text).toBe(cautionText(severe));
     expect(mark.text.startsWith(mark.glyph)).toBe(true);
 
@@ -380,14 +363,10 @@ describe("ordering, helpers and wording", () => {
   });
 });
 
-/** A settled tool long enough ago to trip rule 5 on its own. */
 function settledForTest() {
   return part("read", "completed", { path: "a" }, { ran: NOW - 11 * MINUTE - 1_000, completed: NOW - 11 * MINUTE });
 }
 
-// The threshold comparisons are the whole product: a stroke the wrong way either
-// fires on a normal build or never escalates at all. `>=` and `<` are pinned
-// here so an off-by-one cannot ship quietly.
 describe("threshold boundaries", () => {
   function runningFor(ms: number) {
     return part("shell", "running", { command: "bun test" }, { created: NOW - ms, ran: NOW - ms });
@@ -397,7 +376,6 @@ describe("threshold boundaries", () => {
     const atWatch = run({ parts: [runningFor(3 * MINUTE)] });
     expect(kinds(atWatch)).toEqual(["hung-tool"]);
     expect(atWatch[0]?.severity).toBe("watch");
-    // One millisecond short is silence: nothing has been observed yet.
     expect(run({ parts: [runningFor(3 * MINUTE - 1)] })).toEqual([]);
   });
 

@@ -2,24 +2,24 @@
 
 This repository vendors the phase-1 checker from the local template repository
 `docs-template` at source commit `cffb46a6c6f09ca452ffbf04e14c349fa65af814`. The implementation and the full contract
-are [docs-check.mjs](../docs-check.mjs) and the template's own specification; this page
+are [docs-check.mjs](../../scripts/docs-check.mjs) and the template's own specification; this page
 records this repository's configuration and its expected report.
 
 ## What runs
 
-`node docs-check.mjs --report` is the phase-1 gate: it runs `forbidden`, `versions`,
+`node scripts/docs-check.mjs --report` is the phase-1 gate: it runs `forbidden`, `versions`,
 `generated` and `checker`, and exits 0 even when it prints findings. `--strict` exits 1
 when there is any finding and is not the phase-1 gate in this repository. Link checking
 is a separate pinned offline `lychee` action in
-[.github/workflows/docs-report.yml](../.github/workflows/docs-report.yml), not part of the Node tool.
+[.github/workflows/ci.yml](../../.github/workflows/ci.yml) `docs` job, not part of the Node tool. A broken internal link fails that step.
 
-Config: [docs-check.json](../docs-check.json) pins version 0.2.0 and checker SHA-256
-`92f3f8bea1ff89497fb911ca57a6bf218ab3824ff34f8de3717f6a6a6d7a4546`;
-`node docs-check.mjs --print-hash` prints the hash of the script actually running.
+Config: [docs-check.json](../../docs-check.json) pins version 0.2.1 and checker SHA-256
+`5f470817bb3e544fa5b07f01ac1e199ac61ba0e9564c9a7eafc508edf3579423`;
+`node scripts/docs-check.mjs --print-hash` prints the hash of the script actually running.
 
 ## Expected report-only findings
 
-None fails the phase-1 report job. Run on 2026-11-29, `node docs-check.mjs --report`
+None fails the phase-1 report job. Run on 2026-11-29, `node scripts/docs-check.mjs --report`
 printed 10 findings, all `forbidden` semver-literal matches in the README index
 version cells (README.md:17 through :26, one per released row), ending with
 `10 findings (report)` and exit 0. The six findings at fixed AGENTS.md lines

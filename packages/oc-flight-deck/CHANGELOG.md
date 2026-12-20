@@ -7,8 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.20] - 2026-12-18
 
-- npm metadata alignment: README wording and keywords refreshed (cosmetic).
+### Changed
+
+- Development pin `@opencode/plugin` 2.5.1 -> 2.6.3 (exact), together with the repo-root `bun.lock`. Peer ranges unchanged (`@opencode/plugin` `>=2.3.2 <3`); the install-contract test's pin literal and `AGENTS.md` are aligned to 2.6.3. No runtime behaviour changed and the compiled `dist/` is byte-identical. This patch clears the published 0.25.19.
+
+## [0.25.19] - 2026-12-16
+
+### Changed
+
+- Development pin `@opencode/plugin` 2.4.6 -> 2.5.1 (exact). Peer ranges are capped: `@opencode/plugin` `>=2.3.2 <3` and `solid-js` `>=1.9.0 <2`; `@opentui/core` and `@opentui/solid` stay `>=0.8.0` with dev pins `^0.9.17`. No runtime behaviour changed. This patch clears the published 0.25.18.
+- Documentation: `INSTALL.md` now states the `<3` cap, the README Requirements list the host-supplied `@opentui/core`, `@opentui/solid` and `solid-js` peers, the guide states the current requirements, and `AGENTS.md` describes the tag-driven release lane.
+
+### Fixed
+
+- The sidebar ticker no longer writes its frame store to the host at the configured refresh while a session is busy: the busy interval is floored at 250ms, so the default 100ms refresh writes 4 times a second instead of 10 against the host effect queue. Idle cadence is unchanged (one write a second), and no row, label or figure changed.
+
+## [0.25.14] - 2026-12-12
+
+### Fixed
+
+- The Go row and panel read the account's real limits through the host's in-process `experimental.usage.limits()` call before any keyed HTTP request. The live payload arrives as bare `data.go` windows, which the normaliser now accepts directly. When the host answers without a `go` account, the row reports reason `no-go` instead of a fetch or parse failure, and the keyed endpoint is not called.
+- Go reset instants arriving as Unix seconds are scaled to milliseconds; millisecond values pass through unchanged. A window marked `limited: true` now renders status `limited` regardless of a stale `ok` string in the same payload.
+
+## [0.25.13] - 2026-12-11
+
 ### Fixed
 
 - The lifetime ledger's in-process high-water map is bounded to 256 roots with least-recently-used eviction, protecting the root being drawn. Eviction is lossless: every mark is persisted when raised, so a dropped root still reads its high-water from the disk ledger. No row, label or figure changed.
@@ -18,12 +42,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `check:pack` gate (`scripts/check-pack.mjs`): packs with `npm pack --dry-run` and fails if the unpacked size reaches 1 MB or if runtime dependencies ship `@opencode/plugin` or `@opentui/*` host peers.
 - Clearer row names `spend` and `lifetime` are now the defaults. `cost` and `total` remain accepted aliases with their old labels and meaning; naming both an alias and its key renders once and reports the duplicate.
 - The `total` row is now a durable high-water mark: the highest family figure seen for a session root is kept under `~/.local/share/opencode/flight-deck/totals.json`, so restarts and host pruning cannot lower it. The current-model spend row is unchanged.
 
 ### Changed
 
+- npm metadata alignment: README wording and keywords refreshed (cosmetic).
+- Platform claims now match CI evidence: Windows and Linux are tested, macOS is not tested and no claim is made for it. Known limits are stated in the README and the guide.
 - Every numeric sidebar row now draws an honest zero instead of hiding or drawing a placeholder. The `tps` row sticks at `0 <label>` when nothing generates; observed TTFT rides only while a rate stands. The default `sidebar.placeholder` is now `0` for the text rows that still need one.
+
+### Reconciliation for 0.25.5-0.25.12
+
+Versions 0.25.5 through 0.25.12 were tagged between 2026-11-30 and 2026-12-04 and published to npm; the latest published version at the time of this entry is 0.25.12. The manifest in git at each of those tags still read 0.25.4, and no per-version changelog entries were recorded for them at release time. This file does not reconstruct per-version history for that gap; it records only that the tags and npm releases exist and that the manifest lagged them. The changes in those releases are in this repository's git history between the tags. From 0.25.13 on, the manifest version and this file move together.
 
 ## [0.25.4] - 2026-11-30
 

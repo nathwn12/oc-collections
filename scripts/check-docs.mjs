@@ -18,13 +18,20 @@
 // inventory of what this repo publishes - so neither list can drift into a
 // stale second registry. They fail on a version literal beside their own
 // package name (the stale pin that shipped twice) and on a relative link or
-// <img src> (npm has no repo tree to resolve one against). The one exception is
-// the house footer's canonical image: a relative image passes when it resolves
-// to a real file inside the package that the `files` manifest ships, so the
-// footer stays byte-identical without a raw.githubusercontent URL. A missing or
-// unshipped relative image still fails. The full document lives beside them in
+// <img src> (npm has no repo tree to resolve one against). The two exceptions
+// are the brand header mark and the house footer glyph: a relative image passes
+// when it resolves to a real file inside the package that `files` ships. A
+// missing or unshipped relative image still fails. The full document lives beside them in
 // docs/GUIDE.md. Prerequisites such as a Node floor are not pins and do not trip
-// the version rule.
+// the version rule. Absolute blob/main URLs into this repo are verified
+// hermetically here (the CI lychee run is offline, so blob rot would otherwise
+// stay green forever): the path must exist in-tree and any #anchor must match
+// a heading slug in the target. Each front door must also carry the brand H2
+// vocabulary (FRONT_DOOR_SECTIONS below): Why, Install, Use it, Tools,
+// Requirements, Status, Links. The five spine sections are required; Why and
+// Tools are optional. No per-package override exists. Status is one brand label
+// line, Links is last with the licence entry final, a page is at most 90 lines,
+// and a public page carries no machine-local path. Drift fails here.
 //
 // Usage:
 //   node scripts/check-docs.mjs            # in-scope docs
@@ -80,6 +87,65 @@ const SKIPS = [
   { file: "AGENTS.md", token: "docs/repo-guide", reason: "example branch name, not a path" },
   { file: "packages/oc-harness-setup/CONTRIBUTING.md", token: "docs/repo-guide-shape", reason: "example branch name, not a path" },
 ];
+// The brand npm profile's H2 vocabulary, in model order. One set for every
+// package; no per-package override exists. Why and Tools are optional; the
+// five spine sections below are required on every front door.
+const FRONT_DOOR_SECTIONS = ["Why", "Install", "Use it", "Tools", "Requirements", "Status", "Links"];
+const REQUIRED_SECTIONS = ["Install", "Use it", "Requirements", "Status", "Links"];
+const STATUS_LABELS = [
+  "**Active** — maintained, issues welcome.",
+  "**Maintenance** — works, changes only on breakage.",
+  "**Unverified** — as-is, use at your own risk.",
+  "**Experimental** — pre-release; interfaces may change.",
+];
+const LINKS_ORDER = ["issues", "releases", "docs", "upstream", "licence"];
+const PACKAGE_LINE_CEILING = 90;
+
+// Hermetic check for absolute blob/main URLs into this repo. GitHub slug rule:
+// lowercase, drop punctuation except word chars and hyphens, spaces to
+// hyphens, later duplicates suffixed -1, -2, ...
+const BLOB_RE = /^https:\/\/github\.com\/nathwn12\/oc-collections\/blob\/main\/([^#\s]+)(?:#(.+))?$/;
+const slugCache = new Map();
+function headingSlugs(absPath) {
+  if (slugCache.has(absPath)) return slugCache.get(absPath);
+  const slugs = new Set();
+  const seen = new Map();
+  let fenced = false;
+  for (const line of fs.readFileSync(absPath, "utf8").split(/\r?\n/)) {
+    if (/^\s*(```+|~~~+)/.test(line)) { fenced = !fenced; continue; }
+    if (fenced) continue;
+    const m = /^#{1,6}\s+(.*?)\s*#*\s*$/.exec(line);
+    if (!m) continue;
+    const text = m[1]
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/<[^>]+>/g, "")
+      .replace(/`/g, "")
+      .toLowerCase()
+      .replace(/[^\w\s-]/g, "")
+      .trim()
+      .replace(/\s+/g, "-");
+    const count = seen.get(text) ?? 0;
+    seen.set(text, count + 1);
+    slugs.add(count === 0 ? text : text + "-" + count);
+  }
+  slugCache.set(absPath, slugs);
+  return slugs;
+}
+function blobProblem(url) {
+  const m = BLOB_RE.exec(url);
+  if (!m) return null;
+  let rel;
+  try { rel = decodeURIComponent(m[1]); } catch { rel = m[1]; }
+  const abs = path.join(ROOT, rel);
+  if (!fs.existsSync(abs)) return "broken blob link: " + url + " (no such path in repo: " + rel + ")";
+  if (m[2] && /\.md$/i.test(rel)) {
+    let anchor = m[2];
+    try { anchor = decodeURIComponent(anchor); } catch {}
+    if (!headingSlugs(abs).has(anchor)) return "broken blob anchor: " + url + " (no heading slug #" + anchor + " in " + rel + ")";
+  }
+  return null;
+}
 
 const args = process.argv.slice(2);
 const files = [];
@@ -197,20 +263,17 @@ function filesEntryMatches(entry, relPath) {
   return new RegExp(`^${re}$`).test(relPath) || new RegExp(`^${re}/`).test(relPath);
 }
 
-// The house footer's canonical asset, package-relative. This one file is the
-// whole relative-image exception; nothing else may be carried relatively.
-const HOUSE_FOOTER_ASSET = "assets/signature-glyph.svg";
+// The brand assets a front door may carry relatively: the header mark and the
+// house footer glyph. No other relative image passes, and no relative markdown
+// link passes. npm renders the README out of the published tarball, so each
+// asset must be real and shipped by the package's `files` manifest. Returns
+// the package-relative path when the asset qualifies.
+const BRAND_ASSETS = new Set(["assets/icon.svg", "assets/signature-glyph.svg"]);
 
-// The one relative reference a front door may carry: the house footer asset.
-// npm renders the README out of the published tarball, so that relative <img src>
-// works only when the file is real and the `files` manifest ships it. Anything
-// else -- another image that happens to exist, a missing file, a file outside
-// `files`, a relative markdown link -- still fails. Returns the package-relative
-// path when the asset qualifies.
 function shippedAsset(src, dir, pkgRoot) {
   const abs = path.resolve(dir, src);
   const rel = path.relative(pkgRoot, abs).split(path.sep).join("/");
-  if (rel !== HOUSE_FOOTER_ASSET) return null;
+  if (!BRAND_ASSETS.has(rel)) return null;
   if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return null;
   let manifest;
   try {
@@ -222,12 +285,62 @@ function shippedAsset(src, dir, pkgRoot) {
   return manifest.files.some((entry) => filesEntryMatches(String(entry), rel)) ? rel : null;
 }
 
+// The brand model's section and link vocabulary, shared by every front door.
+function norm(s) {
+  return String(s).trim().toLowerCase().replace(/\s+/g, " ");
+}
+function normStatusLine(s) {
+  return String(s)
+    .replace(/\*\*:\s*/g, "** - ")
+    .replace(/\s+[-\u2013\u2014\u2212]\s+/g, " - ")
+    .replace(/[\u2013\u2014\u2212]/g, "-")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+function scanH2s(text) {
+  const lines = text.split(/\r?\n/);
+  const found = [];
+  let fence = null;
+  lines.forEach((line, idx) => {
+    if (/^\s*(```+|~~~+)/.test(line)) {
+      const marker = line.trim()[0];
+      if (!fence) fence = marker;
+      else if (marker === fence) fence = null;
+      return;
+    }
+    if (fence) return;
+    const m = /^ {0,3}##[ \t]+(.+?)[ \t]*#*[ \t]*$/.exec(line);
+    if (m) found.push({ text: m[1].trim(), line: idx + 1, body: [] });
+    else if (found.length) found[found.length - 1].body.push(line);
+  });
+  for (const sec of found) sec.body = sec.body.join("\n");
+  return found;
+}
+function linkClass(title, target) {
+  const t = `${title} ${target}`.toLowerCase();
+  if (/licen[cs]e/.test(t)) return "licence";
+  if (/upstream|forked from|original (author|project)/.test(t)) return "upstream";
+  if (/issues?|help|support|discussions/.test(t)) return "issues";
+  if (/releases?/.test(t)) return "releases";
+  if (/\.md($|[#?])/.test(target) && !/^https?:\/\//i.test(target)) return "docs";
+  return null;
+}
+function machineLocalHits(text) {
+  const hits = [];
+  if (/\b[A-Za-z]:[\\/]/.test(text)) hits.push("drive-letter path");
+  if (/\\Users\\/i.test(text) || /\/Users\/[A-Za-z0-9_.-]+\//.test(text)) hits.push("named user profile path");
+  if (/%USERPROFILE%/i.test(text)) hits.push("%USERPROFILE%");
+  if (/%APPDATA%|%LOCALAPPDATA%/i.test(text)) hits.push("machine environment variable");
+  if (/\$env:(?:localappdata|appdata|userprofile|programdata)/i.test(text)) hits.push("machine environment variable");
+  return hits;
+}
 // A version literal beside the package's own name breaks npm consumers two
 // ways: it ships a pin that goes stale on the next release, and it reads as the
 // current version after the manifest has moved. Prerequisites (`Node 22.14.0`,
 // `OpenCode 2.1.1`) name no package and pass.
 function frontDoorProblems(text, name, dir, pkgRoot) {
   const problems = [];
+  const add = (what, line = 1) => problems.push({ line, what });
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const versionRe = new RegExp(`${escaped}["'\`\\s:@]+\\d+\\.\\d+\\.\\d+`, "i");
   let fenced = false;
@@ -240,15 +353,88 @@ function frontDoorProblems(text, name, dir, pkgRoot) {
     if (fenced) continue;
     for (const m of line.matchAll(/(!?)\[[^\]]*\]\(\s*<?([^)\s>]+)/g)) {
       const target = m[2];
+      const blob = blobProblem(target);
+      if (blob) problems.push({ line: lineNo, what: blob });
       if (ABSOLUTE.test(target)) continue;
       if (m[1] === "!" && shippedAsset(target, dir, pkgRoot)) continue;
       problems.push({ line: lineNo, what: `${m[1] === "!" ? "relative image source" : "relative markdown link"}: ${target}` });
+    }
+    for (const m of line.matchAll(/<a\b[^>]*?\bhref\s*=\s*["']([^"']+)["']/gi)) {
+      const blob = blobProblem(m[1]);
+      if (blob) problems.push({ line: lineNo, what: blob });
     }
     for (const m of line.matchAll(/<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi)) {
       if (ABSOLUTE.test(m[1])) continue;
       if (shippedAsset(m[1], dir, pkgRoot)) continue;
       problems.push({ line: lineNo, what: `relative image source: ${m[1]}` });
     }
+  }
+
+  const lineCount = text === "" ? 0 : (text.endsWith("\n") ? text.split("\n").length - 1 : text.split("\n").length);
+  if (lineCount > PACKAGE_LINE_CEILING) add(`package page is ${lineCount} lines (ceiling ${PACKAGE_LINE_CEILING})`);
+  for (const h of machineLocalHits(text)) add(`machine-local content: ${h}`);
+
+  const h2s = scanH2s(text);
+  const names = h2s.map((h) => h.text);
+  const seen = new Set();
+  for (const h of h2s) {
+    const want = FRONT_DOOR_SECTIONS.find((s) => norm(s) === norm(h.text));
+    if (!want) add(`unknown front-door H2: ${h.text} (allowed: ${FRONT_DOOR_SECTIONS.join(", ")})`, h.line);
+    else if (seen.has(want)) add(`## ${want} appears twice`, h.line);
+    seen.add(want || norm(h.text));
+  }
+  for (const want of REQUIRED_SECTIONS) {
+    if (!names.some((n) => norm(n) === norm(want))) add(`missing required heading: ${want} (front-door model for ${name})`);
+  }
+  const present = names
+    .map((n) => ({ name: n, idx: FRONT_DOOR_SECTIONS.findIndex((s) => norm(s) === norm(n)) }))
+    .filter((p) => p.idx >= 0);
+  for (let i = 1; i < present.length; i++) {
+    if (present[i].idx <= present[i - 1].idx) {
+      add(`## ${present[i].name} is out of order after ## ${present[i - 1].name}`, h2s.find((h) => norm(h.text) === norm(present[i].name)).line);
+      break;
+    }
+  }
+  const first = present.length ? norm(present[0].name) : "";
+  const whyOpens = first === "why" && present[1] && norm(present[1].name) === "install";
+  if (first && first !== "install" && !whyOpens) add("## Install is not the first H2 (unless ## Why opens)", h2s[0].line);
+
+  const statusSec = h2s.filter((h) => norm(h.text) === "status").pop();
+  if (statusSec) {
+    const body = statusSec.body
+      .replace(/<!--[\s\S]*?-->/g, "")
+      .split("\n").map((l) => l.trim()).filter(Boolean);
+    if (body.length !== 1 || !STATUS_LABELS.some((l) => normStatusLine(l) === normStatusLine(body[0]))) {
+      add("## Status is not exactly one brand model label line", statusSec.line);
+    }
+  }
+
+  const lastH2 = h2s[h2s.length - 1];
+  if (lastH2 && norm(lastH2.text) !== "links") add("## Links is not the last H2", lastH2.line);
+  const si = names.findIndex((n) => norm(n) === "status");
+  const li = names.map((n) => norm(n)).lastIndexOf("links");
+  if (si >= 0 && li >= 0 && li - si !== 1) add("## Status is not immediately before ## Links", h2s[li].line);
+
+  const linksSec = h2s.filter((h) => norm(h.text) === "links").pop();
+  if (linksSec) {
+    let linkBody = linksSec.body;
+    const footerAt = linkBody.indexOf("<!-- nathwn12 house footer");
+    if (footerAt >= 0) linkBody = linkBody.slice(0, footerAt);
+    const lines = linkBody.split("\n").map((l) => l.trim()).filter(Boolean);
+    const entries = lines.map((l) => /^- \[([^\]]*)\]\(([^)]*)\)$/.exec(l));
+    lines.forEach((l, i) => {
+      if (!entries[i]) add(`## Links entry is not one link per line: ${l.slice(0, 90)}`, linksSec.line + 1 + i);
+    });
+    const ok = entries.filter(Boolean).map((m) => ({ title: m[1], target: m[2] }));
+    const kinds = ok.map((e) => linkClass(e.title, e.target)).filter(Boolean);
+    for (let i = 1; i < kinds.length; i++) {
+      if (LINKS_ORDER.indexOf(kinds[i]) < LINKS_ORDER.indexOf(kinds[i - 1])) {
+        add(`## Links order is ${LINKS_ORDER.join(" > ")}; got ${kinds.join(" > ")}`, linksSec.line);
+        break;
+      }
+    }
+    const last = ok[ok.length - 1];
+    if (!last || !/licen[cs]e/i.test(`${last.title} ${last.target}`)) add("licence is not the final ## Links entry", linksSec.line);
   }
   return problems;
 }

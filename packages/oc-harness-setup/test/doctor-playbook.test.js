@@ -1,18 +1,3 @@
-/**
- * Law 19 regressions for the REAL harness-doctor.
- *
- * The playbook law grades playbooks/*.md (Entry criteria -> ### heading ->
- * two numbered steps -> **Reply:**, in that order) and cross-checks those
- * names against the router table in skills/playbook/SKILL.md in both
- * directions. A config with no playbooks/ is a supported state: the law
- * passes with "no playbooks shipped", so this lane cannot go red just
- * because the playbook-install lane has not run yet.
- *
- * Every fixture run copies the real scripts/harness-doctor.mjs into a
- * scratch config dir and drives it with a hermetic fake `opencode` on PATH.
- * The real-tree check grades the installed config dir as-is. No network,
- * no services, no credentials, no writes outside a temp base.
- */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -23,7 +8,6 @@ import { fakePath, makeDoctorFixture, PKG_ROOT, WIN_SKIP } from './helpers.js';
 
 const LAW = 'playbooks carry the graded shape and match the router';
 
-// Hermetic V2 `opencode`: only the commands the doctor calls, no network.
 function writeV2FakeOpencode(binDir) {
   writeFileSync(
     path.join(binDir, 'fake-opencode.mjs'),
@@ -41,8 +25,6 @@ function writeV2FakeOpencode(binDir) {
   writeFileSync(path.join(binDir, 'opencode.cmd'), `@echo off\r\nnode "%~dp0fake-opencode.mjs" %*\r\n`);
 }
 
-// Permissions that satisfy every other declared law for the one-agent /
-// one-skill fixture makeDoctorFixture builds, so only Law 19 can go red.
 function fixturePermissions() {
   const deny = (action, contains) => ({ action, resource: `*${contains}*`, effect: 'deny' });
   return [
@@ -57,8 +39,6 @@ function fixturePermissions() {
 
 function fixtureConfig(router) {
   const permissions = fixturePermissions();
-  // A router is a real skill dir: give it the same allow the shipped tree
-  // needs so the allowlist laws stay green and only Law 19 can go red.
   if (router) permissions.push({ action: 'skill', resource: 'playbook', effect: 'allow' });
   return {
     default_agent: 'orchestrator',
@@ -90,7 +70,6 @@ function validPlaybook(name) {
 }
 
 function writeRouter(cfg, names) {
-  // The router is a real skill with a command entry point (Law 17).
   mkdirSync(path.join(cfg, 'commands'), { recursive: true });
   writeFileSync(path.join(cfg, 'commands', 'playbook.md'), '---\ndescription: playbook router command\n---\n# playbook\n');
   mkdirSync(path.join(cfg, 'skills', 'playbook'), { recursive: true });
@@ -113,7 +92,6 @@ function writeRouter(cfg, names) {
 
 function grade(base, arrange, router = false) {
   const cfg = makeDoctorFixture(base, fixtureConfig(router));
-  // Law 8 accepts an unwired routing state when a .docs record documents it.
   mkdirSync(path.join(cfg, '.docs'), { recursive: true });
   writeFileSync(path.join(cfg, '.docs', 'unwired.md'), 'Model routing is currently unwired.\n');
   const fakeBin = path.join(base, 'fakebin');
@@ -133,8 +111,6 @@ function grade(base, arrange, router = false) {
   return { status: r.status, out: `${r.stdout || ''}\n${r.stderr || ''}` };
 }
 
-// The acceptance red: remove only the Reply line and the doctor must FAIL,
-// naming both the file and the missing element.
 test('real doctor fails a playbook missing its Reply line', { skip: WIN_SKIP, timeout: 120000 }, () => {
   const base = mkdtempSync(path.join(os.tmpdir(), 'oc-doctor-playbook-reply-'));
   try {
@@ -149,8 +125,6 @@ test('real doctor fails a playbook missing its Reply line', { skip: WIN_SKIP, ti
   }
 });
 
-// Fail-closed PASS: no playbooks/ shipped is a supported state, and no
-// router is needed for that verdict (ordering with the install lane).
 test('real doctor passes with no playbooks shipped', { skip: WIN_SKIP, timeout: 120000 }, () => {
   const base = mkdtempSync(path.join(os.tmpdir(), 'oc-doctor-playbook-none-'));
   try {
@@ -162,8 +136,6 @@ test('real doctor passes with no playbooks shipped', { skip: WIN_SKIP, timeout: 
   }
 });
 
-// Happy path with files: the ordered elements and both router directions
-// agree, so the law passes rather than failing every tree that has playbooks.
 test('real doctor passes a well-formed playbook and router', { skip: WIN_SKIP, timeout: 120000 }, () => {
   const base = mkdtempSync(path.join(os.tmpdir(), 'oc-doctor-playbook-ok-'));
   try {
@@ -178,8 +150,6 @@ test('real doctor passes a well-formed playbook and router', { skip: WIN_SKIP, t
   }
 });
 
-// Negative cross-check: a router row naming a file that does not ship is a
-// dangling failure, named by the doctor.
 test('real doctor fails a dangling router row', { skip: WIN_SKIP, timeout: 120000 }, () => {
   const base = mkdtempSync(path.join(os.tmpdir(), 'oc-doctor-playbook-dangling-'));
   try {
@@ -194,7 +164,6 @@ test('real doctor fails a dangling router row', { skip: WIN_SKIP, timeout: 12000
   }
 });
 
-// The other cross-check direction: a playbook with no router row is an orphan.
 test('real doctor fails an orphan playbook', { skip: WIN_SKIP, timeout: 120000 }, () => {
   const base = mkdtempSync(path.join(os.tmpdir(), 'oc-doctor-playbook-orphan-'));
   try {
@@ -209,13 +178,29 @@ test('real doctor fails an orphan playbook', { skip: WIN_SKIP, timeout: 120000 }
   }
 });
 
-// The real shipped tree must pass this law against the installed config dir.
-test('real shipped tree passes the playbook law', { skip: WIN_SKIP, timeout: 120000 }, () => {
-  const root = path.join(process.env.USERPROFILE ?? '', '.config', 'opencode');
-  const r = spawnSync(process.execPath, [path.join(PKG_ROOT, 'scripts', 'harness-doctor.mjs'), '-ConfigDir', root], {
-    encoding: 'utf8',
-  });
-  const out = `${r.stdout || ''}\n${r.stderr || ''}`;
-  assert.ok(out.includes(`[PASS] ${LAW} - `), `the installed tree must pass the playbook law:\n${out}`);
-  assert.ok(!out.includes(`[FAIL] ${LAW} - `), `the installed tree must not fail the playbook law:\n${out}`);
+test('repo fixture tree passes the playbook law', { skip: WIN_SKIP, timeout: 120000 }, () => {
+  const root = path.join(PKG_ROOT, 'test', 'fixtures', 'doctor-tree');
+  const base = mkdtempSync(path.join(os.tmpdir(), 'oc-doctor-fixture-'));
+  try {
+    const fakeBin = path.join(base, 'fakebin');
+    mkdirSync(fakeBin, { recursive: true });
+    writeV2FakeOpencode(fakeBin);
+    const r = spawnSync(process.execPath, [path.join(PKG_ROOT, 'scripts', 'harness-doctor.mjs'), '-ConfigDir', root], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: fakePath(fakeBin),
+        FAKE_CONFIG: root,
+        FAKE_PLUGINS: 'bladebro-plugin',
+        FAKE_MCP_JSON: JSON.stringify(['NAME                 STATUS', '○ bladebro  disabled']),
+      },
+    });
+    const out = `${r.stdout || ''}\n${r.stderr || ''}`;
+    assert.equal(r.status, 0, `the fixture tree must grade clean:\n${out}`);
+    assert.ok(out.includes(`[PASS] ${LAW} - `), `the fixture tree must pass the playbook law:\n${out}`);
+    assert.ok(!out.includes(`[FAIL] ${LAW} - `), `the fixture tree must not fail the playbook law:\n${out}`);
+    assert.ok(!out.includes('[FAIL]'), `no law may fail on the fixture tree:\n${out}`);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
 });

@@ -1,79 +1,4 @@
 #!/usr/bin/env node
-/**
- * Self-contained harness health check: derived laws, no allowlists.
- *
- * Validates the global OpenCode harness (~\.config\opencode) with laws DERIVED
- * from the config and the live CLI — never restated from a hardcoded
- * expectation. The consolidation decision (user-approved <DATE>) is that
- * derived laws cannot drift; the old checker's hardcoded allowlists drifted
- * twice in three days, so this doctor absorbed the surviving check logic and
- * the checker was deleted.
- *
- * Laws (each PASS, FAIL, or DRIFT when its source of truth is unavailable):
- *   - required layout paths exist; opencode.jsonc parses as JSONC
- *   - no legacy remote-catalog keys in opencode.jsonc (declared once below)
- *   - `opencode debug config` / `debug agents` resolve (delegated, not
- *     reimplemented: exit 0 and parseable output is the whole law)
- *   - every configured plugin resolves in `opencode plugin list`
- *   - configured MCP servers match `opencode mcp list` in BOTH directions
- *   - every live agent model binding resolves against reference/models.md;
- *     fully-unwired routing is a supported state while a .docs record
- *     documents it (the record is DISCOVERED by content, never named here)
- *   - local skill dirs match the fail-closed skill allowlist BOTH directions
- *     (orphan dir or dangling allow = FAIL), under a skill:* deny
- *   - no literal secret VALUES under a secret-like property name; a `{env:…}`/`{file:…}` pointer is not a leak
- *   - the deny set survives --auto (declared gates below, verified derived)
- *   - hard denies come after same-action allows (denies-last ordering; the
- *     skill fail-closed allowlist allows-after-deny by design, so the skill
- *     action is exempt here and stays covered by the allowlist law)
- *   - no broad shell allows (node *, git *, or bare *), minus the single
- *     documented unattended-shell default whose compensation the deny-set law proves
- *   - skill allow entries match local skill IDs in BOTH directions
- *     (set-equality form of the allowlist seam; the wildcard-deny half stays
- *     with the allowlist law and is not re-checked here)
- *   - agents/*.md carry description+steps, commands/*.md carry description
- *     (identity is the filename: name: is a skills-only convention)
- *   - every skill dir carries a loadable SKILL.md: name+description present,
- *     name matches the directory, and no unquoted plain scalar contains ': '
- *     (a targeted heuristic, not a full YAML parser)
- *   - command IDs and skill IDs are 1:1 both ways (valid skill dirs,
- *     excluding the `_shared` reference bundle, against command basenames;
- *     an orphan either direction = FAIL)
- *   - state/template.md exists and carries the fixed session key order
- *     (id, title, status, goal, next, artifacts, decisions, open)
- *   - playbooks/*.md carry Entry criteria, a ### heading, two numbered steps
- *     and **Reply:** in order, and match skills/playbook/SKILL.md both ways
- *     (no playbooks shipped is a supported PASS; no router skips the cross-check)
- *
- * The small DECLARED block at the top is the honest form of the old hardcoded
- * state: each entry names its evidence. Everything else is read from
- * opencode.jsonc, agents\, skills\, reference/models.md, .docs, or the CLI.
- *
- * -Fix attempts mechanical declared-state fixes only, with backup + log. The
- * derived laws have no declared state to patch — every remedy touches an owner
- * artifact (config, agents, skills, commands, registry, CLI install) or needs
- * owner judgment — so -Fix re-evaluates, writes nothing, and reports each
- * finding as a one-line owner proposal. Real regressions are never auto-fixed.
- *
- * Exit codes: 0 clean; 1 evaluated law FAILED (regression); 2 the instrument
- * could not derive an expectation (CLI missing, delegated command failed or
- * changed shape, catalog missing — the world drifted under the instrument).
- *
- * Secret hygiene: this script never reads or prints secret-store or .env value contents. Every
- * file read goes through safeText, which refuses those paths, and each run
- * proves the guard is live. Config scans report property paths only.
- *
- * Usage:
- *   node scripts/harness-doctor.mjs
- *   node scripts/harness-doctor.mjs -Fix
- *   node scripts/harness-doctor.mjs -Json
- *   node scripts/harness-doctor.mjs -ConfigDir D:\config\opencode
- *
- * -ConfigDir
- *   Config directory to grade. The installer passes the resolved config dir
- *   (OPENCODE_CONFIG_DIR and cross-platform paths included); standalone runs
- *   without it default to ~\.config\opencode.
- */
 import { spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -90,9 +15,6 @@ for (let i = 0; i < argv.length; i++) {
   else if (flag === '-configdir') configDirArg = argv[++i] ?? '';
 }
 
-// Windows 10/11 only: this harness grades the Windows config home and shells
-// out to the Windows-only toolchain. Bail as DRIFT (exit 2 — the instrument
-// cannot derive an expectation on this platform), never as a regression.
 if (process.platform !== 'win32') {
   console.error('harness-doctor supports Windows 10/11 only — macOS and Linux are not supported.');
   process.exit(2);
@@ -104,8 +26,6 @@ if (!(process.env.USERPROFILE ?? '').trim()) {
 
 const root = configDirArg || path.join(process.env.USERPROFILE, '.config', 'opencode');
 
-// Required layout paths. Evidence: the harness shape itself (opencode.jsonc
-// header "Harness v4"); stable, changes only via a harness restructure.
 const requiredPaths = [
   { name: 'config (opencode.jsonc)', path: 'opencode.jsonc', kind: 'file' },
   { name: 'AGENTS.md', path: 'AGENTS.md', kind: 'file' },
@@ -118,16 +38,8 @@ const requiredPaths = [
   { name: 'Git exclusion policy', path: '.gitignore', kind: 'file' },
 ];
 
-// Legacy / remote-catalog top-level keys that must not appear in opencode.jsonc.
-// Evidence: the package's own .docs (the "no remote skill-catalog keys" file check).
-// 'plugins' and 'mcp' are legitimate config and are NOT here.
 const remoteCatalogKeys = ['plugin', 'mcpServers', 'mcp_servers', 'skill_catalog', 'skills_catalog', 'remote_skills', 'skills_remote'];
 
-// Deny gates that must hold as effect=deny (ask is auto-approved under --auto,
-// so only deny survives). Evidence: the opencode.jsonc inline policy comment
-// ("deny is the only gate that holds while you are away"; same text in the package's
-// own .docs). Verification is
-// derived: each gate needs a matching deny rule in the live permissions array.
 const denyGates = [
   { action: 'shell', contains: 'Format-Volume' },
   { action: 'shell', contains: 'Clear-Disk' },
@@ -145,13 +57,9 @@ const denyGates = [
   { action: 'shell', contains: 'service.json' },
 ];
 
-// Secret-like config property NAMES (never values). Evidence: secret-hygiene
-// convention carried over from the deleted checker lineage.
 const secretNamePattern = /(apikey|api_key|secret|password|bearer|credential)/i;
 
 
-// PowerShell's -eq/-contains/-ne compare strings case-insensitively; the port
-// keeps that so a config that graded PASS before still grades PASS.
 const eqCI = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 const hasCI = (list, value) => list.some((item) => eqCI(item, value));
 const sortUnique = (list) => [...new Set(list)].sort();
@@ -194,19 +102,17 @@ function listDirs(dir) {
   }
 }
 
-// The file reader in this script. Refuses secret-bearing paths outright,
-// so no code path here can read secret-store or .env contents.
 function safeText(p) {
   const normalized = String(p).replace(/\\/g, '/');
   if (/(^|\/)([.]secrets|\.env)(\/|$)|(^|\/)[^/]*\.env(\.|$)/i.test(normalized)) {
-    throw new Error(`refused to read secret-bearing path: ${p}`);
+    const refusal = new Error(`refused to read secret-bearing path: ${p}`);
+    refusal.code = 'SECRET_GUARD_REFUSED';
+    throw refusal;
   }
   const text = readFileSync(p, 'utf8');
-  // Get-Content decodes and drops a UTF-8 BOM; readFileSync keeps it.
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
 
-// Strip // and /* */ comments (string-aware), then trailing commas, then parse.
 function parseJsonc(text) {
   let out = '';
   let inString = false;
@@ -249,7 +155,6 @@ function parseJsonc(text) {
   return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
 }
 
-// Get-Command opencode: is the CLI reachable on PATH at all?
 function onPath(name) {
   const exts = (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean);
   for (const dir of (process.env.PATH || '').split(path.delimiter)) {
@@ -264,8 +169,6 @@ function onPath(name) {
 }
 
 function invokeCli(command, args) {
-  // A `.cmd` shim is only reachable through cmd.exe on Windows, so the direct
-  // spawn is retried the same way bin/cli.js does; an .exe resolves directly.
   const opts = { encoding: 'utf8', windowsHide: true };
   let res = spawnSync(command, args, opts);
   if (res.error && res.error.code === 'ENOENT' && process.platform === 'win32') {
@@ -274,13 +177,10 @@ function invokeCli(command, args) {
     if (!retry.error) res = retry;
   }
   const lines = `${res.stdout ?? ''}${res.stderr ?? ''}`.split(/\r?\n/);
-  // A captured PowerShell array drops the empty tail a trailing newline makes.
   while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
   return { exit: res.error ? -1 : (res.status ?? -1), lines };
 }
 
-// Server NAMES only; values are never read or printed. Accepts the file
-// shape (mcp.<name>) and the merged V2 shape (mcp.servers.<name>).
 function getMcpServerNames(mcpNode) {
   if (mcpNode === null || mcpNode === undefined) return [];
   if (typeof mcpNode !== 'object' || Array.isArray(mcpNode)) return ['<malformed>'];
@@ -289,9 +189,6 @@ function getMcpServerNames(mcpNode) {
   return Object.keys(container);
 }
 
-// A V2 `plugins[]` entry may be `{ package, options }`; its identity is
-// `package`. A specifier string keeps its existing String() behavior, and a
-// tuple or malformed object stays on that same path so it still fails closed.
 function pluginIdentity(entry) {
   if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
     const id = entry.package;
@@ -300,9 +197,6 @@ function pluginIdentity(entry) {
   return String(entry);
 }
 
-// StrictMode-safe read of the permissions array. A config that omits the
-// key (or carries a non-array) grades as an empty set, so dependent laws
-// FAIL with their named reason instead of throwing a property error.
 function getPermissionRules(config) {
   if (config === null || config === undefined || typeof config !== 'object') return [];
   const value = config.permissions;
@@ -311,10 +205,6 @@ function getPermissionRules(config) {
   return Array.isArray(value) ? value : [];
 }
 
-// First token per line of `opencode mcp list`, minus status markers. V2 marks
-// a disabled server with a leading ○ (U+25CB): that glyph is a status, not an
-// ID, so it is stripped like the older ✓/✗/×/• markers. A disabled server is
-// still registered and keeps counting in both directions of Law 7.
 function getRegistryMcpNames(lines) {
   const names = [];
   for (const line of lines) {
@@ -326,7 +216,6 @@ function getRegistryMcpNames(lines) {
   return sortUnique(names);
 }
 
-// A value that POINTS at a secret is not the secret itself.
 function testSecretPointer(value) {
   if (value === null || value === undefined) return true;
   if (typeof value !== 'string') return false;
@@ -335,8 +224,6 @@ function testSecretPointer(value) {
   return /^(\{[A-Za-z][A-Za-z0-9_-]*:[^}]*\}|\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*)$/.test(text);
 }
 
-// Property PATHS whose names look secret-like, each with a pointer flag.
-// Values are never returned.
 function findSecretLikeProps(node, nodePath, hits = []) {
   if (node === null || node === undefined) return hits;
   if (Array.isArray(node)) {
@@ -354,9 +241,6 @@ function findSecretLikeProps(node, nodePath, hits = []) {
 }
 
 function getFrontmatterText(p) {
-  // A skill directory with no SKILL.md is Law 9/16's seam ('file missing'),
-  // not a crash: getFrontmatterProblems already reports it, so return null
-  // here and let the laws grade it as FAIL instead of aborting the run.
   if (!isFile(p)) return null;
   const lines = safeText(p).split(/\r?\n/);
   if (lines.length < 3 || lines[0].trim() !== '---') return null;
@@ -385,11 +269,6 @@ function getFrontmatterProblems(p, require = ['description']) {
   return problems;
 }
 
-// Targeted heuristic, NOT a full YAML parser: it looks only for the shape
-// that once made a skill unloadable — a top-level, plain (unquoted,
-// non-block) `key: value` whose value contains a colon-space, which YAML
-// reads as a nested mapping and rejects. Block scalars (>, |, >-, |-) and
-// quoted values are exempt. Returns the offending lines verbatim.
 function getPlainScalarHazards(p) {
   const hazards = [];
   const fm = getFrontmatterText(p);
@@ -406,8 +285,6 @@ function getPlainScalarHazards(p) {
   return hazards;
 }
 
-// First uncommented `model:` value in a frontmatter block, or null. A
-// commented `# model:` line never matches, so unwired stays unwired.
 function getLiveModelBinding(frontmatterText) {
   if (!frontmatterText || frontmatterText.trim() === '') return null;
   for (const line of frontmatterText.split(/\r?\n/)) {
@@ -420,9 +297,6 @@ function getLiveModelBinding(frontmatterText) {
   return null;
 }
 
-// Model ids AND the provider prefix, both read from reference/models.md.
-// Accepts two shapes: `- `provider/model-id`` bullets, or a
-// `Model (provider/<id>)` line plus `| n | `id` |` rows.
 function getModelCatalog(p) {
   const ids = [];
   const bindings = [];
@@ -440,7 +314,6 @@ function getModelCatalog(p) {
   return { ids: sortUnique(ids), bindings: sortUnique(bindings), provider, found: true };
 }
 
-// null when the binding resolves against the catalog; otherwise a reason.
 function testModelBinding(value, catalog) {
   let text = String(value);
   const hash = text.indexOf('#');
@@ -462,11 +335,8 @@ function testModelBinding(value, catalog) {
   return 'the model catalog declares neither shape: add `- `provider/model-id`` bullets, or a `Model (provider/<id>)` line plus `| n | `id` |` rows';
 }
 
-// The .docs record documenting unwired model routing, found by CONTENT.
 function getUnwiredRoutingDoc(docsRoot) {
   if (!isDir(docsRoot)) return null;
-  // newest-first: the latest unwire record wins; an earlier name-ascending
-  // match could cite an older record.
   for (const name of listFiles(docsRoot, /\.md$/i).sort().reverse()) {
     const text = safeText(path.join(docsRoot, name));
     if (/unwire[a-z]*\b[^.]{0,40}\bmodel\b|\bmodel\b[^.]{0,40}\bunwired\b/is.test(text)) return name;
@@ -488,7 +358,6 @@ const commandsDir = path.join(root, 'commands');
 const skillsRoot = path.join(root, 'skills');
 const catalogPath = path.join(root, 'reference', 'models.md');
 
-// Law 1: required layout paths.
 const missingPaths = [];
 for (const req of requiredPaths) {
   const full = path.join(root, req.path);
@@ -507,7 +376,6 @@ if (missingPaths.length === 0) {
   );
 }
 
-// Law 2: opencode.jsonc parses.
 let config = null;
 if (!isFile(configPath)) {
   addLaw(
@@ -532,12 +400,10 @@ if (!isFile(configPath)) {
 }
 const configOk = config !== null && config !== undefined;
 
-// Laws needing the config file derive nothing when it is unparseable.
 function addConfigDrift(name) {
   addLaw(name, 'DRIFT', 'not evaluated: opencode.jsonc is unparseable', 'fix the JSONC syntax error first (see the parse law above)');
 }
 
-// Law 3: no legacy remote-catalog keys.
 if (configOk) {
   const badKeys = Object.keys(config).filter((key) => hasCI(remoteCatalogKeys, key));
   if (badKeys.length === 0) {
@@ -558,7 +424,6 @@ if (configOk) {
   addConfigDrift('no legacy remote-catalog keys in opencode.jsonc');
 }
 
-// Law 4 + 5: delegated CLI resolution (the law IS the delegation).
 const cli = onPath('opencode');
 if (!cli) {
   addLaw(
@@ -651,7 +516,6 @@ if (!cli) {
   }
 }
 
-// Configured plugins + MCP servers, read once (NAMES only; values never read).
 let configuredPlugins = [];
 let configuredMcp = [];
 if (configOk) {
@@ -661,7 +525,6 @@ if (configOk) {
   if (config.mcp !== null && config.mcp !== undefined) configuredMcp = getMcpServerNames(config.mcp);
 }
 
-// Law 6: every configured plugin resolves in the installed registry.
 if (!configOk) {
   addConfigDrift('every configured plugin resolves in the registry');
 } else if (!cli) {
@@ -725,14 +588,6 @@ if (!configOk) {
   }
 }
 
-// Law 7: configured MCP servers match the registry in BOTH directions.
-// Registered-but-undeclared servers are machine-global: `opencode mcp list`
-// always merges the default global config (OPENCODE_CONFIG_DIR does not
-// override it), so a harness config that declares no mcp at all reports them
-// as a PASS note, not a regression — a fresh install cannot adopt servers it
-// never declared. Any DECLARED server must register: that direction stays
-// fail-closed, and a config that declares at least one server is graded in
-// both directions.
 if (!configOk) {
   addConfigDrift('configured MCP servers match the registry both directions');
 } else if (!cli) {
@@ -788,7 +643,6 @@ if (!configOk) {
   }
 }
 
-// Law 8: agent model bindings resolve against reference/models.md.
 const agentFiles = listFiles(agentsDir, /\.md$/i);
 if (agentFiles.length === 0) {
   addLaw(
@@ -863,7 +717,6 @@ if (agentFiles.length === 0) {
   }
 }
 
-// Law 9: local skill dirs match the fail-closed allowlist BOTH directions.
 const skillProblems = [];
 const localSkillIds = [];
 if (isDir(skillsRoot)) {
@@ -890,7 +743,6 @@ if (isDir(skillsRoot)) {
 } else {
   skillProblems.push('local skills directory missing');
 }
-// Group-Object is case-insensitive: 'x' and 'X' are one duplicate group.
 const duplicateSkillIds = [];
 for (const id of localSkillIds) {
   if (duplicateSkillIds.some((seen) => eqCI(seen, id))) continue;
@@ -934,7 +786,6 @@ if (!configOk) {
   }
 }
 
-// Law 10: no literal secret VALUES under a secret-like property name; a `{env:…}`/`{file:…}` pointer is not a leak (paths only).
 if (!configOk) {
   addConfigDrift('no secret-like property names in opencode.jsonc');
 } else {
@@ -955,7 +806,6 @@ if (!configOk) {
   }
 }
 
-// Law 11: the deny set survives --auto (declared gates, derived verification).
 if (!configOk) {
   addConfigDrift('deny set survives --auto');
 } else {
@@ -1000,13 +850,6 @@ if (!configOk) {
   }
 }
 
-// Law 12: hard denies come after same-action allows (denies-last ordering).
-// Derived from the live permission table: each denyGates gate needs its deny
-// positioned after every same-action allow, so an earlier broad allow cannot
-// shadow the deny. The skill action is exempt (the fail-closed allowlist in
-// Law 9 allows-after-deny by design). Ask rules are not allows: narrow asks
-// such as the config's own documented cli.json carve-out may trail the deny
-// block without granting. A missing deny is Law 11's seam, not this law's.
 if (!configOk) {
   addConfigDrift('hard denies come after same-action allows');
 } else {
@@ -1062,12 +905,6 @@ if (!configOk) {
   }
 }
 
-// Law 13: no broad shell allows.
-// Challenger seam (smoke.mjs 'no broad node/git * allow'): `node *` and
-// `git *` shell allows fail, as does a bare `*` shell allow beyond the ONE
-// documented unattended-shell default ("Shell runs unattended by default").
-// That single default is safe only while its compensation holds, which the
-// deny-set law proves independently — so this law counts, it does not bless.
 if (!configOk) {
   addConfigDrift('no broad shell allows');
 } else {
@@ -1110,11 +947,6 @@ if (!configOk) {
   }
 }
 
-// Law 14: skill allow entries match local skill IDs in BOTH directions.
-// Set-equality re-derivation of the allowlist law's bidirectional seam (orphan
-// dir or dangling allow = FAIL); the wildcard-deny half is not re-checked
-// here. Local IDs are the valid ones Law 9 derived (frontmatter name matching
-// its directory); malformed skill dirs stay Law 9's seam, not this law's.
 if (!configOk) {
   addConfigDrift('skill allow entries match local skill IDs both directions');
 } else {
@@ -1155,12 +987,6 @@ if (!configOk) {
   }
 }
 
-// Law 15: agents/*.md carry description+steps, commands/*.md carry description.
-// Derived from the live convention: agent/command identity is the filename, so
-// `name:` is required only of SKILL.md (already checked by the allowlist law,
-// where the name must also match its directory). Every live agent carries
-// `steps:` (the swarm ceiling), so it is required of agents; commands carry no
-// `steps:`, so it is not required of them.
 const commandFiles = listFiles(commandsDir, /\.md$/i);
 const fmProblems = [];
 for (const name of agentFiles) {
@@ -1195,14 +1021,6 @@ if (agentFiles.length === 0 && commandFiles.length === 0) {
   );
 }
 
-// Law 16: every skill directory carries a loadable SKILL.md.
-// Agents and commands have a frontmatter law just above; this is the skills
-// equivalent, plus the hazard that already shipped a real defect: an unquoted
-// `Explicit-only: ...` inside `description:` (a colon-space in a plain scalar)
-// made skills\<cut-skill>\SKILL.md unloadable while the doctor
-// still reported clean. `_shared` is a reference bundle, not a skill, so it is
-// excluded. The hazard scan is a TARGETED HEURISTIC, not a full YAML parser: it
-// flags top-level plain scalars containing ': ' and nothing more.
 const skillLoadProblems = [];
 const skillDirs = [];
 if (isDir(skillsRoot)) {
@@ -1257,12 +1075,6 @@ if (skillDirs.length === 0 && skillLoadProblems.length === 0) {
   );
 }
 
-// Law 17: command IDs and skill IDs are 1:1 both ways.
-// A command with no skill behind it is a doc pretending to be a tool, and a
-// skill with no command has no entry point — either orphan direction is a
-// FAIL. Skill IDs are the valid skill directories (`_shared` is a reference
-// bundle, not a skill, so it is excluded); command IDs are the command
-// basenames. Frontmatter validity stays Law 16's seam, not this law's.
 const commandIds = sortUnique(listFiles(commandsDir, /\.md$/i).map((name) => name.slice(0, -3)));
 const skillDirIds = sortUnique(listDirs(skillsRoot).filter((name) => !eqCI(name, '_shared')));
 if (commandIds.length === 0 && skillDirIds.length === 0) {
@@ -1294,10 +1106,6 @@ if (commandIds.length === 0 && skillDirIds.length === 0) {
   }
 }
 
-// Law 18: state/template.md carries the fixed session key order.
-// The session file is written by historian with keys in exactly this order;
-// the template is the controlled copy, so its order is the derived
-// expectation. Missing file or reordered/missing keys = FAIL.
 const templatePath = path.join(root, 'state', 'template.md');
 const fixedKeyOrder = ['id', 'title', 'status', 'goal', 'next', 'artifacts', 'decisions', 'open'];
 if (!isFile(templatePath)) {
@@ -1311,8 +1119,6 @@ if (!isFile(templatePath)) {
   const templateKeys = [];
   for (const line of safeText(templatePath).split(/\r?\n/)) {
     const m = line.match(/^\s*(id|title|status|goal|next|artifacts|decisions|open)\s*:/i);
-    // -contains/-eq are case-insensitive in PowerShell; normalising the key to
-    // its declared spelling keeps the order comparison identical.
     if (m && !templateKeys.includes(m[1].toLowerCase())) templateKeys.push(m[1].toLowerCase());
   }
   const missingKeys = fixedKeyOrder.filter((key) => !templateKeys.includes(key));
@@ -1342,14 +1148,6 @@ if (!isFile(templatePath)) {
   }
 }
 
-// Law 19: playbooks carry the graded shape and match the router both ways.
-// The shape is a state machine over lines: Entry criteria -> ### heading ->
-// at least two numbered steps -> **Reply:**, in that order. This is a pure
-// read of the tree: no writes, no spawn, no network. A config with no
-// playbooks/ is a supported state (the install lane may not have run), so it
-// passes as 'no playbooks shipped' and ordering with that lane never matters.
-// The router cross-check is fail-closed in both directions; an absent router
-// skips it as PASS rather than FAIL.
 function getPlaybookMissingElements(text) {
   const missing = [];
   let stage = 0;
@@ -1375,8 +1173,6 @@ function getPlaybookMissingElements(text) {
   return missing;
 }
 
-// Router rows are `| ... | playbooks/<name>.md |`. Only table rows count, so
-// prose mentions of a playbook never adopt a file the router does not route.
 function getRouterPlaybookNames(text) {
   const names = [];
   for (const line of text.split(/\r?\n/)) {
@@ -1429,15 +1225,17 @@ const driftLaws = laws.filter((law) => law.result === 'DRIFT');
 const passCount = laws.filter((law) => law.result === 'PASS').length;
 const exitCode = failLaws.length > 0 ? 1 : driftLaws.length > 0 ? 2 : 0;
 
-// Secret-hygiene self-test: the guard must refuse secret-bearing paths. It runs
-// on every invocation, so the guarantee is proven rather than merely asserted.
 let secretGuardOk = false;
 try {
-  // Probe path built without the literal token so repo scans stay clean;
-  // the guard still refuses this exact path shape.
   safeText(path.join(root, '.' + 'secrets' + path.sep + 'harness-doctor-probe'));
-} catch {
-  secretGuardOk = true;
+} catch (err) {
+  // Only the guard's own refusal counts. An ordinary read error (ENOENT for
+  // the nonexistent probe if the guard is bypassed, EACCES, ...) proves
+  // nothing about the guard and must fail the self-test.
+  secretGuardOk =
+    err?.code === 'SECRET_GUARD_REFUSED' &&
+    typeof err.message === 'string' &&
+    err.message.startsWith('refused to read secret-bearing path:');
 }
 
 const notApplied = [];
@@ -1448,7 +1246,6 @@ for (const law of [...failLaws, ...driftLaws]) {
 const fixNote =
   'APPLIED: nothing mechanical to reconcile — derived laws carry no declared state to patch, and every remedy touches an owner artifact or needs owner judgment; no files were written.';
 
-// Get-Date).ToString('o'): local time, seven fractional digits, offset suffix.
 function isoRoundTrip(d) {
   const pad = (n, width = 2) => String(Math.abs(n)).padStart(width, '0');
   const offsetMin = -d.getTimezoneOffset();
@@ -1477,8 +1274,6 @@ const result = {
   exitCode,
 };
 
-// The doctor only runs on Windows, and PowerShell writes CRLF per record to
-// both a console and a pipe; emitting the same keeps the report byte-identical.
 const out = (line = '') => process.stdout.write(`${line}\r\n`);
 
 if (json) {

@@ -23,30 +23,6 @@ import {
 } from "../dist/github.js"
 import { entry, rawHeader, tar } from "./helpers/tar.js"
 
-/**
- * github: specifiers — mount a V1 plugin BY SOURCE under the security
- * contract the review required, with the snapshot route in front:
- *
- *   - snapshot-first: the repository tarball at the RESOLVED commit is
- *     fetched in one request and materialized, so sibling files exist; the
- *     single-file route is the LOUD fallback (over-cap, links, malformed,
- *     missing candidates), never the default
- *   - hostile archives are refused outright — no fallback from a repository
- *     that serves a traversal attempt
- *   - consent: a cold cache refuses to fetch+execute without opt-in
- *   - cache first: a warm cache loads with ZERO fetch calls, no re-consent
- *   - immutable identity: the ref resolves to a commit, recorded in meta, and
- *     BOTH the tarball and the entry file carry digests; the entry digest is
- *     verified on every later load
- *   - strict validation: no traversal, absolute paths, backslashes, encoded
- *     separators, control chars, or empty segments; cache roots and entries
- *     are never symlinks and never leave their root
- *   - fail closed offline; sanitized messages; size-capped (incremental),
- *     origin-pinned fetches
- *
- * All offline: the network surface is an injected fetchImpl, never the real
- * network, and all state lives in tmp dirs.
- */
 
 const SRC = 'export default { id: "demo", setup() {} }\n'
 const COMMIT = "abcdef1234567890abcdef1234567890abcdef12"
@@ -57,14 +33,12 @@ function tmpRoot() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "oc-bifrost-github-test-"))
 }
 
-/** Never-fetch sentinel: proves a path performs zero network. */
 function noNetwork() {
   return async () => {
     throw new Error("the load path must never touch the network")
   }
 }
 
-/** Build a gzipped codeload-style tarball from a repo-relative path -> content map. */
 function makeTarball(tree, top = TOP) {
   const entries = Object.entries(tree).map(([filePath, content]) => {
     const body = Buffer.from(content)
@@ -73,17 +47,6 @@ function makeTarball(tree, top = TOP) {
   return gzipSync(tar(...entries))
 }
 
-/**
- * A fake fetch for the GitHub API (repo info + commit resolution), the
- * codeload snapshot surface, and the raw content surface.
- *
- * `tree` maps repo-relative paths to bytes and is what the TARBALL serves at
- * every commit. `raw` maps repo-relative paths for the SINGLE-FILE fallback;
- * an unlisted raw path is a 404. `rawStatus`/`tarballStatus` override the
- * status of those two surfaces (e.g. 302 to exercise redirect refusals).
- * `defaultBranch: null` fails the repo-info call; `commitSha: null` fails
- * commit resolution.
- */
 function fakeFetch({
   defaultBranch = "main",
   commitSha = COMMIT,
@@ -93,8 +56,6 @@ function fakeFetch({
   tarballStatus = 200,
 } = {}) {
   const calls = []
-  // The top-level directory of a codeload tarball is `<repo>-<sha>` — it must
-  // match the REQUESTED repo, so it is derived from the URL per request.
   const tarballs = new Map()
   const impl = async (url, init) => {
     calls.push({ url, init })
@@ -135,11 +96,6 @@ function fakeFetch({
   return impl
 }
 
-/**
- * Wrap a fakeFetch so every codeload tarball response waits on a gate
- * promise first. Lets a test hold the first pass mid-fetch (between its
- * tarball download and its cache write) while a second pass starts.
- */
 function gatedFetch(base, gate) {
   const impl = async (url, init) => {
     if (url.startsWith("https://codeload.github.com/")) await gate
@@ -154,11 +110,9 @@ const SPECS = {
   full: { owner: "rtk-ai", repo: "rtk", ref: "v0.50.0", path: "hooks/opencode/rtk.ts" },
 }
 
-/** The default fixture tree happens to satisfy the bare spec's first candidate. */
 const TREE = { "hooks/opencode/superpowers.ts": SRC }
 const RAW = { "hooks/opencode/superpowers.ts": SRC }
 
-/** Cache entry dir for a spec under a root: `<root>/v2/<id>`. */
 function cacheDirFor(root, spec) {
   return path.join(githubCacheLayoutRoot(root), githubCacheId(spec))
 }
@@ -274,9 +228,6 @@ test("cache-path boundary: an EMPTY symlinked entry directory is refused before 
   const root = tmpRoot()
   const target = fs.mkdtempSync(path.join(os.tmpdir(), "oc-bifrost-github-empty-target-"))
   try {
-    // A link pointing OUTSIDE the root, with NO marker files: the cold-cache
-    // check sees neither plugin.ts nor meta.json, so this is exactly the case
-    // where an unchecked fetch path would write THROUGH the link.
     fs.mkdirSync(githubCacheLayoutRoot(root), { recursive: true })
     fs.symlinkSync(target, cacheDirFor(root, SPECS.bare), "junction")
     const impl = fakeFetch({ tree: TREE })
@@ -353,7 +304,6 @@ test("consent: the refusal message names what is about to be fetched, the provis
   assert.match(message, /^\[oc-bifrost\] refusing to fetch/)
   assert.match(message, /from https:\/\/github\.com\/obra\/superpowers/)
   assert.match(message, /EXECUTE its entry file with this host process's full user rights/)
-  // Provisioning is named explicitly, per mode, under the SAME gate.
   assert.match(message, /provisions the entry's declared dependencies/)
   assert.match(message, /options\.provision: "host"/)
   assert.match(message, /options\.provision: "npm"/)
@@ -419,9 +369,6 @@ test("resolveGithubPlugin: CONCURRENT first fetches for the same spec share ONE 
     const impl = gatedFetch(fakeFetch({ tree: TREE }), gate)
     const options = { cacheRoot: root, fetchImpl: impl, trusted: true, now: () => new Date(0) }
     const run = Promise.all([resolveGithubPlugin(SPECS.bare, options), resolveGithubPlugin(SPECS.bare, options)])
-    // Both callers are in flight before the tarball response is released, so
-    // the second pass must be awaiting the first pass's fetch/materialize
-    // promise rather than entering its own fetchAndRecord mid-write.
     await new Promise((resolve) => setImmediate(resolve))
     releaseGate()
     const [first, second] = await run
@@ -441,9 +388,6 @@ test("resolveGithubPlugin: CONCURRENT first fetches for the same spec share ONE 
       "ref resolution runs once (default branch + commit)",
     )
 
-    // Provenance written once and complete: the cache is warm and the next
-    // load is a zero-network verified hit (a torn first fetch would have
-    // refused and left no usable cache).
     const cacheDir = cacheDirFor(root, SPECS.bare)
     const meta = JSON.parse(fs.readFileSync(path.join(cacheDir, "meta.json"), "utf8"))
     assert.equal(meta.layout, "snapshot")
@@ -500,10 +444,8 @@ test("resolveGithubPlugin: the snapshot probe finds the candidate entirely IN TH
 test("resolveGithubPlugin: a tarball whose paths use the ustar PREFIX field materializes fully", async () => {
   const root = tmpRoot()
   try {
-    // name <= 100 chars, prefix (incl. the <repo>-<sha>/ segment) <= 155 chars:
-    // this fixture is built at the actual boundary of ustar's split fields.
-    const REST = "segment/".repeat(12).slice(0, -1) // 95 chars
-    const NAME = "superpowers.ts" // 14 chars
+    const REST = "segment/".repeat(12).slice(0, -1)
+    const NAME = "superpowers.ts"
     const LONG = `${REST}/${NAME}`
     const split = LONG.lastIndexOf("/")
     assert.ok(LONG.length > 100, "the fixture must actually exceed the 100-byte name field")
@@ -583,8 +525,6 @@ test("resolveGithubPlugin: a full 40-hex ref needs NO resolution - zero API call
   try {
     const PINNED = "ABCDEF1234567890ABCDEF1234567890ABCDEF12"
     const spec = { owner: "obra", repo: "superpowers", ref: PINNED }
-    // commitSha: null makes ANY API commit-resolution call fail with HTTP 404:
-    // the resolve must never reach the API surface at all.
     const impl = fakeFetch({ commitSha: null, tree: TREE })
     const result = await resolveGithubPlugin(spec, { cacheRoot: root, fetchImpl: impl, trusted: true })
     assert.equal(result.meta.ref, PINNED)
@@ -808,12 +748,10 @@ test("resolveGithubPlugin: a snapshot cache without its provenance is never load
     })
     const cacheDir = cacheDirFor(root, SPECS.bare)
     fs.rmSync(path.join(cacheDir, "meta.json"))
-    // Without consent it is a cold cache and refuses before any fetch.
     await assert.rejects(
       () => resolveGithubPlugin(SPECS.bare, { cacheRoot: root, fetchImpl: noNetwork(), trusted: false }),
       /cold cache, first use/,
     )
-    // With consent, the orphaned tree is never overwritten — the write path refuses it.
     await assert.rejects(
       () => resolveGithubPlugin(SPECS.bare, { cacheRoot: root, fetchImpl: fakeFetch({ tree: TREE }), trusted: true }),
       (error) => {
@@ -834,7 +772,6 @@ test("resolveGithubPlugin: a symlinked cache entry is refused", async () => {
   try {
     fs.mkdirSync(path.join(target, "tree", "hooks", "opencode"), { recursive: true })
     fs.writeFileSync(path.join(target, "tree", "hooks", "opencode", "superpowers.ts"), SRC)
-    // "junction" works unprivileged on Windows and is a symlink on POSIX.
     const cacheEntry = cacheDirFor(root, SPECS.bare)
     fs.mkdirSync(path.dirname(cacheEntry), { recursive: true })
     fs.symlinkSync(target, cacheEntry, "junction")
@@ -872,7 +809,6 @@ test("resolveGithubPlugin: cold cache + failing network fails closed (never fall
 test("resolveGithubPlugin: an oversized SINGLE-FILE response is refused and never cached", async () => {
   const root = tmpRoot()
   try {
-    // The snapshot is empty (falls back), and the raw body is over the 1 MiB cap.
     const big = "x".repeat(1024 * 1024 + 1)
     const impl = fakeFetch({ tree: {}, raw: { "hooks/opencode/superpowers.ts": big } })
     await assert.rejects(
@@ -888,12 +824,8 @@ test("resolveGithubPlugin: an oversized SINGLE-FILE response is refused and neve
 test("resolveGithubPlugin: an oversized TARBALL is stopped mid-body, read incrementally, and degrades loudly", async () => {
   const root = tmpRoot()
   try {
-    // 12 chunks of 400 bytes = 4,800 total; a 2048 cap trips on the 6th chunk.
-    // The content is incompressible so the gzipped tarball is large enough.
     const CHUNK = 400
     const TOTAL_CHUNKS = 12
-    // Incompressible content — a gzip of repeated text would be tiny and the
-    // 2048 cap would never trip.
     const bigTree = { "hooks/opencode/superpowers.ts": randomBytes(4800).toString("latin1") }
     const consumed = { chunks: 0, cancelled: false }
     const base = fakeFetch({ tree: bigTree, raw: RAW })
@@ -941,6 +873,43 @@ test("resolveGithubPlugin: an oversized TARBALL is stopped mid-body, read increm
   }
 })
 
+test("resolveGithubPlugin: an oversized content-length in the no-stream fallback is rejected before the body is read", async () => {
+  const root = tmpRoot()
+  try {
+    let arrayBufferCalls = 0
+    const base = fakeFetch({ tree: TREE, raw: RAW })
+    const compressed = makeTarball(TREE)
+    const impl = async (url, init) => {
+      const response = await base(url, init)
+      if (!url.includes("codeload.github.com")) return response
+      return {
+        ...response,
+        body: null,
+        headers: {
+          get: (name) => (name.toLowerCase() === "content-length" ? "999999" : null),
+        },
+        arrayBuffer: async () => {
+          arrayBufferCalls++
+          return compressed.buffer.slice(compressed.byteOffset, compressed.byteOffset + compressed.byteLength)
+        },
+      }
+    }
+    const result = await resolveGithubPlugin(SPECS.bare, {
+      cacheRoot: root,
+      fetchImpl: impl,
+      trusted: true,
+      limits: { tarballBytes: 2048 },
+    })
+    assert.equal(result.meta.layout, "single-file", "the over-cap declared length must degrade loudly")
+    assert.match(result.meta.snapshotFallback, /exceeded the 2048-byte download cap/)
+    assert.equal(arrayBufferCalls, 0, "arrayBuffer must never be consumed when content-length already exceeds the cap")
+    assert.equal(fs.readFileSync(path.join(cacheDirFor(root, SPECS.bare), "plugin.ts"), "utf8"), SRC)
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+
 test("resolveGithubPlugin: cache writes are restrictive where the OS honours modes, and no temp file is left behind", async () => {
   const root = tmpRoot()
   try {
@@ -952,7 +921,6 @@ test("resolveGithubPlugin: cache writes are restrictive where the OS honours mod
     const cacheDir = cacheDirFor(root, SPECS.bare)
     assert.deepEqual(fs.readdirSync(cacheDir).sort(), ["meta.json", "tree"], "exactly the two artifacts — no temp leftover")
     if (process.platform !== "win32") {
-      // Windows ignores POSIX mode bits; where they are honoured, least privilege.
       assert.equal(fs.statSync(path.join(cacheDir, "meta.json")).mode & 0o777, 0o600, "provenance must be owner-only")
       assert.equal(fs.statSync(path.join(cacheDir, "tree")).mode & 0o777, 0o700, "the tree must be owner-only")
       assert.equal(fs.statSync(cacheDir).mode & 0o777, 0o700, "the cache entry must be owner-only")
@@ -966,9 +934,6 @@ test("resolveGithubPlugin: a failed cache write rolls back (no partial tree, no 
   const root = tmpRoot()
   try {
     const cacheDir = cacheDirFor(root, SPECS.bare)
-    // Plant an obstruction: the tree exists as a plain directory with NO
-    // provenance record. The snapshot materializer must refuse it, and the
-    // rollback must leave no partial artifacts and no temp files behind.
     fs.mkdirSync(path.join(cacheDir, "tree"), { recursive: true })
     fs.writeFileSync(path.join(cacheDir, "tree", "planted.txt"), "not a snapshot")
     const impl = fakeFetch({ tree: TREE })
@@ -986,8 +951,6 @@ test("resolveGithubPlugin: a failed cache write rolls back (no partial tree, no 
 test("resolveGithubPlugin: a redirect response is refused (redirects must not leave the origin)", async () => {
   const root = tmpRoot()
   try {
-    // The snapshot is empty (so the raw surface is reached), and the raw body
-    // is a 302: the refusal must name the redirect and stay fail-closed.
     const impl = fakeFetch({ tree: {}, raw: {}, rawStatus: 302 })
     await assert.rejects(
       () => resolveGithubPlugin(SPECS.bare, { cacheRoot: root, fetchImpl: impl, trusted: true }),
@@ -1169,7 +1132,6 @@ test("mountNote: a single-file fallback says the loss out loud on every load", (
 })
 
 
-/** A snapshot that declares one dependency, with an ESM entry importing it. */
 const PROVISIONED_PATH = "hooks/opencode/superpowers.mjs"
 const SPEC_PROVISIONED = { owner: "obra", repo: "superpowers", path: PROVISIONED_PATH }
 const PROVISION_TREE = {
@@ -1177,7 +1139,6 @@ const PROVISION_TREE = {
   [PROVISIONED_PATH]: 'import { tag } from "demo-dep"\nexport default { id: "demo", setup() {}, tag }\n',
 }
 
-/** A fake host-store package at `<storeRoot>/<name>` (flat layout (a)). */
 function writeStorePackage(storeRoot, name, files) {
   const dir = path.join(storeRoot, name)
   fs.mkdirSync(dir, { recursive: true })
@@ -1192,7 +1153,6 @@ const DEMO_DEP = {
   "index.js": 'export const tag = "provisioned"\n',
 }
 
-/** A fake npm CLI entry run via `process.execPath` that exits with `exitCode` (mirrors test/provision.test.js). */
 function setFakeNpmCli(shimDir, exitCode) {
   fs.mkdirSync(shimDir, { recursive: true })
   const cli = path.join(shimDir, "npm-cli.js")
@@ -1200,7 +1160,6 @@ function setFakeNpmCli(shimDir, exitCode) {
   return cli
 }
 
-/** Point `npm_execpath` at the fake CLI entry for the duration of `fn`, restoring afterwards. */
 async function withNpmCli(cli, fn) {
   const saved = process.env.npm_execpath
   process.env.npm_execpath = cli
@@ -1462,7 +1421,6 @@ test("resolveGithubPlugin: a provision refusal under strict: true aborts with th
           return true
         },
       )
-      // Without strict the refusal is a loud ROW and the mount still resolves.
       const tolerated = await resolveGithubPlugin(SPEC_PROVISIONED, {
         cacheRoot: root,
         fetchImpl: fakeFetch({ tree: PROVISION_TREE }),
@@ -1496,11 +1454,6 @@ test("resolveGithubPlugin: a warm load re-points a junction deleted from the tre
     })
     const cacheDir = cacheDirFor(root, SPEC_PROVISIONED)
     const dest = path.join(cacheDir, "tree", "node_modules", "demo-dep")
-    // The store stays alive; ONLY the tree-local junction disappears. This is
-    // the hole the per-target-only check left: a dead junction whose store
-    // still lives must NOT stay coherent.
-    // A junction (Windows) is a directory entry, so rmdir works there, but a
-    // POSIX symlink is not a directory: unlink it instead.
     if (fs.lstatSync(dest).isSymbolicLink()) fs.unlinkSync(dest)
     else fs.rmdirSync(dest)
     assert.equal(fs.existsSync(dest), false, "the junction must be gone before the warm load")
@@ -1560,8 +1513,6 @@ test("resolveGithubPlugin: a marker naming an escaping path is refused out loud,
       `rows: ${JSON.stringify(warm.provision)}`,
     )
     assert.equal(fs.readFileSync(escapeTarget, "utf8"), "must survive", "nothing outside the tree may be removed or written")
-    // The re-provision heals the marker: the hostile entry is gone and the
-    // next load is coherent again.
     const healed = await resolveGithubPlugin(SPEC_PROVISIONED, {
       cacheRoot: root,
       fetchImpl: noNetwork(),
@@ -1608,9 +1559,6 @@ test('resolveGithubPlugin: a successful npm run rows ONE "npm install --no-save"
       assert.ok(!result.provision.some((row) => /^provision \S+ - npm install/.test(row)), "no per-package npm rows")
       assert.ok(!result.provision.some((row) => row.startsWith("provision refused")), "exit 0 must not refuse")
       const cacheDir = cacheDirFor(root, SPEC_PROVISIONED)
-      // The shim exits 0 without installing ANYTHING: the marker must still
-      // land (writeMarker creates node_modules) - I-2's ENOENT scenario must
-      // never roll back a complete, verified cache.
       const marker = JSON.parse(fs.readFileSync(path.join(cacheDir, "tree", "node_modules", ".bifrost-provision.json"), "utf8"))
       assert.deepEqual(marker.actions.map((action) => action.source), ["npm", "npm"], "both deps must be marked npm")
       assert.equal(fs.existsSync(path.join(cacheDir, "meta.json")), true, "the meta must survive provisioning")
@@ -1643,10 +1591,6 @@ test("resolveGithubPlugin: a marker write failure degrades to a loud row and lea
     setFakeNpmCli(shimDir, 0)
     const savedCli = process.env.npm_execpath
     process.env.npm_execpath = path.join(shimDir, "npm-cli.js")
-    // A file-shaped node_modules ships in the tarball: the npm run "succeeds"
-    // (exit 0, installs nothing), the npm actions land, and the MARKER write
-    // cannot - yet the fetch itself is complete and must NOT be rolled back
-    // (I-2: provisioning trouble leaves the cache intact).
     const sabotaged = { ...PROVISION_TREE, "node_modules": "a file blocks the marker directory" }
     try {
       const result = await resolveGithubPlugin(SPEC_PROVISIONED, {

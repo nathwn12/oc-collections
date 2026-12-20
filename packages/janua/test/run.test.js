@@ -4,9 +4,6 @@ import { SessionManager } from '../lib/sessions.js';
 
 const NODE = process.execPath;
 
-// ConPTY reports the exit a moment after the process is gone, so a test that
-// inspects a killed session waits for the session state rather than the kill
-// reply.
 async function waitForExit(manager, reference, cursor = 0, timeoutMs = 10000) {
   let state = await manager.read(reference, { cursor, waitMs: 1000 });
   const deadline = Date.now() + timeoutMs;
@@ -42,9 +39,6 @@ test('run writes stdin exactly as given', async (t) => {
   const manager = new SessionManager();
   t.after(() => manager.killAll());
 
-  // The carriage return is part of the caller's string: a line-buffered
-  // program needs it, and run adds nothing. \r is the Enter a Windows console
-  // reads; a POSIX terminal translates it to \n.
   const result = await manager.run({
     command: NODE,
     args: [
@@ -144,7 +138,6 @@ test('run caps data at maxBytes, drains the rest and reports truncation', async 
   assert.ok(result.bytes >= 4096, 'bytes must report everything the command produced');
   assert.equal(result.exitCode, 0, 'a capped run still drains to the exit');
 
-  // The same cap on a multi-byte stream still ends on a character boundary.
   const unicode = await manager.run({
     command: NODE,
     args: ['-e', "process.stdout.write('\\u00e9'.repeat(200))"],
@@ -174,14 +167,10 @@ test('run with keep and a name leaves a session addressable by name', async (t) 
   const listed = manager.list().sessions.find((session) => session.sessionId === result.sessionId);
   assert.equal(listed.name, 'kept-session');
 
-  // The kept session is still running and readable by name from the cursor the
-  // run returned, and writable by name.
   const read = await manager.read('kept-session', { cursor: result.cursor, waitMs: 200 });
   assert.equal(read.exited, false);
   assert.deepEqual(manager.write('kept-session', 'x', false), { ok: true });
 
-  // A live name is never reused by run: that would attach a second program to
-  // an id the caller thinks it owns.
   await assert.rejects(
     () => manager.run({
       command: NODE,

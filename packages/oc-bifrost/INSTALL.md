@@ -8,7 +8,7 @@ Do not hand the human a wall of steps. Do them, then report: what you changed, w
 
 ## 0. Preflight (always)
 
-1. Confirm the host is OpenCode V2 at the bridge's floor: `opencode --version` → expect `2.2.6` or newer.
+1. Confirm the host satisfies the `@opencode/plugin` peer range `>=2.2.6 <3`: `opencode --version` → expect `2.2.6` or newer and below `3`. Confirm Node matches the manifest `engines` range (`^22.23.4 || ^24.22.1 || >=26.12.1`): `node --version`.
 2. Locate the config in use: `opencode debug paths` → read the `config` line. **Never assume `~/.config/opencode`** — respect the reported path. If `OPENCODE_CONFIG_DIR` is set, that is the config root.
 3. Confirm you may write there. The global config directory is often owned by a stricter writer agent. If your write is denied, **hand the edit to that writer; never reword the path or route it through a shell**.
 
@@ -31,6 +31,21 @@ package itself — there is no separate `npm i` step:
   ]
 }
 ```
+
+> **Managed `plugin.use` policy (host level, since OpenCode 2.5.0).** The host checks what npm
+> actually installs: a Git or URL plugin listed at host level needs an allow rule for its
+> **exact source as npm records it** (e.g. `github:acme/plugin`, `git+https://github.com/acme/plugin.git`);
+> a wildcard such as `allow acme-*` does **not** match Git/URL sources — only a bare `*` does — and
+> under `deny *` such sources are blocked. An npm alias is checked as the real package it installs,
+> a `file:`/local plugin by its absolute path, and a spec npm cannot parse is blocked whenever any
+> `plugin.use` deny exists. Sources: [Policies](https://opencode.ai/docs/policies/) ·
+> [v2.5.0 changelog](https://opencode.ai/changelog/v2.5.0) (#69172).
+>
+> This applies to host-level entries only. Bifrost's own entry above is the bare npm name
+> `@nathwn12/oc-bifrost` — under a default-deny managed policy, allow it by that npm name; the
+> `github:`/`registry:`/`preset:` specifiers in `options.plugins` are resolved and imported by
+> bifrost itself, not passed to the host's `plugin.use`. One exception: `wireTui: true` writes a
+> `file://` tree entry into `cli.json` — that host-level local entry is matched by its absolute path.
 
 ### 1a. Choose the version form — then verify what resolved
 

@@ -1,6 +1,3 @@
-// Orchestration rules added after the board-gripe review: leases, takeover,
-// filtered reads, compare-guarded writes and old-shape compatibility. Every case
-// is offline; the only clock is the `now` a test supplies.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -24,7 +21,6 @@ const leasedRow = (over = {}) => ({
 });
 const held = (over = {}) => ({ caller: 'ses_b', seam: 'parser', state: 'active', now: NOW, ...over });
 
-// 1. A live lessor is never stolen, even with an expired lease and a reason.
 test('takeover refuses a live lessor even when the lease has expired', () => {
   const out = plan([leasedRow()], held({ takeover: true, reason: 'holder wedged', liveness: { session: 'ses_a', live: true } }));
   assert.equal(out.error, 'seam_taken');
@@ -32,7 +28,6 @@ test('takeover refuses a live lessor even when the lease has expired', () => {
   assert.match(out.reason, /ses_a/);
 });
 
-// 2. Expired lease + absent holder + explicit reason = takeover, recorded.
 test('takeover of an expired lease from a dead session is allowed and recorded', async () => {
   const dir = tmp();
   const file = path.join(dir, '.nstack', 'board.yaml');
@@ -49,7 +44,6 @@ test('takeover of an expired lease from a dead session is allowed and recorded',
   assert.ok(Date.parse(parsed.rows[0].leaseUntil) > Date.parse(NOW), 'a fresh lease is stamped');
 });
 
-// 3. All three takeover gates are mandatory.
 test('takeover without a reason, liveness, a matching holder or expiry is refused', () => {
   const noReason = plan([leasedRow()], held({ takeover: true, liveness: { session: 'ses_a', live: false, code: 'session_not_found' } }));
   assert.equal(noReason.error, 'bad_request');
@@ -68,7 +62,6 @@ test('takeover without a reason, liveness, a matching holder or expiry is refuse
   assert.match(fresh.reason, /lease has not expired/);
 });
 
-// 4. Filtered reads and pagination keep the {rows} shape.
 test('viewBoard filters by state/seam/session and pages with a cursor', () => {
   const rows = [
     { session: 'ses_a', state: 'active', seam: 'one' },
@@ -97,11 +90,9 @@ test('viewBoard filters by state/seam/session and pages with a cursor', () => {
   assert.equal(viewBoard(rows, { state: 'banana' }).error, 'bad_request');
   assert.equal(viewBoard(rows, { cursor: '-1' }).error, 'bad_request');
   assert.equal(viewBoard(rows, { limit: 'x' }).error, 'bad_request');
-  // No options at all: the whole board, unchanged.
   assert.equal(viewBoard(rows).rows.length, 5);
 });
 
-// 5. A hand edit under our lock is detected: no lost row.
 test('a concurrent hand writer is reported as board_changed and keeps its row', async () => {
   const dir = tmp();
   const file = path.join(dir, 'board.yaml');
@@ -111,7 +102,6 @@ test('a concurrent hand writer is reported as board_changed and keeps its row', 
     since: NOW,
   };
   const result = await claim(file, (rows) => {
-    // A human editor never takes the sidecar lock; it lands between read and write.
     fs.writeFileSync(file, boardYaml([...rows, injected]));
     return plan(rows, held({ seam: 'fresh' }));
   });
@@ -122,7 +112,6 @@ test('a concurrent hand writer is reported as board_changed and keeps its row', 
   assert.ok(!parsed.rows.some((row) => row.seam === 'fresh'), 'no lost update, no overwriting write');
 });
 
-// 6. Old-shape rows stay compatible: held, parseable, and lease-stamped on claim.
 test('old-shape rows without lease metadata are compatible but never stealable', async () => {
   const old = {
     session: 'ses_a', state: 'active', ticket: '', seam: 'parser',
@@ -142,13 +131,10 @@ test('old-shape rows without lease metadata are compatible but never stealable',
   assert.ok(parsed.rows[0].seam === 'parser', 'the old row is untouched');
   const stamped = parsed.rows.find((row) => row.seam === 'new');
   assert.ok(stamped.leaseUntil && stamped.heartbeat, 'the new row carries a lease');
-  // The internal row carries the lease; the tool projects only the five
-  // public fields, so old callers see the same shape as before.
   for (const key of ['session', 'state', 'ticket', 'seam', 'since']) assert.ok(key in result.row);
   assert.ok(result.row.leaseUntil && result.row.heartbeat, 'lease is internal row metadata');
 });
 
-// 7. Re-claiming your own seam is a heartbeat.
 test('a re-claim refreshes the lease without moving since on the same state', () => {
   const first = plan([], { caller: 'ses_a', seam: 'parser', state: 'active', now: '2026-01-01T00:00:00.000Z' });
   const again = plan(first.rows, { caller: 'ses_a', seam: 'parser', state: 'active', now: NOW });
@@ -157,7 +143,6 @@ test('a re-claim refreshes the lease without moving since on the same state', ()
   assert.equal(again.row.leaseUntil, '2026-01-02T00:05:00.000Z');
 });
 
-// 8. Read-only broadcast planner: dedup and cap, no send.
 test('broadcastPlan deduplicates targets, caps the group and sends nothing', () => {
   const out = broadcastPlan(['ses_a', 'ses_b', 'ses_a', '', null], 'hello');
   assert.deepEqual(out, { targets: [{ session: 'ses_a', text: 'hello' }, { session: 'ses_b', text: 'hello' }] });
@@ -166,7 +151,6 @@ test('broadcastPlan deduplicates targets, caps the group and sends nothing', () 
   assert.equal(broadcastPlan(Array.from({ length: 25 }, (_, i) => 'ses_' + i), 'x').error, 'bad_request');
 });
 
-// 9. Tool wiring: talk_board filtering and talk_claim takeover through the host.
 let loads = 0;
 const load = () => import(pathToFileURL(ENTRY).href + '?o=' + ++loads);
 
@@ -240,7 +224,6 @@ test('readBoard exposes the raw snapshot used by the compare guard', (t) => {
   assert.equal(out.raw, text);
 });
 
-// --- cold-review finding 1: only an explicit session_not_found proves "gone".
 
 test('a non-not-found liveness failure never authorizes takeover', () => {
   for (const code of ['backend_unavailable', 'timeout', 'backend_error', '']) {

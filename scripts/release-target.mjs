@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url"
 
 // Releasable packages. Everything else is source-only: a package the owner has
 // not admitted here cannot be tagged or dispatched. Admitting one is a one-line
-// change here; the dispatch choice list in .github/workflows/release.yml must
+// change here; the dispatch package list in .github/workflows/release.yml must
 // match.
 export const ALLOWED = [  "@nathwn12/oc-bifrost",
   "@nathwn12/janua",

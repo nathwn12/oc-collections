@@ -3,36 +3,18 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { missingDeps, provisionTree } from "../dist/provision.js"
+import {
+  NPM_INSTALL_MAX_BUFFER,
+  NPM_INSTALL_TIMEOUT_MS,
+  missingDeps,
+  provisionTree,
+} from "../dist/provision.js"
 
-/**
- * provision: - materialize a fetched tree's declared dependencies into its
- * own node_modules, host-store-first (junction, zero network), with an npm
- * fallback that is spawned, never imported.
- *
- *   - host-store junction: a declared dep found in a host store is linked
- *     into <tree>/node_modules/<name> as a junction (Windows) / symlink
- *     (elsewhere); dryRun records the action but writes nothing
- *   - npm fallback: deps with no host-store hit are installed with
- *     `npm install --no-save --legacy-peer-deps --prefix <tree>` when opts.npm
- *     is true; a failing install refuses the package (report semantics -
- *     never thrown)
- *   - idempotence: an already-present node_modules entry records "skip"
- *   - no manifest: returns { actions: [], refused: [] } silently
- *   - OpenCode npm-cache layout: scoped/unscoped deps resolve from
- *     `<store>/<name>@<version>/<cacheId>/node_modules/<name>`, newest version
- *     preferred - including a dep hoisted into ANOTHER package's versioned
- *     install root (the live flight-deck peers)
- *
- * All offline: the npm surface is a fake executable on PATH; host stores and
- * trees live in tmp dirs.
- */
 
 function tmpRoot() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "oc-bifrost-provision-test-"))
 }
 
-/** Write a tree with an optional package.json and an optional entry file. */
 function writeTree(treeDir, { packageJson, entryFile = "index.js", entryContent = "" } = {}) {
   fs.mkdirSync(treeDir, { recursive: true })
   if (packageJson !== undefined) {
@@ -44,7 +26,6 @@ function writeTree(treeDir, { packageJson, entryFile = "index.js", entryContent 
   return treeDir
 }
 
-/** Materialize a real directory tree at `storeRoot/<pkgPath>` (a fake host-store package). */
 function writePackage(storeRoot, pkgPath, files) {
   const dir = path.join(storeRoot, pkgPath)
   fs.mkdirSync(dir, { recursive: true })
@@ -54,7 +35,6 @@ function writePackage(storeRoot, pkgPath, files) {
   return dir
 }
 
-/** A fake npm CLI entry run via `process.execPath`: writes a marker + its args, then exits with `exitCode`. */
 function installFakeNpmCli(shimDir, { marker, argsFile, exitCode = 0 }) {
   fs.mkdirSync(shimDir, { recursive: true })
   const cli = path.join(shimDir, "npm-cli.js")
@@ -67,7 +47,6 @@ function installFakeNpmCli(shimDir, { marker, argsFile, exitCode = 0 }) {
   return cli
 }
 
-/** Point `npm_execpath` at the fake CLI entry for the duration of `fn`, restoring afterwards. */
 async function withNpmCli(cli, fn) {
   const saved = process.env.npm_execpath
   process.env.npm_execpath = cli
@@ -114,8 +93,6 @@ test("provisionTree: a flat host store (package directly at <store>/<name>) is j
     const tree = path.join(root, "tree")
     writeTree(tree, { packageJson: { name: "fixture", version: "1.0.0", dependencies: { "@scope/peer": "1.0.0" } } })
     const store = path.join(root, "store")
-    // Layout (a): the store IS a flat package dir - no node_modules segment,
-    // scoped packages nest directly under <store>/@scope/.
     const source = writePackage(store, "@scope/peer", {
       "package.json": JSON.stringify({ name: "@scope/peer", version: "1.0.0" }),
       "index.js": "export default 1\n",
@@ -208,10 +185,6 @@ test("provisionTree: resolves a dep HOISTED inside another package's npm-cache i
       },
     })
     const store = path.join(root, "store")
-    // The live OpenCode npm cache: a package's own versioned install root
-    // carries its hoisted dependency graph. The peers have NO root of their
-    // own (`<store>/@opencode/plugin@...` does not exist) - they live only under
-    // the install root of the package that depends on them.
     const scoped = writePackage(store, "oc-flight-deck@0.9.0/1790770553595/node_modules/@opencode/plugin", {
       "package.json": JSON.stringify({ name: "@opencode/plugin", version: "2.0.19" }),
       "index.js": "export default 1\n",
@@ -307,8 +280,6 @@ test("provisionTree: a host-store link failure refuses the package without throw
     writeTree(tree, { packageJson: { name: "fixture", version: "1.0.0", dependencies: { "left-pad": "1.0.0" } } })
     const store = path.join(root, "store")
     writePackage(store, "node_modules/left-pad", { "package.json": JSON.stringify({ name: "left-pad", version: "1.0.0" }) })
-    // Sabotage the destination: plant a regular FILE where `node_modules` must
-    // be created, so the mkdir step in the link throws.
     fs.writeFileSync(path.join(tree, "node_modules"), "not a directory")
 
     const report = await provisionTree(tree, { hostStores: [store] })
@@ -395,6 +366,39 @@ test("provisionTree: a failing npm install refuses the package without throwing"
     assert.equal(fs.existsSync(marker), true, "npm must have been attempted")
     assert.deepEqual(report.actions, [])
     assert.deepEqual(report.refused, ["left-pad"])
+    assert.match(report.npmError ?? "", /npm install --no-save --legacy-peer-deps/)
+    assert.match(report.npmError ?? "", /exited 1/)
+    assert.doesNotMatch(report.npmError ?? "", /ETIMEDOUT/, "a plain exit failure must not be reported as a timeout")
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+
+test("provisionTree: a sleeping npm install is cut off near the injected timeout and refused with the timeout cause named", async () => {
+  const root = tmpRoot()
+  try {
+    const tree = path.join(root, "tree")
+    writeTree(tree, { packageJson: { name: "fixture", version: "1.0.0", dependencies: { "left-pad": "1.0.0" } } })
+    const shimDir = path.join(root, "bin")
+    fs.mkdirSync(shimDir, { recursive: true })
+    const marker = path.join(root, "npm-marker.txt")
+    const cli = path.join(shimDir, "npm-cli.js")
+    fs.writeFileSync(
+      cli,
+      `const fs = require("node:fs");\ntry { fs.writeFileSync(${JSON.stringify(marker)}, "invoked\\n"); } catch {}\nsetTimeout(() => {}, 10000);\n`,
+    )
+    assert.ok(NPM_INSTALL_TIMEOUT_MS >= 60000 && NPM_INSTALL_TIMEOUT_MS <= 300000, "default npm timeout must be between 60s and 300s")
+    assert.ok(NPM_INSTALL_MAX_BUFFER > 1024 * 1024, "default npm maxBuffer must exceed the 1MiB node default")
+    const started = Date.now()
+    const report = await withNpmCli(cli, () => provisionTree(tree, { npm: true, npmTimeoutMs: 2000 }))
+    const elapsed = Date.now() - started
+    assert.equal(fs.existsSync(marker), true, "the fake npm must have been invoked")
+    assert.ok(elapsed >= 1500 && elapsed < 9000, `sleeping npm must be cut off near 2000ms, took ${elapsed}ms`)
+    assert.deepEqual(report.actions, [])
+    assert.deepEqual(report.refused, ["left-pad"])
+    assert.match(report.npmError ?? "", /npm install --no-save --legacy-peer-deps/)
+    assert.match(report.npmError ?? "", /timed out after 2000ms \(ETIMEDOUT\)/)
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
   }

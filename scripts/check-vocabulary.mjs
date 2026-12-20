@@ -46,13 +46,7 @@ function main() {
     }
     const raw = (result.stdout ?? "").trimEnd()
     if (!raw) continue
-    // A `uses:` pointer to the public gate workflow is infrastructure, not
-    // retired vocabulary used as prose. Drop only those hit lines; the bracketed
-    // class keeps the repo name out of this file's own text.
     const hits = raw
-      .split("\n")
-      .filter((line) => !/uses:\s*nathwn12\/nstack-fl[e]et\//i.test(line))
-      .join("\n")
     if (!hits) continue
     console.error(`${label} found in this repo's own files:`)
     console.error(hits)

@@ -21,16 +21,12 @@ function workspace(): string {
 }
 
 beforeEach(() => {
-  // Never let a test that forgets to isolate reach the real machine config:
-  // point the lookup at a throwaway XDG root unless the test says otherwise.
   savedXdg = process.env.XDG_CONFIG_HOME;
   xdgRoot = workspace();
   process.env.XDG_CONFIG_HOME = xdgRoot;
 });
 
 afterEach(() => {
-  // Restore exactly: an unset variable must go back to being unset, never the
-  // string "undefined".
   if (savedXdg === undefined) delete process.env.XDG_CONFIG_HOME;
   else process.env.XDG_CONFIG_HOME = savedXdg;
   savedXdg = undefined;
@@ -62,8 +58,6 @@ describe("globalConfigDirectory", () => {
   });
 
   test("ignores a relative XDG_CONFIG_HOME, per the XDG base directory spec", () => {
-    // A relative value would be joined against the host's working directory,
-    // which is the directory-dependence the global lookup exists to remove.
     process.env.XDG_CONFIG_HOME = "rel/path";
     expect(globalConfigDirectory()).toBe(join(homedir(), ".config", "opencode"));
   });
@@ -77,7 +71,6 @@ describe("globalConfigDirectory", () => {
 
 describe("flight deck config file", () => {
   test("searches only the two global file names", () => {
-    // No project-relative candidate may come back: there is one global file.
     expect(CONFIG_FILE_CANDIDATES).toEqual(["flight-deck.jsonc", "flight-deck.json"]);
   });
 
@@ -154,8 +147,6 @@ describe("flight deck config file", () => {
 
   test("reports a candidate that is not a regular file", () => {
     const directory = workspace();
-    // A directory named like the config file: `existsSync` finds it, `statSync`
-    // says it is not a file, and the loader must warn rather than throw.
     mkdirSync(join(directory, "flight-deck.jsonc"));
     const loaded = loadConfigFile(directory);
     expect(loaded.options).toBeUndefined();

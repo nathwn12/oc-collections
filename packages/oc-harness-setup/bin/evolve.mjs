@@ -1,7 +1,3 @@
-/**
- * Standalone evolve engine. The CLI supplies every I/O seam; this module never
- * imports bin/cli.js and never parses JSONC. One factory, one returned runner.
- */
 import { readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 
@@ -40,8 +36,6 @@ const bodyText = (body, readText) => {
   }
 };
 
-/* A missing frontmatter block is valid (playbooks carry none). An opened but
- * unterminated one, an unquoted ': ' value, or a name/id mismatch is not. */
 function frontmatterError(text, kind, id) {
   const lines = text.split(/\r?\n/);
   if (lines[0]?.trim() !== '---') return null;
@@ -61,9 +55,6 @@ function frontmatterError(text, kind, id) {
   return null;
 }
 
-/* Every plain object, string-aware, at any nesting depth. A stack of opening
- * braces keeps the walk generic: a permission entry under `permissions` is
- * found the same way as any other nested object, with no path special case. */
 function scanObjects(text) {
   const objects = [];
   const starts = [];
@@ -92,8 +83,6 @@ const field = (object, name) => new RegExp(`"${name}"\\s*:\\s*"([^"]*)"`).exec(o
 const isSkillAllow = (object) =>
   field(object, 'action') === 'skill' && field(object, 'effect') === 'allow';
 
-/* Insert after the last shipped skill allow, matching its exact shape. No
- * duplicate when the id is already allowed. */
 function amendConfig(text, id) {
   const allows = scanObjects(text).filter(isSkillAllow);
   if (allows.some((object) => field(object, 'resource') === id)) return text;
@@ -155,7 +144,6 @@ function amendConfig(text, id) {
   return before + block + '\n' + text.slice(lineStart);
 }
 
-/* Plain path cell, appended at the end of the existing match table. */
 function amendRouter(text, id, phrase) {
   const nl = text.includes('\r\n') ? '\r\n' : '\n';
   const lines = text.split(/\r?\n/);
@@ -169,17 +157,7 @@ function amendRouter(text, id, phrase) {
   return lines.join(nl);
 }
 
-/**
- * @param {object} deps
- * @param {string} deps.pkgRoot package root holding templates/<kind>.md
- * @param {string} deps.configDir config root to write into and doctor
- * @param {(dir: string) => Promise<number>} deps.runDoctor
- * @param {(p: string) => string} deps.readText throws when missing
- * @param {(p: string, text: string) => void} deps.writeText atomic write
- * @param {(line: string) => void} deps.log
- * @returns {(options: object) => Promise<number>}
- */
-export function createEvolve({ pkgRoot, configDir, runDoctor, readText, writeText, log }) {
+export function createEvolve({ pkgRoot, configDir, runDoctor, readText, writeText, log, recordWrites }) {
   const emit = typeof log === 'function' ? log : () => {};
   const abs = (...parts) => path.join(configDir, ...parts);
   const tryRead = (p) => {
@@ -289,13 +267,8 @@ export function createEvolve({ pkgRoot, configDir, runDoctor, readText, writeTex
       ...amendments.map((a) => ({ path: a.path, text: a.text, amend: true })),
     ];
     const written = [];
-    try {
-      for (const step of plan) {
-        writeText(step.path, step.text);
-        written.push(step);
-      }
-    } catch (error) {
-      for (const step of written.reverse()) {
+    const rollback = () => {
+      for (const step of [...written].reverse()) {
         try {
           const original = originals.get(step.path);
           if (original === null) rmSync(step.path, { force: true });
@@ -304,7 +277,29 @@ export function createEvolve({ pkgRoot, configDir, runDoctor, readText, writeTex
           emit(`evolve: rollback failed for ${step.path}: ${rollbackError.message}`);
         }
       }
+    };
+    try {
+      for (const step of plan) {
+        writeText(step.path, step.text);
+        written.push(step);
+      }
+    } catch (error) {
+      rollback();
       return fail(emit, `write failed: ${error.message}`);
+    }
+
+    if (typeof recordWrites === 'function') {
+      try {
+        recordWrites(plan.map((step) => ({
+          path: step.path,
+          text: step.text,
+          original: originals.get(step.path),
+          amend: step.amend,
+        })));
+      } catch (error) {
+        rollback();
+        return fail(emit, `journal failed: ${error.message}`);
+      }
     }
 
     try {

@@ -1,10 +1,3 @@
-// Coercion guards for untrusted host values.
-//
-// Everything the host hands the rail — session records, message lists, model
-// catalog entries — is `unknown` and read defensively. These four guards are
-// the only place the plugin turns a raw value into something the rail can use;
-// every other module coerces through them rather than re-checking shapes.
-// `SessionLike` is the minimal session shape the reads understand.
 
 export type SessionLike = { cost?: unknown; model?: unknown; time?: unknown; tokens?: unknown };
 

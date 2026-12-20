@@ -1,23 +1,29 @@
 import { expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ownedProcess } from "../src/tui/owned-process.js";
+import { ownedProcess, ownedProcessCacheFile } from "../src/tui/owned-process.js";
 import { readCodex } from "../src/tui/codex-quota.js";
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+async function waitFor(check: () => boolean, label: string, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() >= deadline) throw new Error("timed out after " + timeoutMs + "ms waiting for " + label);
+    await sleep(10);
+  }
+}
 async function waitFile(path: string) {
-  for (let i = 0; i < 150 && !existsSync(path); i++) await sleep(100);
-  expect(existsSync(path)).toBe(true);
+  await waitFor(() => {
+    try { return existsSync(path) && readFileSync(path, "utf8").trim().length > 0; } catch { return false; }
+  }, "fixture pid file " + path, 15_000);
   return Number(readFileSync(path, "utf8"));
 }
 async function gone(pid: number) {
-  for (let i = 0; i < 50; i++) {
-    try { process.kill(pid, 0); } catch { return; }
-    await sleep(100);
-  }
-  throw new Error(`owned fixture still alive: ${pid}`);
+  await waitFor(() => {
+    try { process.kill(pid, 0); return false; } catch { return true; }
+  }, "owned fixture pid " + pid + " to exit", 5_000);
 }
 
 test.skipIf(process.platform !== "win32")("Windows job reaps a detached descendant when its supervisor is killed", async () => {
@@ -67,3 +73,57 @@ test.skipIf(process.platform !== "win32")("Windows job reaps remaining descendan
     } finally { rmSync(directory, { recursive: true, force: true }); }
   }
 }, 30000);
+
+function launchTrivial(): Promise<number> {
+  const command = ownedProcess(process.execPath, ["-e", ""]);
+  return new Promise((resolve, reject) => {
+    const child = spawn(command.command, command.args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    child.on("error", reject);
+    child.on("exit", code => resolve(code ?? -1));
+  });
+}
+
+async function withCacheDir(run: () => Promise<void>): Promise<void> {
+  const directory = mkdtempSync(join(tmpdir(), "flight-deck-owned-cache-"));
+  const previous = process.env.OC_FLIGHT_DECK_OWNED_CACHE_DIR;
+  process.env.OC_FLIGHT_DECK_OWNED_CACHE_DIR = directory;
+  try { await run(); } finally {
+    if (previous === undefined) delete process.env.OC_FLIGHT_DECK_OWNED_CACHE_DIR;
+    else process.env.OC_FLIGHT_DECK_OWNED_CACHE_DIR = previous;
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+test.skipIf(process.platform !== "win32")("owned-process assembly cache is published once and reused by a second launch", async () => {
+  await withCacheDir(async () => {
+    const cacheFile = ownedProcessCacheFile();
+    expect(existsSync(cacheFile)).toBe(false);
+    expect(await launchTrivial()).toBe(0);
+    expect(existsSync(cacheFile)).toBe(true);
+    const published = statSync(cacheFile);
+    expect(published.size).toBeGreaterThan(0);
+    expect(await launchTrivial()).toBe(0);
+    expect(statSync(cacheFile).mtimeMs).toBe(published.mtimeMs);
+  });
+}, 30000);
+
+test.skipIf(process.platform !== "win32")("owned-process assembly cache falls back when the cached assembly is corrupt", async () => {
+  await withCacheDir(async () => {
+    const cacheFile = ownedProcessCacheFile();
+    writeFileSync(cacheFile, "not a dll");
+    expect(await launchTrivial()).toBe(0);
+    expect(await launchTrivial()).toBe(0);
+  });
+}, 30000);
+
+test.skipIf(process.platform !== "win32")("owned-process assembly cache survives concurrent first launches", async () => {
+  await withCacheDir(async () => {
+    const codes = await Promise.all([launchTrivial(), launchTrivial(), launchTrivial(), launchTrivial()]);
+    expect(codes).toEqual([0, 0, 0, 0]);
+    const cacheFile = ownedProcessCacheFile();
+    expect(existsSync(cacheFile)).toBe(true);
+    const header = readFileSync(cacheFile).subarray(0, 2).toString();
+    expect(header).toBe("MZ");
+    expect(await launchTrivial()).toBe(0);
+  });
+}, 60000);

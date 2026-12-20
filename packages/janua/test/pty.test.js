@@ -63,7 +63,6 @@ test('write reaches a child that reads stdin', async (t) => {
   const seen = await readUntil(manager, sessionId, /GOT:/);
   assert.match(seen.text, /GOT:ping/);
 
-  // A kill of a live program must actually end it, not just report ok.
   const killed = await manager.kill(sessionId);
   assert.equal(killed.ok, true);
   assert.equal(killed.exited, true);
@@ -122,7 +121,6 @@ test('cursor and maxBytes never duplicate output', async (t) => {
     state = await manager.read(sessionId, { cursor, maxBytes: 8, stripAnsi: false, waitMs: 500 });
   }
 
-  // Reading the same cursor twice returns the same bytes and nothing earlier.
   const again = await manager.read(sessionId, { cursor: 0, maxBytes: 8, stripAnsi: false });
   assert.equal(again.data, assembled.slice(0, Buffer.byteLength(again.data, 'utf8')));
   assert.ok(assembled.includes('0123456789'.repeat(4)));
@@ -133,9 +131,6 @@ test('cursor and maxBytes never duplicate output', async (t) => {
   assert.equal(full.cursor, manager.list().sessions[0].bytes);
 });
 
-// The shape a ConPTY produces: the mode-set escapes land as the first chunk and
-// the visible line only afterwards. A child that writes the escapes, pauses,
-// then writes its line reproduces that without depending on ConPTY timing.
 const MODE_ESCAPES = '\u001b[?9001h\u001b[?1004h';
 
 function escapesThenLine(line, delayMs) {
@@ -160,12 +155,10 @@ test('one stripped read waits past an escape-only chunk for the visible line', a
   assert.match(single.data, /SECONDREAD/, 'one read with a wait must return the text behind the escapes');
   assert.ok(single.cursor > Buffer.byteLength(MODE_ESCAPES), 'the cursor must pass the escape bytes');
 
-  // Nothing is replayed: the next read starts where the first one stopped.
   const next = await manager.read(visible.sessionId, { cursor: single.cursor, waitMs: 200 });
   assert.doesNotMatch(next.data, /SECONDREAD/);
   assert.ok(next.cursor >= single.cursor);
 
-  // A raw read still returns the escapes themselves, without waiting for text.
   const raw = manager.spawn({
     command: process.execPath,
     args: escapesThenLine('LATE_TEXT', 1500),
@@ -175,8 +168,6 @@ test('one stripped read waits past an escape-only chunk for the visible line', a
   assert.ok(first.data.includes(MODE_ESCAPES), 'stripAnsi: false must return the escape bytes');
   assert.doesNotMatch(first.data, /LATE_TEXT/, 'stripAnsi: false must not wait for visible text');
 
-  // Bytes discarded while the stripped read waited are still reported, and the
-  // cursor is the absolute end of what came back.
   const tight = new SessionManager({ maxBufferBytes: 512 });
   t.after(() => tight.killAll());
   const capped = tight.spawn({
@@ -214,8 +205,6 @@ test('one read with match waits for the prompt and reports matched', async (t) =
   assert.equal(read.exited, false);
   assert.ok(read.cursor > 0);
 
-  // With stripAnsi: false the pattern is matched against the raw text, escapes
-  // included, so an escape-only chunk can satisfy it without any visible text.
   const rawSession = manager.spawn({
     command: process.execPath,
     args: escapesThenLine('RAW_LINE', 400),
@@ -245,6 +234,41 @@ test('a match that never appears reports matched false after the deadline', asyn
   assert.match(read.data, /BANNER_ONLY/, 'whatever arrived must still come back');
   assert.ok(elapsed >= 600, `the read must wait out the deadline, waited ${elapsed}ms`);
   assert.ok(elapsed < 5000, `the read must not overshoot the deadline, waited ${elapsed}ms`);
+  assert.equal(read.exited, false);
+});
+
+test('a match still in flight while the prompt arrives waits for it', async (t) => {
+  const delayedFactory = () => {
+    const handlers = {};
+    return {
+      on(event, handler) { handlers[event] = handler; },
+      unref() {},
+      terminate() { return Promise.resolve(0); },
+      postMessage(job) {
+        setTimeout(() => {
+          handlers.message?.({ id: job.id, matched: new RegExp(job.source).test(job.text) });
+        }, 400);
+      },
+    };
+  };
+  const manager = new SessionManager({ matchWorkerFactory: delayedFactory, matchTimeoutMs: 5000 });
+  t.after(() => manager.killAll());
+
+  const { sessionId } = manager.spawn({
+    command: process.execPath,
+    args: [
+      '-e',
+      "process.stdout.write('WELCOME\\r\\n');"
+      + "setTimeout(() => process.stdout.write('READY>'), 100);"
+      + 'setInterval(() => {}, 1000);',
+    ],
+    description: 'prompt lands while a slow match is evaluating',
+  });
+
+  const read = await manager.read(sessionId, { match: 'READY>', waitMs: 5000 });
+  assert.equal(read.matched, true);
+  assert.match(read.data, /WELCOME/);
+  assert.match(read.data, /READY>/);
   assert.equal(read.exited, false);
 });
 

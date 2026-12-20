@@ -1,7 +1,3 @@
-// Unit tests for the transport: what it never leaks and how it recovers from a
-// service that rebooted on a new port. No live service is needed — the state file
-// is pointed at a fixture and, where a response matters, at a throwaway loopback
-// server this file starts and closes.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { getEventListeners } from 'node:events';
@@ -16,9 +12,6 @@ const TRANSPORT = path.join(import.meta.dirname, '..', 'src', 'transport.mjs');
 const SCRATCH = path.join(os.tmpdir(), 'oc-talk-transport-' + process.pid);
 const STATE_FILE = path.join(SCRATCH, 'state.json');
 
-// Bun runs root-suite files in a shared process, where unrelated tests can
-// overwrite OC_TALK_STATE_FILE. Run this file's suite in a child with its own
-// environment; its tests still exercise the real transport module unchanged.
 const ISOLATED = process.env.OC_TALK_TRANSPORT_TEST_ISOLATED === '1';
 let childStarted = false;
 function test(name, fn) {
@@ -33,9 +26,6 @@ function test(name, fn) {
       ? ['test', import.meta.filename]
       : ['--test', import.meta.filename];
     const childEnv = { ...process.env, OC_TALK_TRANSPORT_TEST_ISOLATED: '1' };
-    // A node --test child inherits NODE_TEST_CONTEXT. A grandchild started with
-    // --test in that context reports through a channel nobody reads and exits 0
-    // even when a test fails, so strip it: the child's status is the verdict.
     delete childEnv.NODE_TEST_CONTEXT;
     const child = spawnSync(process.execPath, childArgs, {
       encoding: 'utf8',
@@ -50,11 +40,7 @@ function test(name, fn) {
   });
 }
 
-// The module captures its state-file path at import time and owns an endpoint
-// cache. Reuse one fixture path, then drop the cache before each test.
 function load() {
-  // Bun may key ESM modules by path and ignore query-string cache busting.
-  // Keep the module's captured path stable and replace its contents per test.
   process.env.OC_TALK_STATE_FILE = STATE_FILE;
   const transport = import(pathToFileURL(TRANSPORT).href);
   return transport.then((module) => {
@@ -72,8 +58,6 @@ function stateFile(contents) {
 const SECRET = 'pw-do-not-leak-4c1f9e';
 
 test('a malformed state file never puts its own bytes in the detail', async () => {
-  // Missing closing brace: the reader's error message would quote this text, and
-  // that text carries the password.
   stateFile('{"url":"http://127.0.0.1:1","password":"' + SECRET + '"');
   const transport = await load();
   const ep = transport.serviceEndpoint();
@@ -88,8 +72,6 @@ test('a server message that echoes the password is scrubbed before it is returne
   const server = http.createServer((req, res) => {
     seen.push(req.url);
     res.writeHead(400, { 'content-type': 'application/json' });
-    // A rejection that quotes the credential is exactly what a hostile or noisy
-    // server can do: every outgoing detail is scrubbed of the resolved password.
     res.end(JSON.stringify({ _tag: 'BadRequestError', message: 'rejected for ' + SECRET }));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -113,8 +95,6 @@ test('a stale endpoint is dropped and retried once for an idempotent send', asyn
   const server = http.createServer((req, res) => {
     calls++;
     if (calls === 1) {
-      // The service came back on a new port with a new credential: the cached
-      // header is refused, which must re-read the state file rather than stick.
       res.writeHead(401, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ _tag: 'UnauthorizedError' }));
       return;
@@ -155,8 +135,6 @@ test('a POST without a client id is never replayed after a 401', async () => {
   }
 });
 
-// The stealth lane on the wire: the route and body are the contract the live
-// service proved, so a drift in either is caught without a peer.
 test('synthetic posts to the synthetic route with the exact body shape', async () => {
   let seenPath = '';
   let seenBody = '';
@@ -197,8 +175,6 @@ test('synthetic posts to the synthetic route with the exact body shape', async (
   }
 });
 
-// The lane the transport sends when a caller names none. It is the last place a
-// default could hide, so it is proved on the wire rather than in the caller.
 test('a send with no lane named carries steer', async () => {
   let body = '';
   const server = http.createServer((req, res) => {
@@ -223,9 +199,6 @@ test('a send with no lane named carries steer', async () => {
   }
 });
 
-// A once-only abort listener is removed only when it fires. A request that
-// completes normally must not leave it behind on a caller signal that usually
-// outlives the call: getEventListeners is the observable proof.
 test('a completed request removes its abort listener from the caller signal', async () => {
   const server = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' });
@@ -249,9 +222,6 @@ test('a completed request removes its abort listener from the caller signal', as
   }
 });
 
-// A runaway server can answer with far more than a caller can hold. The cap
-// must refuse with the existing typed error instead of buffering all of it;
-// the refusal is observable on the normal request() entry point.
 test('a response past the byte cap is refused as backend_error, not buffered', async () => {
   const server = http.createServer((req, res) => {
     const body = JSON.stringify({ data: { text: 'x'.repeat(5 * 1024 * 1024) } });
@@ -268,6 +238,32 @@ test('a response past the byte cap is refused as backend_error, not buffered', a
     assert.equal(r.code, 'backend_error', 'the refusal uses the existing typed code');
     assert.match(r.detail, /bytes/, 'the refusal names the byte cap: ' + r.detail);
   } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('a response aborted mid-body settles promptly as backend_error', async () => {
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.write('{"data":');
+    setTimeout(() => req.socket.destroy(), 10);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  try {
+    stateFile(JSON.stringify({ url: 'http://0.0.0.0:' + port, password: SECRET }));
+    const transport = await load();
+    let guard;
+    const guarded = new Promise((_, reject) => {
+      guard = setTimeout(() => reject(new Error('request did not settle within 2000ms')), 2000);
+    });
+    const r = await Promise.race([transport.request('GET', '/api/session'), guarded]).finally(() =>
+      clearTimeout(guard),
+    );
+    assert.equal(r.ok, false, 'an aborted body must settle as a failure: ' + JSON.stringify(r));
+    assert.equal(r.code, 'backend_error', 'an aborted body is a backend_error: ' + JSON.stringify(r));
+  } finally {
+    server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
   }
 });

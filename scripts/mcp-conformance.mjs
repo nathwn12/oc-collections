@@ -88,8 +88,22 @@ async function main() {
     }
   });
   child.stderr.on('data', (d) => { stderr += d.toString(); });
+  child.stdin.on('error', () => {});
+  child.on('error', (err) => {
+    const message = err && err.message ? err.message : String(err);
+    note('spawn-failed', message);
+    const failure = { error: { code: 'spawn-failed', message } };
+    for (const cb of [...state.pending.values()]) {
+      try { cb(failure); } catch { /* already settled */ }
+    }
+    state.pending.clear();
+  });
 
-  const exited = new Promise((resolve) => child.on('exit', (code) => resolve(code)));
+  const exited = new Promise((resolve) => {
+    child.on('exit', (code) => resolve(code));
+    child.on('close', (code) => resolve(code));
+  });
+  let info = null;
 
   try {
     const init = await rpc(child, state, 'initialize', {
@@ -99,8 +113,7 @@ async function main() {
     });
     if (init.error) {
       note('initialize-failed', JSON.stringify(init.error));
-      return finish(child, opts, null);
-    }
+    } else {
     const result = init.result || {};
     const capabilities = result.capabilities || {};
     const advertised = Object.keys(capabilities);
@@ -108,7 +121,15 @@ async function main() {
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
 
     const tools = await rpc(child, state, 'tools/list', {});
+    if (tools.error) {
+      note('tools-list-failed', JSON.stringify(tools.error));
+    } else if (!Array.isArray(tools.result && tools.result.tools)) {
+      note('tools-list-shape', 'tools/list result has no tools array');
+    }
     const toolList = (tools.result && tools.result.tools) || [];
+    if (!tools.error && Array.isArray(tools.result && tools.result.tools) && toolList.length === 0) {
+      note('tools-empty', 'tools/list returned no tools');
+    }
     for (const tool of toolList) {
       const schema = tool.inputSchema || {};
       if (schema.type !== 'object') {
@@ -147,6 +168,7 @@ async function main() {
         if (!entries) {
           note('skills-list-shape', 'skills/list has no skills array');
         } else {
+          if (entries.length === 0) note('skills-empty', 'skills extension advertised but skills/list returned no entries');
           for (const s of entries) {
             if (!s.uri || !s.name) note('skills-entry-shape', 'skill entry missing uri or name: ' + JSON.stringify(s).slice(0, 120));
           }
@@ -162,13 +184,15 @@ async function main() {
       }
     }
 
-    return finish(child, opts, { advertised, tools: toolList.length, skills: hasSkills, resources: hasResources, protocolVersion: result.protocolVersion });
+      info = { advertised, tools: toolList.length, skills: hasSkills, resources: hasResources, protocolVersion: result.protocolVersion };
+    }
   } finally {
     child.stdin.end();
     const code = await Promise.race([exited, new Promise((r) => setTimeout(() => r('timeout'), 3000))]);
     try { child.kill(); } catch {}
     if (code === 'timeout') note('did-not-exit', 'server did not exit within 3s of stdin close');
     if (stderr.trim() && findings.length) note('stderr', stderr.trim().split('\n').slice(0, 3).join(' | '));
+    finish(child, opts, info);
   }
 }
 

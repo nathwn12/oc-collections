@@ -1,13 +1,3 @@
-// The live judge. Skipped unless OC_TALK_LIVE=1.
-//
-// It is the only test that speaks to the real service: it creates a probe
-// session, calls the plugin's own `talk_send` into it, then `talk_inbox` and
-// asserts the text came back through the transport. If the HTTP route, the
-// credential resolution or the message shape regresses, this goes red — the
-// offline suite cannot see any of that.
-//
-// Probe sessions are titled `oc-talk-live-probe <stamp>`: unique per run, so a
-// title lookup can never be answered by an older probe.
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
@@ -25,7 +15,6 @@ function host(options) {
   return { ctx, added };
 }
 
-// Synthetic admission reaches session.message.list asynchronously; poll before asserting.
 async function readInbox(inbox, input, context) {
   for (let attempt = 0; attempt < 20; attempt++) {
     const page = JSON.parse((await inbox.execute(input, context)).content);
@@ -49,8 +38,6 @@ test('live: talk_send delivers into a real session and talk_inbox reads it back'
   const callerID = callerCreated.json.data.id;
   assert.notEqual(callerID, sessionID, 'the probe needs two distinct sessions');
 
-  // The live harness passes boardFile; the explicit board opt-in keeps the
-  // four-tool assertion true here while a default install stays at two.
   const { ctx, added } = host({ board: true });
   await mod.default.setup(ctx);
   assert.deepEqual(added.map((t) => t.name), ['talk_send', 'talk_inbox', 'talk_board', 'talk_claim'], 'opted-in live install must register exactly four tools');
@@ -63,7 +50,6 @@ test('live: talk_send delivers into a real session and talk_inbox reads it back'
   assert.equal(sent.sessionID, sessionID);
   assert.ok(sent.id, 'the admission must carry a message id');
 
-  // Read it back through the tool: the user echo is in the target's messages.
   const inbox = await readInbox(added.find((t) => t.name === 'talk_inbox'), { session: sessionID, limit: 20 }, { sessionID, signal: undefined });
   assert.equal(inbox.error, undefined, 'inbox failed: ' + JSON.stringify(inbox));
   assert.equal(inbox.sessionID, sessionID);
@@ -105,21 +91,16 @@ test('live: talk_inbox resolves a title through search, and the default session 
   assert.equal(sent.sessionID, sessionID, 'the title must resolve to the probe session id');
   assert.equal(sent.title, title, 'the resolved title is reported back');
 
-  // No `session` argument: the calling session id from the execute context wins.
   const own = await readInbox(inbox, { limit: 20 }, { sessionID, signal: undefined });
   assert.equal(own.error, undefined, 'own-inbox failed: ' + JSON.stringify(own));
   assert.equal(own.sessionID, sessionID);
   assert.ok(own.messages.some((m) => typeof m.text === 'string' && m.text.includes(text)));
 });
 
-// The steer lane, judged where a stub cannot see it: the running service's own
-// enum, and an admission it actually accepted. The probe session is left in
-// place on purpose - deleting a session is not this package's capability.
 test('live: a steer send is admitted into a real session, and the enum is the server\'s', { skip: SKIP }, async () => {
   const transport = await import(pathToFileURL(TRANSPORT).href);
   const mod = await import(pathToFileURL(ENTRY).href);
 
-  // The lane is a server-side enum, never a local convention.
   const doc = await transport.request('GET', '/openapi.json');
   assert.equal(doc.ok, true, 'openapi read failed: ' + JSON.stringify(doc));
   const schema = doc.json.components.schemas['Session.Inbox.Delivery'];

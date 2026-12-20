@@ -1,6 +1,3 @@
-// Upgrade tests run against a temporary JANUA_HOME and locally built version
-// prefixes, so they never touch the network, the real home, or the global
-// install. The installer is injected everywhere it would have been npm.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -39,18 +36,12 @@ const UPGRADE_MODULE = pathToFileURL(join(here, '..', 'lib', 'upgrade.js')).href
 const pkg = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8'));
 const DEP_NAME = 'janua-test-dep';
 
-/** A throwaway root with its own `home` and `fixtures`, removed when the test ends. */
 function sandbox(t) {
   const root = mkdtempSync(join(tmpdir(), 'janua-upgrade-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return { root, home: join(root, 'home'), fixtures: join(root, 'fixtures') };
 }
 
-/**
- * A stand-in for one published version, laid out as npm lays a prefix out: the
- * package under `node_modules/@nathwn12/janua`, its dependency beside it. The
- * CLI imports that dependency, so a prefix that lost its siblings cannot start.
- */
 function buildVersion(fixtures, version, { versionOutput = version, runOutput = RUN_MARKER, dep = true, postMoveLie = false } = {}) {
   const root = join(fixtures, version);
   const pkgDir = join(root, 'node_modules', '@nathwn12', 'janua');
@@ -70,8 +61,6 @@ function buildVersion(fixtures, version, { versionOutput = version, runOutput = 
     writeFileSync(join(depDir, 'src', 'index.js'), 'export const depReady = true;\n');
   }
 
-  // `postMoveLie` answers honestly under `.stage-` and wrongly anywhere else, so
-  // the staged check passes and only the post-move check can catch it.
   const lyingVersion = postMoveLie ? '0.0.0' : versionOutput;
   const lyingRun = postMoveLie ? 'BROKEN' : runOutput;
 
@@ -111,7 +100,6 @@ if (first === 'serve') {
   return root;
 }
 
-/** What npm would have produced: the whole prefix, siblings included. */
 function installerFor(fixtures) {
   return ({ prefix, version }) => {
     rmSync(prefix, { recursive: true, force: true });
@@ -126,7 +114,7 @@ function pointerText(home) {
 function alive(child) {
   if (child.exitCode !== null || child.signalCode !== null) return false;
   try {
-    process.kill(child.pid, 0); // existence probe only
+    process.kill(child.pid, 0);
     return true;
   } catch {
     return false;
@@ -162,11 +150,6 @@ function launcherRun(home, args) {
   });
 }
 
-/**
- * A second process that upgrades the same home, with a slow installer, so two
- * upgrades really are in flight at once. It is a real CLI process: it imports
- * the module under test and calls it exactly as `janua upgrade` does.
- */
 function upgradeWorker(root, name, { delayMs }) {
   const file = join(root, `${name}.mjs`);
   writeFileSync(file, `
@@ -224,7 +207,6 @@ test('upgrade stages a whole prefix, verifies it, and switches the pointer', asy
   assert.equal(second.to, '0.0.2');
   assert.deepEqual(readPointer(home), { version: '0.0.2', bin: CLI_ENTRY });
 
-  // The version directory is an npm prefix: the package and its sibling dep.
   const prefix = join(home, 'versions', '0.0.2');
   assert.ok(existsSync(join(prefix, CLI_ENTRY)), 'the package is under node_modules');
   assert.ok(existsSync(join(prefix, 'node_modules', DEP_NAME, 'src', 'index.js')), 'the dependency came along');
@@ -245,7 +227,6 @@ test('upgrade stages a whole prefix, verifies it, and switches the pointer', asy
   assert.equal(ran.stdout, RUN_MARKER);
   assert.equal(readFileSync(marker, 'utf8'), 'ran', 'run executed the command it was handed');
 
-  // The old version keeps its tree: what was running stays runnable.
   assert.ok(existsSync(join(home, 'versions', '0.0.1', CLI_ENTRY)), 'the previous version stays on disk');
   assert.equal(readdirSync(join(home, 'versions')).some((name) => name.startsWith('.stage-')), false);
   assert.equal(readdirSync(join(home, 'versions')).some((name) => name.startsWith('.old-')), false);
@@ -259,7 +240,6 @@ test('a candidate that cannot load its sibling dependency is refused', async (t)
   await upgrade({ version: '0.0.1', home, install });
   const before = pointerText(home);
 
-  // The package alone: no sibling, so the import fails and the CLI cannot start.
   buildVersion(fixtures, '0.0.2', { dep: false });
   await assert.rejects(upgrade({ version: '0.0.2', home, install }), (err) => {
     assert.equal(err.code, 'upgrade_failed');
@@ -289,8 +269,6 @@ test('an upgrade to the version already current does nothing, unless its tree is
   assert.equal(installs, 0, 'the current version is not reinstalled');
   assert.equal(readPointer(home).version, '0.0.1');
 
-  // The pointer outlives a deleted tree: the same command repairs it instead of
-  // reporting success over a version that is not there.
   rmSync(join(home, 'versions', '0.0.1'), { recursive: true, force: true });
   const repaired = await upgrade({ version: '0.0.1', home, install });
   assert.equal(repaired.switched, true);
@@ -306,7 +284,6 @@ test('a candidate that fails either check is rejected and the pointer does not m
   await upgrade({ version: '0.0.1', home, install });
   const before = pointerText(home);
 
-  // Answers the wrong version.
   buildVersion(fixtures, '0.0.2', { versionOutput: '9.9.9' });
   await assert.rejects(upgrade({ version: '0.0.2', home, install }), (err) => {
     assert.equal(err.code, 'upgrade_failed');
@@ -316,7 +293,6 @@ test('a candidate that fails either check is rejected and the pointer does not m
   assert.equal(pointerText(home), before);
   assert.equal(existsSync(join(home, 'versions', '0.0.2')), false);
 
-  // Answers --version correctly, then fails a real command.
   buildVersion(fixtures, '0.0.3', { runOutput: 'WRONG' });
   await assert.rejects(upgrade({ version: '0.0.3', home, install }), (err) => {
     assert.equal(err.code, 'upgrade_failed');
@@ -410,8 +386,6 @@ test('the launcher runs the version the pointer names, and its own copy without 
   assert.equal(pointedRun.status, 0);
   assert.equal(pointedRun.stdout, RUN_MARKER);
 
-  // A pointer that names a launcher instead of the CLI is ignored, not followed:
-  // following it would be a spawn loop.
   const looped = join(root, 'loop-home');
   mkdirSync(looped, { recursive: true });
   writeFileSync(join(looped, POINTER_FILE), `${JSON.stringify({ version: '0.0.2', bin: 'bin/janua.js' })}\n`);
@@ -429,8 +403,6 @@ test('a swap whose moved tree does not answer is undone and the previous copy re
   await upgrade({ version: '0.0.1', home, install });
   const before = pointerText(home);
 
-  // A broken tree already at the target name, so the swap has to move it aside,
-  // and a candidate that only tells the truth while it sits under `.stage-`.
   const target = join(home, 'versions', '0.0.2');
   mkdirSync(target, { recursive: true });
   writeFileSync(join(target, 'original.txt'), 'previous copy\n');
@@ -527,8 +499,6 @@ test('a lock left by a crash blocks the next upgrade until someone removes it', 
   await upgrade({ version: '0.0.1', home, install });
   const before = pointerText(home);
 
-  // An old pid is not evidence that the upgrade is gone, so the lock is honoured
-  // rather than reclaimed: only the operator knows what is still running.
   const lockDir = join(home, LOCK_FILE);
   const ownerFile = join(lockDir, 'owner.json');
   mkdirSync(lockDir, { recursive: true });
@@ -548,7 +518,6 @@ test('a lock left by a crash blocks the next upgrade until someone removes it', 
   assert.equal(pointerText(home), before, 'the old version stays current');
   assert.ok(existsSync(ownerFile), 'the lock is still there, untouched');
 
-  // The recovery the message names: confirm nothing is running, delete, retry.
   rmSync(lockDir, { recursive: true, force: true });
   const receipt = await upgrade({ version: '0.0.2', home, install });
   assert.equal(receipt.switched, true);
@@ -563,8 +532,6 @@ test('a lock left after the pointer moved still serves the new version, and reco
   await upgrade({ version: '0.0.1', home, install });
   await upgrade({ version: '0.0.2', home, install });
 
-  // The kill landed after the pointer write and before the release: the new
-  // version is installed, verified, and current, and only the lock is left over.
   const lockDir = join(home, LOCK_FILE);
   mkdirSync(lockDir, { recursive: true });
   writeFileSync(
@@ -616,8 +583,6 @@ test('the default install asks for the published package and no lifecycle noise'
     '--no-fund',
   ]);
 
-  // The command must name npm itself, and a prefix with a space must stay one
-  // argument. Without the leading `npm` the shell runs a command called install.
   const line = npmCommandLine(['install', '--prefix', join('a b', 'c'), '@nathwn12/janua@1.2.3']);
   if (process.platform === 'win32') {
     assert.equal(line.shell, true);

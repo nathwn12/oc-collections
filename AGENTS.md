@@ -17,3 +17,7 @@
 ## Reporting
 
 - Never paste check output the script did not print. There is no captured output block in `README.md`; run the script and quote its real output.
+
+## Releases
+
+- Every npm release must carry an npm-version README with an exact npm version badge and the official install command; the published README is part of the release contract.

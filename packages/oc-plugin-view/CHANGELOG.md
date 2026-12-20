@@ -2,7 +2,17 @@
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-12-18
 
+### Changed
+
+- Development pin `@opencode/plugin` 2.5.1 -> 2.6.3 (exact), together with the repo-root `bun.lock`; `@opentui/core` / `@opentui/solid` dev pins stay `^0.9.18`. Peer ranges unchanged (`@opencode/plugin` `>=2.3.2 <3`). This patch clears the published 0.2.6; no runtime behaviour changed.
+
+## [0.2.6] - 2026-12-16
+
+### Changed
+
+- Development pins move to `@opencode/plugin` 2.5.1 (exact) and `@opentui/core` / `@opentui/solid` `^0.9.18`. Peer ranges: `@opencode/plugin` `>=2.3.2 <3`, `@opentui/core` `>=0.8.0` (new peer) and `@opentui/solid` `>=0.8.0`. The README Requirements no longer claim a `solid-js` peer (the manifest declares none; `solid-js` stays a devDependency), and `docs/GUIDE.md` now ships in the tarball. This patch clears the published 0.2.5.
 - npm metadata alignment: README wording and keywords refreshed (cosmetic).
 - Failed plugins now sort before active ones in the sidebar, keeping alphabetical order inside each group.
 - Server entry ids now render as their plugin name: the sidebar label strips one trailing `.host` segment (`flight-deck.host` reads as `flight-deck`), while the `source.target`/`path` fallbacks and the self-exclusion are unchanged.

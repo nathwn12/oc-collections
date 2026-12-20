@@ -8,12 +8,7 @@ import { createRealtimeTps, RT_SAMPLE_WINDOW_MS, type RealtimeTps } from "../src
 import { createActiveTime } from "../src/tui/session-elapsed.js";
 import { createTpsReader } from "../src/tui/session-tps.js";
 
-// Resource-bound regressions. Each test drives the production factory and
-// observes internal state through a test-side spy: these are memory and I/O
-// fixes, so the observable is a count or a retained size, never a drawn
-// character. Every spy is restored in the finally block.
 
-/** Capture Maps that receive values of a given shape, without a production hook. */
 function captureMap(shape: readonly string[]): { found: Map<unknown, Map<unknown, unknown>>; restore: () => void } {
   const original = Map.prototype.set;
   const found = new Map<unknown, Map<unknown, unknown>>();
@@ -26,8 +21,6 @@ function captureMap(shape: readonly string[]): { found: Map<unknown, Map<unknown
       typeof value === "object" && value !== null && !Array.isArray(value) &&
       shape.every((field) => field in (value as object))
     ) {
-      // Store the owning Map, not the value: the value's shape identifies the
-      // map whose size we need to inspect.
       original.call(found, this, this);
     }
     return original.call(this, key, value);
@@ -67,7 +60,6 @@ describe("resource bounds", () => {
       let at = 1_000_000;
       createRealtimeTps(context, { now: () => at });
       const step = 120;
-      // 5,000 deltas over ten simulated minutes, with no rate() call at all.
       for (let index = 0; index < 5_000; index += 1) {
         at = 1_000_000 + index * step;
         for (const handler of handlers.get("session.text.delta") ?? []) {
@@ -76,7 +68,6 @@ describe("resource bounds", () => {
       }
       const ring = rings.get("s");
       expect(ring).toBeDefined();
-      // One sample per step inside the window, plus the boundary one.
       expect(ring!.length).toBeLessThanOrEqual(Math.ceil(RT_SAMPLE_WINDOW_MS / step) + 1);
     } finally {
       (Map.prototype as unknown as { set: unknown }).set = original;
@@ -105,13 +96,10 @@ describe("resource bounds", () => {
     emit();
     at += RT_SAMPLE_WINDOW_MS;
     emit();
-    // The first sample sits exactly at the window edge: still included by
-    // rate()'s own filter, so 200 tokens over 5 s paints 40. Trimming on
-    // write must not move that boundary.
     expect(tracker.rate("s", ["s"])).toBe(40);
   });
 
-  test("the ledger reads the file once until its mtime changes, and record reads at most once", () => {
+  test("the ledger loads once, serves reads from memory, and merges external raises on flush", () => {
     const directory = mkdtempSync(join(tmpdir(), "fd-ledger-cache-"));
     const path = join(directory, "totals.json");
     writeFileSync(path, JSON.stringify({ root: 1 }));
@@ -128,22 +116,26 @@ describe("resource bounds", () => {
         return readFileSync(file, "utf8");
       },
     };
-    // The seam counts read-side calls without patching builtin modules.
     const options = { path, io };
     try {
       const ledger = createLifetimeTotals(options);
       for (let index = 0; index < 10; index += 1) expect(ledger.read("root")).toBe(1);
       expect(reads).toBe(1);
+      expect(stats).toBe(1);
       ledger.record("root", 2);
+      expect(ledger.read("root")).toBe(2);
       expect(reads).toBe(1);
-      // A changed mtime invalidates the cached parse: another process can raise
-      // the file, and we must see its figure rather than hold a stale one.
+      expect(stats).toBe(1);
       writeFileSync(path, JSON.stringify({ root: 3 }));
       const later = new Date(Date.now() + 10_000);
       utimesSync(path, later, later);
-      expect(ledger.read("root")).toBe(3);
+      expect(ledger.read("root")).toBe(2);
+      expect(stats).toBe(1);
+      ledger.dispose();
       expect(reads).toBe(2);
-      expect(stats).toBe(12);
+      expect(stats).toBe(2);
+      expect(ledger.read("root")).toBe(3);
+      expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ root: 3 });
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -202,8 +194,6 @@ describe("resource bounds", () => {
     try {
       const reader = createTpsReader(context, { elapsedMsOf: () => 1_000 }, "family", tracker);
       expect(reader.sessionTps("root", { time: { created: 0 } }).avg).toBe(500);
-      // One traversal, no quadratic includes scan, no recomputation in the
-      // two other places that used to call familyIds again.
       expect(familyReads).toBe(1);
       expect(includesCalls).toBe(0);
       expect(passed[0]).toEqual(["root", ...members]);
@@ -224,8 +214,6 @@ describe("resource bounds", () => {
     (Intl as unknown as { DateTimeFormat: typeof Intl.DateTimeFormat }).DateTimeFormat = Counting;
     try {
       const at = Date.UTC(2026, 9, 27, 14, 32, 7);
-      // A presentation no other fixture uses, so the module-level cache is
-      // cold for this spy even when every test file shares one process.
       const options = {
         locale: "en-GB", dateStyle: "medium" as const, timeStyle: "short" as const,
         hour12: false, timeZone: "UTC",
@@ -248,7 +236,6 @@ describe("resource bounds", () => {
   });
 
   test("numeric memos are byte-identical to the pre-change formatter across the edge table", () => {
-    // Verbatim pre-change implementations, called directly and uncached.
     const units = [["M", 1_000_000], ["B", 1_000_000_000], ["T", 1_000_000_000_000]] as const;
     const uncachedCount = (value: number): string => {
       if (value < 1_000) return String(Math.round(value));
@@ -268,12 +255,10 @@ describe("resource bounds", () => {
       expect(formatCount(value)).toBe(uncachedCount(value));
       expect(formatCost(value)).toBe(uncachedCost(value));
     }
-    // A second pass with the memos warm must still agree byte for byte.
     for (const value of values) {
       expect(formatCost(value)).toBe(uncachedCost(value));
       expect(formatCount(value)).toBe(uncachedCount(value));
     }
-    // The single-entry memo skips recomputation on an immediate repeat.
     const originalRound = Math.round;
     const originalToFixed = Number.prototype.toFixed;
     let rounds = 0;

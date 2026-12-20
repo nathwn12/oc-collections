@@ -51,9 +51,9 @@ test("newestUserMessage uses time.created, not array order", () => {
   expect(newestUserMessage([...rows].reverse())?.text).toBe("newest");
 });
 
-test("newestUserMessage refuses an unstamped user row instead of guessing", () => {
+test("newestUserMessage ignores an unstamped row and picks the newest stamped row", () => {
   expect(newestUserMessage([{ type: "user", text: "no stamp" }])).toBeUndefined();
-  expect(newestUserMessage([userMsg("ok", { time: { created: 1 } }), { type: "user", text: "no stamp" }])).toBeUndefined();
+  expect(newestUserMessage([userMsg("ok", { time: { created: 1 } }), { type: "user", text: "no stamp" }])?.text).toBe("ok");
 });
 
 test("newestUserMessage unwraps a data response and handles no user", () => {

@@ -1,6 +1,6 @@
 {
   "name": "@nathwn12/oc-bifrost",
-  "version": "1.7.4",
+  "version": "1.7.11",
   "description": "Run V1-era OpenCode plugins on V2: supported hooks bridge, the rest refuse out loud.",
   "keywords": [
     "opencode",
@@ -11,7 +11,8 @@
     "plugin-loader",
     "plugin-manager",
     "compatibility",
-    "bridge"
+    "bridge",
+    "plugin"
   ],
   "license": "MIT",
   "author": "nathwn12",
@@ -61,12 +62,12 @@
     "@opencode/plugin": ">=2.2.6 <3"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.4.2",
-    "@types/node": "^26.6.11",
+    "@opencode/plugin": "2.6.3",
+    "@types/node": "^26.6.12",
     "typescript": "^7.0.2"
   },
   "engines": {
-    "node": ">=22"
+    "node": "^22.23.4 || ^24.22.1 || >=26.12.1"
   },
   "bugs": "https://github.com/nathwn12/oc-collections/issues",
   "homepage": "https://github.com/nathwn12/oc-collections/tree/main/packages/oc-bifrost",

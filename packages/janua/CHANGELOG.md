@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [0.6.8] - 2026-12-16
 
 - MCP skills (SEP-2640): serve the package's skills folder via `@modelcontextprotocol/server` `loadSkills`/`attach`, add `skills/terminals/SKILL.md`, and ship `skills/` in the npm package.
 - npm metadata alignment: README wording and keywords refreshed (cosmetic).

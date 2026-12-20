@@ -58,10 +58,10 @@ test("selectPackages: a path outside the plan is ignored, not fatal", () => {
   assert.deepEqual(selectPackages(["packages/gone/x.js"], NAMES), [])
 })
 
-test("the static steps are the six CI static steps, in gate order", () => {
+test("the static steps are the six CI static steps plus scripts-test superset, in gate order", () => {
   assert.deepEqual(
     STATIC_STEPS.map((step) => step.name),
-    ["vocabulary", "launchers", "structural index", "index self-test", "docs check", "docs self-test"],
+    ["vocabulary", "launchers", "structural index", "index self-test", "docs check", "docs self-test", "mcp conformance", "launcher self-test", "scripts tests"],
   )
 })
 

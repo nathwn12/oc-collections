@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-18
+
+### Changed
+
+- Dev dependency `@opencode/plugin` 2.5.1 -> 2.6.3 (exact), together with the repo-root `bun.lock`; peer range `>=2.3.2 <3` unchanged and the version-gate test's pin literal is aligned to 2.6.3. Version 0.8.2 -> 0.8.3 clears the published 0.8.2; no runtime behaviour changed.
+
+## [0.8.2] - 2026-12-16
+
+### Changed
+
+- Dev dependency `@opencode/plugin` 2.4.6 -> 2.5.1; peer spelling normalized `^2.3.2` to `>=2.3.2 <3` (equivalent range, matches the README). `docs/GUIDE.md` now ships in the npm tarball. Version 0.7.5 -> 0.8.2 clears the published 0.8.1; no runtime behaviour changed.
+- `talk_send` and `talk_inbox` enforce parent and child session separation. Parents may address their own children or other parents. Children may address only their own parent. All other targets are refused.
+
 ### Fixed
 
 - The tool contracts now name `session` (never `session_id`), state that a positive `wait` polls for the peer's idle boundary instead of a fixed delay, and say plainly that queue delivery was removed and only `delivery: "steer"` is accepted. The envelope carried by every send and the candidate list returned for unknown or ambiguous titles are spelled out in both tool descriptions and the README.

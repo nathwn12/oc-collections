@@ -1,33 +1,3 @@
-/**
- * Minimal, dependency-free tar.gz reader for the `github:` snapshot route.
- *
- * Deliberately narrow — this is NOT a general-purpose tar extractor:
- *
- *   - gzip in, regular files out, in memory. Directory entries are skipped;
- *     symlinks, hardlinks, device nodes, and FIFOs are REFUSED and never
- *     materialized.
- *   - ustar is supported including the split `prefix` field (real GitHub
- *     repository archives use it — 97 of the 298 entries in
- *     `obra/superpowers@v6.4.2` carry a prefix), plus pax extended headers
- *     (`x` / `g`) and GNU long names (`L`).
- *   - The archive must be rooted at exactly one top-level directory
- *     (`<repo>-<sha>`); that segment is stripped from every extracted path,
- *     and an entry outside it is refused as hostile.
- *   - Safety, on untrusted input: absolute paths, `..`/`.`/empty segments,
- *     backslashes, NUL, Windows alternate-data-stream `:`, duplicate paths,
- *     and paths that resolve outside the cache root are all refused. Nothing
- *     here ever writes; the caller materializes under its own guarded root.
- *   - Caps are hard and never truncate: uncompressed bytes, file count, and
- *     per-path length. A breach raises `limit`; the caller degrades loudly.
- *
- * Error kinds, so the caller can choose its response:
- *   - `unsafe`             — a path escape or ambiguous duplicate. The caller
- *                            refuses the whole snapshot (never executes it).
- *   - `unsupported-entry`  — a link/device entry. Refused; caller may fall
- *                            back to the single-file route loudly.
- *   - `limit`              — a named cap was breached. Caller may fall back.
- *   - `malformed`          — the bytes are not a tar this reader can trust.
- */
 import { gunzipSync } from "node:zlib"
 
 const BLOCK = 512
@@ -46,30 +16,23 @@ export class ArchiveError extends Error {
 }
 
 export interface ArchiveLimits {
-  /** Hard cap on the UNCOMPRESSED archive size (headers and padding included). */
   maxBytes: number
-  /** Hard cap on the number of regular files extracted. */
   maxFiles: number
-  /** Refuse a resolved repo-relative path longer than this. Default 512. */
   maxPathLength?: number
 }
 
 export interface ArchiveFile {
-  /** Repo-relative path with forward slashes (the top-level directory stripped). */
   path: string
-  /** The file's bytes, a view onto the in-memory gunzip output. */
   bytes: Uint8Array
 }
 
 export interface ArchiveContents {
   files: ArchiveFile[]
-  /** Sum of the extracted regular files' byte lengths. */
   totalBytes: number
 }
 
 const UTF8 = new TextDecoder("utf-8")
 
-/** Escape control characters and cap length before a name reaches a message. */
 function display(value: string, max = 160): string {
   const escaped = value.replace(/[\u0000-\u001f\u007f\u0080-\u009f]/g, (c) =>
     `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
@@ -77,16 +40,10 @@ function display(value: string, max = 160): string {
   return escaped.length > max ? `${escaped.slice(0, max)}…(truncated)` : escaped
 }
 
-/** Decode a field, trimming only TRAILING NUL padding. An embedded NUL
- * survives the decode and is refused by resolveEntryName — a truncated field
- * (e.g. "nul\0name.txt" -> "nul") would silently rename hostile input, and
- * "nul" is a Windows device name. */
 function readField(field: Uint8Array): string {
   return UTF8.decode(field).replace(/\0+$/, "")
 }
 
-/** Decode a NUL-terminated blob (GNU long name/linkname payload): only the
- * trailing terminator is padding; embedded NULs must reach the validators. */
 function readCString(data: Uint8Array): string {
   return UTF8.decode(data).replace(/\0+$/, "")
 }
@@ -98,7 +55,6 @@ function isZeroBlock(block: Uint8Array): boolean {
   return true
 }
 
-/** Octal (space/NUL padded) or GNU base-256; `undefined` when the field is invalid. */
 function parseNumeric(field: Uint8Array): number | undefined {
   if (field.length === 0) return undefined
   const first = field[0] ?? 0
@@ -110,10 +66,6 @@ function parseNumeric(field: Uint8Array): number | undefined {
     }
     return value
   }
-  // Numeric fields are NUL/space terminated by spec; the checksum field in
-  // particular is `<octal>\0 ` (NUL then a space). Truncating at the first
-  // NUL is CORRECT here — unlike name fields, nothing after the terminator
-  // carries meaning, and embedded junk then fails the octal regex below.
   const end = field.indexOf(0)
   const text = UTF8.decode(end === -1 ? field : field.subarray(0, end)).trim()
   if (text === "") return 0
@@ -122,7 +74,6 @@ function parseNumeric(field: Uint8Array): number | undefined {
   return Number.isSafeInteger(value) ? value : undefined
 }
 
-/** Unsigned checksum, the classic tar check (chksum bytes counted as spaces). */
 function verifyChecksum(header: Uint8Array, offset: number): void {
   const expected = parseNumeric(header.subarray(148, 156))
   if (expected === undefined) {
@@ -137,12 +88,11 @@ function verifyChecksum(header: Uint8Array, offset: number): void {
   }
 }
 
-/** pax extended header records: `<decimal length> <key>=<value>\n`, length-prefixed. */
 function parsePax(data: Uint8Array): Record<string, string> {
   const records: Record<string, string> = {}
   let position = 0
   while (position < data.length) {
-    if (data[position] === 0) break // trailing NUL padding
+    if (data[position] === 0) break
     const space = data.indexOf(0x20, position)
     if (space === -1) throw new ArchiveError("malformed", "pax record has no length separator")
     const lengthText = UTF8.decode(data.subarray(position, space))
@@ -165,11 +115,6 @@ function parsePax(data: Uint8Array): Record<string, string> {
   return records
 }
 
-/**
- * Validate one entry's name and strip the single top-level directory.
- * Returns the repo-relative path, or `""` for the top-level directory itself.
- * Any escape attempt is `unsafe`: the caller must refuse the whole snapshot.
- */
 function resolveEntryName(raw: string, topLevelLower: string, isDirectory: boolean, maxPathLength: number): string {
   const name = isDirectory ? raw.replace(/\/+$/, "") : raw
   const label = display(name)
@@ -192,8 +137,6 @@ function resolveEntryName(raw: string, topLevelLower: string, isDirectory: boole
   }
   const relative = segments.slice(1)
   for (const segment of relative) {
-    // Windows alternate data streams: "file:stream" would write outside the
-    // materialized file. Refused rather than sanitized.
     if (segment.includes(":")) {
       throw new ArchiveError("unsafe", `archive entry "${label}" contains ":" (a Windows alternate-data-stream separator)`)
     }
@@ -206,7 +149,6 @@ function resolveEntryName(raw: string, topLevelLower: string, isDirectory: boole
   return resolved
 }
 
-/** True when a gunzip failure is the output cap rather than a corrupt stream. */
 function isSizeError(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException | undefined)?.code
   if (code === "ERR_BUFFER_TOO_LARGE") return true
@@ -214,11 +156,6 @@ function isSizeError(error: unknown): boolean {
   return /larger than|maxoutputlength|maximum/i.test(message)
 }
 
-/**
- * Read a gzipped tar into memory, strip `topLevel/` from every path, and
- * return only its regular files — with every cap enforced and every escape
- * refused. Never writes to disk.
- */
 export function readTarGz(compressed: Uint8Array, topLevel: string, limits: ArchiveLimits): ArchiveContents {
   if (!Number.isSafeInteger(limits.maxBytes) || limits.maxBytes <= 0) {
     throw new ArchiveError("limit", "the archive reader needs a positive maxBytes cap")
@@ -276,27 +213,22 @@ export function readTarGz(compressed: Uint8Array, topLevel: string, limits: Arch
     const data = tar.subarray(dataStart, dataStart + size)
     offset = dataStart + Math.ceil(size / BLOCK) * BLOCK
 
-    // Metadata entries apply to the entry that follows them.
     if (typeByte === 0x78) {
-      // 'x' — pax extended header for the next entry
       pendingPax = parsePax(data)
       continue
     }
-    if (typeByte === 0x67) continue // 'g' — global pax; nothing it carries affects extraction here
+    if (typeByte === 0x67) continue
     if (typeByte === 0x4c) {
-      // 'L' — GNU long name for the next entry
       pendingName = readCString(data)
       continue
     }
-    if (typeByte === 0x4b) continue // 'K' — GNU long linkname; no link is ever materialized
+    if (typeByte === 0x4b) continue
 
     const fieldName = joinUstarName(header)
     const rawName = pendingName ?? pendingPax?.["path"] ?? fieldName
     pendingName = undefined
     pendingPax = undefined
 
-    // A name ending in "/" is a directory marker by tar convention, even when
-    // the type byte says "regular file" — GitHub's own archives mix both forms.
     const isDirectory = typeByte === 0x35 || rawName.endsWith("/")
     const resolved = resolveEntryName(rawName, topLevelLower, isDirectory, maxPathLength)
     if (isDirectory) continue
@@ -327,7 +259,6 @@ export function readTarGz(compressed: Uint8Array, topLevel: string, limits: Arch
   return { files, totalBytes }
 }
 
-/** ustar splits long names across `prefix` (155) + `name` (100). */
 function joinUstarName(header: Uint8Array): string {
   const prefix = readField(header.subarray(345, 500))
   const name = readField(header.subarray(0, 100))

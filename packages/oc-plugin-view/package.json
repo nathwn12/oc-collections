@@ -1,6 +1,6 @@
 {
   "name": "oc-plugin-view",
-  "version": "0.2.2",
+  "version": "0.2.7",
   "description": "See every loaded OpenCode server plugin in the sidebar, without opening a dialog.",
   "type": "module",
   "license": "MIT",
@@ -38,18 +38,19 @@
     "README.md",
     "LICENSE",
     "CHANGELOG.md",
+    "docs/GUIDE.md",
     "assets",
     "!src/**/*.test.*"
   ],
   "engines": {
-    "node": ">=22",
+    "node": "^22.23.4 || ^24.22.1 || >=26.12.1",
     "bun": ">=1.4.0"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "bun test",
     "compile": "bun scripts/build.ts",
-    "check": "bun run typecheck && bun test",
+    "check": "bun run typecheck && bun test && bun run check:dist",
     "check:dist": "bun run compile && git diff --exit-code -- dist",
     "prepublishOnly": "node ../../scripts/check-version-cell.mjs . && bun run check && bun run compile"
   },
@@ -59,15 +60,14 @@
   "peerDependencies": {
     "@opentui/core": ">=0.8.0",
     "@opentui/solid": ">=0.8.0",
-    "solid-js": ">=1.9.0",
-    "@opencode/plugin": ">=2.3.2"
+    "@opencode/plugin": ">=2.3.2 <3"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.4.2",
-    "@opentui/core": "0.9.9",
-    "@opentui/solid": "0.9.9",
+    "@opencode/plugin": "2.6.3",
+    "@opentui/core": "^0.9.18",
+    "@opentui/solid": "^0.9.18",
     "@types/bun": "^1.4.5",
-    "solid-js": "1.9.20",
+    "solid-js": "1.9.21",
     "typescript": "^7.0.2"
   },
   "peerDependenciesMeta": {
@@ -78,9 +78,6 @@
       "optional": true
     },
     "@opentui/solid": {
-      "optional": true
-    },
-    "solid-js": {
       "optional": true
     }
   },

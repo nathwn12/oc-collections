@@ -6,6 +6,9 @@ import path from "node:path"
 import { resolveSpec } from "../dist/index.js"
 import { discover } from "../dist/discover.js"
 import {
+  REGISTRY_INSTALL_MAX_BUFFER,
+  REGISTRY_INSTALL_TIMEOUT_MS,
+  defaultRegistryInstall,
   isBareRegistrySpecifier,
   parseRegistrySpecifier,
   registryCacheId,
@@ -15,22 +18,6 @@ import {
   resolveRegistryPlugin,
 } from "../dist/registry.js"
 
-/**
- * registry: specifiers - install a plugin FROM THE NPM REGISTRY into a
- * bifrost-owned cache directory and mount whatever it resolves to.
- *
- * Verified facts this slice builds on: `src/index.ts:110-112` said "npm
- * support is not built yet" and `src/index.ts:114-139` (`resolveSpec`) threw
- * `unsupportedSpecifierMessage` (`:83-88`) for everything outside
- * `preset:`/`github:`/paths (`README.md:56,98`; pinned by
- * `test/resolve.test.js:45-51` and `test/github.test.js:236-243`, both
- * updated by this slice).
- *
- * All hermetic: the spawned install is modelled behind the injectable
- * `install` runner, which materializes a fixture package and returns a canned
- * `installedBy` label. Exactly ONE case touches the network, opt-in via
- * `OC_BIFROST_REGISTRY_LIVE=1`.
- */
 
 const DIR = path.resolve("some", "session", "dir")
 
@@ -38,20 +25,9 @@ function tmpRoot() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "oc-bifrost-registry-test-"))
 }
 
-/**
- * A record written by a Windows host spells its separators with a backslash.
- * Built from its code point rather than written out literally, so this file
- * carries no backslash path shape for the outward-content gate to read as a
- * private UNC path.
- */
 const WINDOWS_SEP = String.fromCharCode(92)
 const windowsSeparated = (...parts) => parts.join(WINDOWS_SEP)
 
-/**
- * A fake spawned installer: materializes `node_modules/<name>/` with the
- * given manifest fields and entry file, and returns the canned label. Counts
- * its own invocations so tests prove the warm path spawns nothing.
- */
 function fakeInstall({ name, version = "1.2.3", entry = "index.js", manifest = {}, content = 'export default { id: "demo", setup() {} }\n' }) {
   const calls = []
   const install = async (dir, bare) => {
@@ -130,13 +106,10 @@ test("resolveSpec: bun: strips the prefix and records the alias manager", () => 
 
 
 test("resolveSpec: malformed registry specs refuse loudly, never guess", () => {
-  // Empty remainder behind a prefix: the parser's own invalid-specifier refusal.
   assert.throws(() => resolveSpec("npm:", DIR), /invalid registry specifier/)
   assert.throws(() => resolveSpec("pnpm:", DIR), /invalid registry specifier/)
   assert.throws(() => resolveSpec("bun:@scope", DIR), /invalid registry specifier/)
   assert.throws(() => resolveSpec("npm:pkg@", DIR), /invalid registry specifier/)
-  // Unknown schemes and path-shaped junk are not registry specs: the
-  // accepted-forms refusal (a refusal is a feature).
   assert.throws(() => resolveSpec("foo:bar", DIR), /unsupported specifier/)
   assert.throws(() => resolveSpec("foo:bar", DIR), /accepted forms are: preset:, github:/)
 })
@@ -227,11 +200,6 @@ test("resolveRegistryPlugin: the installed entry resolves via the package's own 
 })
 
 test("resolveRegistryPlugin: a nested entry survives the cold -> warm round trip", async () => {
-  // Regression (1.6.5): the cold path stored `path.relative` verbatim, so on
-  // Windows the record held `dist\entry.mjs` - and the warm path refused the
-  // backslash, so a package that mounted on a cold install failed the very next
-  // start. Both halves are asserted here: the record is portable, and the warm
-  // load resolves the nested entry from it.
   const root = tmpRoot()
   try {
     const spec = parseRegistrySpecifier("oc-todo@0.4.0")
@@ -260,9 +228,6 @@ test("resolveRegistryPlugin: a nested entry survives the cold -> warm round trip
 })
 
 test("resolveRegistryPlugin: a record holding a Windows-separated entry still loads", async () => {
-  // The pre-fix layout on a Windows host. Normalizing the separators before the
-  // shape check heals the cache; refusing it would force a re-install of bytes
-  // that are already verified.
   const root = tmpRoot()
   try {
     const spec = parseRegistrySpecifier("oc-todo@0.4.0")
@@ -289,8 +254,6 @@ test("resolveRegistryPlugin: a record holding a Windows-separated entry still lo
 })
 
 test("resolveRegistryPlugin: a traversal entry is still refused after normalization", async () => {
-  // The separator normalization must not open a hole: a record that points out
-  // of the installed package is refused on BOTH separator spellings.
   const root = tmpRoot()
   try {
     const spec = parseRegistrySpecifier("oc-todo@0.4.0")
@@ -376,19 +339,7 @@ test("registryMountNote: pnpm: and bun: say plainly they are aliases installed t
   }
 })
 
-/* ---- shell-injection belt: hostile specifiers refuse loudly and never install ---- */
 
-/**
- * Command injection on Windows (1.6.0): the range charset accepted `&`/`|`
- * and the npm fallback spawned `npm.cmd` via `cmd.exe /c`, so `pkg@1&...` ran
- * as a SECOND command. These cases model that failing state: each hostile
- * bare must draw the NAMED belt refusal from the parser AND from the
- * resolver, and the injected installer must NEVER be called. The resolver
- * cases hand-build the spec object (as a caller that skipped the parser
- * would), proving the belt sits before the install, not just in the parser.
- * The belt covers the FULL control-character range (`\x00`-`\x1f`, `\x7f`):
- * BEL, VT, ESC and DEL below model the previously omitted slice.
- */
 const HOSTILE_BARES = [
   "pkg@1&whoami",
   "pkg@1|whoami",
@@ -442,7 +393,42 @@ test("registry belt: a legitimate complex range still installs (no over-blocking
   }
 })
 
-/* ---- opt-in live integration: ONE real install of a tiny real package ---- */
+test("defaultRegistryInstall: a sleeping npm install is cut off near the injected timeout and names the cause", async () => {
+  const root = tmpRoot()
+  const savedPath = process.env.PATH
+  const savedNpmExecpath = process.env.npm_execpath
+  try {
+    const shimDir = path.join(root, "bin")
+    fs.mkdirSync(shimDir, { recursive: true })
+    const marker = path.join(root, "npm-marker.txt")
+    const cli = path.join(shimDir, "npm-cli.js")
+    fs.writeFileSync(
+      cli,
+      `const fs = require("node:fs");\ntry { fs.writeFileSync(${JSON.stringify(marker)}, "invoked\\n"); } catch {}\nsetTimeout(() => {}, 10000);\n`,
+    )
+    assert.ok(REGISTRY_INSTALL_TIMEOUT_MS >= 60000 && REGISTRY_INSTALL_TIMEOUT_MS <= 300000, "default registry timeout must be between 60s and 300s")
+    assert.ok(REGISTRY_INSTALL_MAX_BUFFER > 1024 * 1024, "default registry maxBuffer must exceed the 1MiB node default")
+    process.env.npm_execpath = cli
+    process.env.PATH = shimDir
+    const dir = path.join(root, "cache")
+    const started = Date.now()
+    assert.throws(
+      () => defaultRegistryInstall(dir, "left-pad", { timeoutMs: 2000 }),
+      /npm \(`npm install --no-save --legacy-peer-deps` via npm-cli\.js\): timed out after 2000ms \(ETIMEDOUT\)/,
+    )
+    const elapsed = Date.now() - started
+    assert.equal(fs.existsSync(marker), true, "the fake npm must have been invoked")
+    assert.ok(elapsed >= 1500 && elapsed < 9000, `sleeping npm must be cut off near 2000ms, took ${elapsed}ms`)
+  } finally {
+    if (savedPath === undefined) delete process.env.PATH
+    else process.env.PATH = savedPath
+    if (savedNpmExecpath === undefined) delete process.env.npm_execpath
+    else process.env.npm_execpath = savedNpmExecpath
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+
 
 test(
   "registry: LIVE install of escape-string-regexp mounts what the registry resolves to",

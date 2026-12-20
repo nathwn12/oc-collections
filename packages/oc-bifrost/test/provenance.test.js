@@ -3,15 +3,6 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import { gitBlobSha, sha256Hex } from "../scripts/vendor-lib.mjs"
 
-/**
- * Provenance drift guard.
- *
- * The pin lives in three independent copies — the bytes, the recorded
- * provenance, and the version constant. Nothing keeps them in sync at
- * runtime, so they drift silently the moment one is updated and another is
- * forgotten. This test is what stops that: it recomputes everything from the
- * actual `vendor/rtk.ts` and asserts all three copies still agree.
- */
 
 const read = (relative) => fs.readFileSync(new URL(relative, import.meta.url), "utf8")
 

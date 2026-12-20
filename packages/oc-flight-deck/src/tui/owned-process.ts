@@ -1,8 +1,7 @@
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
-// Windows has no Node Job Object API. This in-process PowerShell helper uses
-// only process/job handles; it never opens credentials or alternate tokens.
-// The server is born suspended and cannot run before assignment to our job.
 const supervisor = String.raw`
 using System;
 using System.ComponentModel;
@@ -112,11 +111,50 @@ public static class FlightDeckOwned {
 }
 `;
 
-/** Start a private native process enclosed in an owned Windows job. */
+export function ownedProcessCacheFile(): string {
+  const directory = process.env.OC_FLIGHT_DECK_OWNED_CACHE_DIR ?? join(tmpdir(), "oc-flight-deck-owned");
+  const hash = createHash("sha256").update(supervisor).digest("hex");
+  return join(directory, hash + ".dll");
+}
+
 export function ownedProcess(command: string, args: string[], ownerPid = process.pid): { command: string; args: string[] } {
   const encoded = (value: string) => Buffer.from(value).toString("base64");
   const decode = (value: string) => `[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded(value)}'))`;
-  const script = `$ErrorActionPreference='Stop'\nAdd-Type -TypeDefinition @'\n${supervisor}\n'@\n` +
+  const cacheFile = ownedProcessCacheFile();
+  const cacheDirectory = dirname(cacheFile);
+  const sourceDefinition = `$source = @'\n${supervisor}\n'@`;
+  const load = [
+    "$loaded = $false",
+    "try {",
+    "  if (Test-Path -LiteralPath $cacheFile) {",
+    "    Add-Type -Path $cacheFile",
+    "    $null = [FlightDeckOwned]",
+    "    $loaded = $true",
+    "  }",
+    "} catch { $loaded = $false }",
+    "if (-not $loaded) {",
+    "  $tmpFile = $null",
+    "  try {",
+    "    [IO.Directory]::CreateDirectory($cacheDirectory) | Out-Null",
+    "    $tmpFile = Join-Path $cacheDirectory ('.tmp-' + [Guid]::NewGuid().ToString('N') + '.dll')",
+    "    Add-Type -TypeDefinition $source -OutputAssembly $tmpFile",
+    "    try { [IO.File]::Move($tmpFile, $cacheFile); $tmpFile = $null } catch {",
+    "      try { [IO.File]::Delete($cacheFile); [IO.File]::Move($tmpFile, $cacheFile); $tmpFile = $null } catch {}",
+    "    }",
+    "    if ($tmpFile -ne $null) {",
+    "      try { Add-Type -Path $tmpFile; $null = [FlightDeckOwned]; $loaded = $true } catch { $loaded = $false }",
+    "    }",
+    "    if (-not $loaded -and (Test-Path -LiteralPath $cacheFile)) {",
+    "      try { Add-Type -Path $cacheFile; $null = [FlightDeckOwned]; $loaded = $true } catch { $loaded = $false }",
+    "    }",
+    "  } catch { $loaded = $false }",
+    "  try { if ($tmpFile -ne $null) { [IO.File]::Delete($tmpFile) } } catch {}",
+    "}",
+    "if (-not $loaded) {",
+    "  Add-Type -TypeDefinition $source",
+    "}",
+  ].join("\n");
+  const script = `$ErrorActionPreference='Stop'\n${sourceDefinition}\n$cacheDirectory=${decode(cacheDirectory)}\n$cacheFile=${decode(cacheFile)}\n${load}\n` +
     `$command=${decode(command)}\n$argsList=${decode(JSON.stringify(args))}|ConvertFrom-Json\n` +
     `exit [FlightDeckOwned]::Run($command,[string[]]$argsList,${ownerPid})`;
   return {

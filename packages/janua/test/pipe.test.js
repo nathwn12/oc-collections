@@ -1,9 +1,3 @@
-// The pipe fast path: `run` uses node's own spawn with piped stdio by default,
-// because a ConPTY costs about a second and a one-shot command rarely needs a
-// terminal. tty: true is the opt-back-in and keeps the PTY behaviour intact.
-//
-// Timing is not asserted here; `pipe: true` in pty_list is the observable that
-// the process did not start under a PTY, and the CLI check measures the gain.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -24,8 +18,6 @@ async function waitForExit(manager, reference, cursor = 0, timeoutMs = 10000) {
   return state;
 }
 
-// A pid is gone only when signalling it says so: EPERM means the process is
-// still there but owned elsewhere, so it is not treated as gone.
 async function waitForGone(pid, timeoutMs = 5000) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
@@ -123,9 +115,6 @@ test('run kills a pipe tree when timeoutMs runs out', async (t) => {
   assert.equal(stopped.exited, true, 'a timed-out pipe run must kill the tree unless keep is true');
 });
 
-// The pipe child is spawned detached on POSIX so it leads its own process
-// group. A timeout must therefore reach the whole tree: the shell's background
-// child is exactly what a direct child.kill would leave running.
 test('a POSIX timeout kills the pipe process group, not just the direct child', { skip: process.platform === 'win32' }, async (t) => {
   const manager = new SessionManager();
   t.after(() => manager.killAll());
@@ -227,8 +216,6 @@ test('write reaches a live pipe session, and an exited one keeps the typed error
 
   const killed = await manager.kill('pipe-live');
   assert.equal(killed.exited, true);
-  // kill confirms the pid is gone; 'close' is what marks the session exited,
-  // and only then is a write refused rather than fed to a dead pipe.
   const stopped = await waitForExit(manager, 'pipe-live');
   assert.equal(stopped.exited, true);
   assert.throws(
@@ -236,7 +223,6 @@ test('write reaches a live pipe session, and an exited one keeps the typed error
     (err) => err.code === 'pty_write_failed' && /exited/.test(err.message),
   );
 
-  // A run that exited on its own is just as closed as a killed one.
   const finished = await manager.run({ command: NODE, args: ['-e', '0'], timeoutMs: 15000 });
   assert.throws(
     () => manager.write(finished.sessionId, 'x'),
@@ -270,7 +256,6 @@ test('write to a pipe session sends a newline, not a carriage return', async (t)
   });
   assert.match(withNewline.data, /HEX:780a/, 'a pipe must receive LF (0a), not CR (0d)');
 
-  // newline:false still sends exactly the data and no line ending.
   assert.deepEqual(manager.write(result.sessionId, 'y', false), { ok: true });
   const bare = await manager.read(result.sessionId, {
     cursor: withNewline.cursor,
@@ -327,9 +312,6 @@ test('a missing command is spawn_failed on the pipe path', async (t) => {
   );
 });
 
-// The same PATH resolution as a PTY, but spawn hands cmd.exe one pre-escaped
-// command line: Windows must pass it verbatim or the embedded quotes arrive
-// backslash-escaped and cmd reports the whole line as an unknown command.
 test('a batch shim runs through the pipe path with its arguments intact', { skip: WINDOWS_ONLY }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'janua-pipe-shim-'));
   const manager = new SessionManager();

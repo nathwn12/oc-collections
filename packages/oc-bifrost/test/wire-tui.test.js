@@ -6,52 +6,17 @@ import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { wireTui, unwireTui, __setWireTuiSeamForTests } from "../dist/wire-tui.js"
 
-/**
- * wire-tui: the opt-in TUI wiring step of oc-bifrost provisioning -
- *
- *   - wrapper: a `tui.tsx` re-export at the tree root, created ONLY when the
- *     tree lacks a loadable `tui.{ts,tsx}` (a directory does not count);
- *     idempotent - a loadable file means no write, ever. The re-export target
- *     is the tree's own `exports["./tui"]` / `tui` field / a discovered
- *     `src/tui/index.tsx`, derived BEFORE any existing wrapper is consulted.
- *     A wrapper this module wrote carries its managed marker (a file the
- *     pre-derive 1.4.0 release wrote has the exact legacy bytes): it is healed
- *     against the derived target -
- *     removed when the target is none, rewritten when the target moved - and
- *     a user-authored file is never deleted. A tree that ships NONE of those
- *     entries is a clean skip - no wrapper, no cli.json entry, an
- *     informational row - while a DECLARED target that names no real file
- *     inside the tree is refused loudly
- *   - cli.json: a TEXT merge that splices ONLY the `plugins` key. The exact
- *     entry string is `url.pathToFileURL(treeDir).href` (forward slashes,
- *     matching the live, load-verified entry form) and dedupe is by that
- *     exact string. Every unrelated byte - `$schema`, comments, other keys -
- *     survives byte-for-byte (golden compares below)
- *   - concurrency: the live client rewrites cli.json itself, so every write
- *     is guarded by an mtime check with re-read/re-merge, up to 3 attempts,
- *     then a loud refusal. The seam hook (`__setWireTuiSeamForTests`)
- *     simulates that concurrent writer
- *   - unwireTui removes ONLY what wireTui added (its inline-marked entries /
- *     the whole key it auto-created), byte-preserving everything else, and
- *     returns false when there is nothing to do. With an `entry` argument it
- *     removes only that tree's managed entry
- *
- * All paths live in tmp dirs; no real machine paths appear anywhere.
- */
 
 const WRAPPER_MARKER = "// oc-bifrost: managed TUI entry"
 
-/** The managed wrapper body this module writes for a tree-relative target. */
 function wrapperFor(target) {
   return `${WRAPPER_MARKER}\nexport { default } from "./${target}";\n`
 }
 
-/** The exact wrapper the pre-derive 1.4.0 release wrote for EVERY tree (1.4.1 derived the target). */
 const LEGACY_WRAPPER_CONTENT = 'export { default } from "./src/tui/index.tsx";\n'
 
 const WRAPPER_CONTENT = wrapperFor("src/tui/index.tsx")
 
-/** Write a tree with a package manifest and/or a real nested TUI entry file. */
 function writeTuiTree(tree, { manifest, files = {} } = {}) {
   fs.mkdirSync(tree, { recursive: true })
   if (manifest !== undefined) fs.writeFileSync(path.join(tree, "package.json"), JSON.stringify(manifest))
@@ -63,8 +28,6 @@ function writeTuiTree(tree, { manifest, files = {} } = {}) {
   return tree
 }
 
-// The exact marker comments wire-tui writes (the byte-level ownership
-// contract unwireTui relies on; keep these in lockstep with src/wire-tui.ts).
 const CREATED_KEY_MARKER = "// oc-bifrost: managed TUI entry (key auto-created; safe to remove with it)"
 const ENTRY_MARKER = "// oc-bifrost: managed TUI entry"
 
@@ -75,17 +38,6 @@ function tmpRoot() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "oc-bifrost-wire-test-"))
 }
 
-/**
- * A tree directory carrying the discovered `src/tui/index.tsx` target.
- *
- * A REAL provisioned tree that HAS a TUI ships a determinable entry, and every
- * fixture whose subject is the cli.json merge/unwire needs one - without it the
- * wire step is a clean skip (nothing written, cli.json never opened) and the
- * code under test is never reached. Trees whose subject IS the absence of an
- * entry pass `{ tuiEntry: false }`; a tree that DECLARES an entry it does not
- * ship is built with `writeTuiTree(..., { manifest: { exports: { "./tui": ... } } })`
- * and must refuse loudly.
- */
 function writeTreeAt(dir, { tuiEntry = true } = {}) {
   fs.mkdirSync(dir, { recursive: true })
   if (tuiEntry) {
@@ -107,7 +59,6 @@ function writeCli(root, content) {
   return cli
 }
 
-/** Parse a cli.json carrying `//`-comment markers by stripping comment lines. */
 function readCliJson(cli) {
   return JSON.parse(
     fs
@@ -298,13 +249,10 @@ test("wireTui: a tui.ts that is a DIRECTORY does not count as loadable; a tui.ts
   }
 })
 
-/* ---- managed wrapper healing (a warm cache from an earlier version) ---- */
 
 test("wireTui: heals a warm-cache stale managed wrapper with no derived target - wrapper removed, tree skipped and unwired", async () => {
   const root = tmpRoot()
   try {
-    // The warm cache: a tree that ships NO TUI entry, carrying the hardcoded
-    // wrapper 1.4.0 wrote, and a cli.json that already registered the tree.
     const tree = writeTuiTree(writeTree(root, { tuiEntry: false }), { manifest: { name: "widget", version: "1.0.0" } })
     const wrapperPath = path.join(tree, "tui.tsx")
     fs.writeFileSync(wrapperPath, LEGACY_WRAPPER_CONTENT)
@@ -329,9 +277,6 @@ test("wireTui: heals a warm-cache stale managed wrapper with no derived target -
 test("wireTui: rewrites a legacy unmarked wrapper to the newly derived target with the managed marker", async () => {
   const root = tmpRoot()
   try {
-    // The manifest declares ./tui somewhere else; 1.4.0 still wrote the
-    // hardcoded discovered-path wrapper. The derived target is authoritative,
-    // so a wrapper we wrote must be rewritten to it, never treated as an entry.
     const tree = writeTuiTree(writeTree(root), {
       manifest: { name: "widget", version: "1.0.0", exports: { "./tui": "./tui/deck.tsx" } },
       files: { "tui/deck.tsx": "export default {}\n" },
@@ -356,9 +301,6 @@ test("wireTui: rewrites a legacy unmarked wrapper to the newly derived target wi
 test("wireTui: a managed wrapper never hides a broken declaration - declared-missing refuses, wrapper untouched", async () => {
   const root = tmpRoot()
   try {
-    // The declaration itself is broken (the declared file is absent). A
-    // managed wrapper from an earlier version must not turn that into a
-    // silent wire, and must not be rewritten to a target that does not exist.
     const tree = writeTuiTree(writeTree(root, { tuiEntry: false }), {
       manifest: { name: "widget", version: "1.0.0", exports: { "./tui": "./src/tui/index.tsx" } },
     })
@@ -408,9 +350,6 @@ test("wireTui: healing is idempotent - a second pass over a healed tree writes n
 test("wireTui: a user-authored tui.tsx is never deleted, even when the tree declares no TUI target", async () => {
   const root = tmpRoot()
   try {
-    // No declaration and no src/tui/index.tsx: the derived target is `none`,
-    // but a loadable USER file is still the tree's own entry - nothing
-    // without our marker is bifrost's to remove (or rewrite).
     const tree = writeTuiTree(writeTree(root, { tuiEntry: false }), { manifest: { name: "widget", version: "1.0.0" } })
     const wrapperPath = path.join(tree, "tui.tsx")
     const authored = "export default { mount() {} }\n"
@@ -438,11 +377,6 @@ test("wireTui: a user-authored tui.tsx is never deleted, even when the tree decl
 test("wireTui: a user-authored tui.ts beside a stale managed tui.tsx stays wired - the managed shadow is removed, the user's file untouched", async () => {
   const root = tmpRoot()
   try {
-    // A tree that ships a user-authored root tui.ts AND carries a stale
-    // managed wrapper from the pre-derive release. The host probes root `tui`
-    // by extension, and Bun probes .tsx BEFORE .ts (import.bun.ts:8), so the
-    // managed wrapper SHADOWS the user's entry: it must go, the user's file
-    // must survive byte-for-byte, and the tree must stay registered.
     const tree = writeTuiTree(writeTree(root, { tuiEntry: false }), { manifest: { name: "widget", version: "1.0.0" } })
     const userEntry = "export default { mount() {} }\n"
     fs.writeFileSync(path.join(tree, "tui.ts"), userEntry)
@@ -466,9 +400,6 @@ test("wireTui: a user-authored tui.ts beside a stale managed tui.tsx stays wired
 test("wireTui: a single-quoted managed cli.json entry is matched and unwired - and the reported reason is true", async () => {
   const root = tmpRoot()
   try {
-    // JSONC accepts single-quoted strings, so a managed entry may be spelled
-    // with them. Healing must compare the parsed value: the entry really is
-    // unwired, and the skip row may not claim a removal that did not happen.
     const tree = writeTuiTree(writeTree(root, { tuiEntry: false }), { manifest: { name: "widget", version: "1.0.0" } })
     const wrapperPath = path.join(tree, "tui.tsx")
     fs.writeFileSync(wrapperPath, LEGACY_WRAPPER_CONTENT)
@@ -497,9 +428,6 @@ test("wireTui: a single-quoted managed cli.json entry is matched and unwired - a
 test("wireTui: a stale managed wrapper with an empty cli.json removes the wrapper without claiming an unwire that never happened", async () => {
   const root = tmpRoot()
   try {
-    // The wrapper is ours to remove, but this cli.json never carried a
-    // `plugins` key at all: the skip row may report the wrapper removal,
-    // never an unwire that did not occur.
     const tree = writeTuiTree(writeTree(root, { tuiEntry: false }), { manifest: { name: "widget", version: "1.0.0" } })
     const wrapperPath = path.join(tree, "tui.tsx")
     fs.writeFileSync(wrapperPath, LEGACY_WRAPPER_CONTENT)
@@ -529,7 +457,6 @@ test("wireTui: healing one tree unwires only that tree - a second wired tree sta
     await wireTui(treeA, cli)
     await wireTui(treeB, cli)
 
-    // A later snapshot of tree A drops its TUI entry; tree B is unaffected.
     fs.rmSync(path.join(treeA, "src", "tui", "index.tsx"))
     const out = await wireTui(treeA, cli)
 
@@ -660,7 +587,6 @@ test("wireTui: a user entry identical to ours is deduped and never claimed (no m
   }
 })
 
-/* ---- concurrent writer (the client rewrites cli.json live) ---- */
 
 test("wireTui: a concurrent rewrite between read and write is re-read and its settings preserved", async () => {
   const root = tmpRoot()
@@ -672,11 +598,8 @@ test("wireTui: a concurrent rewrite between read and write is re-read and its se
       beforeWrite: () => {
         rewrites++
         if (rewrites === 1) {
-          // The live client rewrites cli.json between our read and our write.
           fs.writeFileSync(cli, '{\n  "verbosity": 9\n}\n')
           const st = fs.statSync(cli)
-          // Strictly increasing mtime: the filesystem truncates to whole
-          // milliseconds, so a fixed offset could collide across rounds.
           fs.utimesSync(cli, st.atime, new Date(st.mtimeMs + 5_000 + rewrites))
         }
       },
@@ -737,6 +660,44 @@ test("wireTui: a writer that races on every attempt is refused loudly, naming th
 })
 
 
+test("wireTui: a concurrent rewrite during the temp-write window is re-read and preserved, never renamed over", async () => {
+  const root = tmpRoot()
+  try {
+    const tree = writeTree(root)
+    const cli = writeCli(root, '{\n  "verbosity": 2\n}\n')
+    let rewrites = 0
+    __setWireTuiSeamForTests({
+      beforeRename: () => {
+        rewrites++
+        if (rewrites === 1) {
+          fs.writeFileSync(cli, '{\n  "verbosity": 9\n}\n')
+          const st = fs.statSync(cli)
+          fs.utimesSync(cli, st.atime, new Date(st.mtimeMs + 5_000 + rewrites))
+        }
+      },
+    })
+    try {
+      const out = await wireTui(tree, cli)
+      assert.equal(rewrites, 2, "attempt 1 detects the change before rename, attempt 2 re-reads and merges cleanly")
+      const expected = [
+        "{",
+        `  "plugins": [`,
+        `    ${CREATED_KEY_MARKER}`,
+        `    "${out.entry}"`,
+        `  ],`,
+        '  "verbosity": 9',
+        "}",
+        "",
+      ].join("\n")
+      assert.equal(fs.readFileSync(cli, "utf8"), expected, "the concurrent writer during the temp-write window must survive the re-merge")
+    } finally {
+      __setWireTuiSeamForTests(null)
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test("unwireTui: round-trips a created key byte-for-byte (golden)", async () => {
   const root = tmpRoot()
   try {
@@ -788,9 +749,6 @@ test("unwireTui: removes only our entry from a user-owned plugins array, restori
       const cli = writeCli(path.join(root, name), before)
       await wireTui(tree, cli)
       assert.equal(await unwireTui(cli), true, `${name}: unwire must report the change`)
-      // The no-trailing and empty cases restore byte-for-byte. In the
-      // trailing case the dangling comma directly before our marker is taken
-      // with our pair so the restored array never keeps a stray separator.
       const expected = before === '{\n  "plugins": ["keep-me",]\n}\n' ? '{\n  "plugins": ["keep-me"]\n}\n' : before
       assert.equal(fs.readFileSync(cli, "utf8"), expected, `${name}: user bytes must be restored exactly`)
     }
@@ -830,9 +788,6 @@ test("unwireTui: a user entry added AFTER ours unwires to a parseable array - on
     const entry = pathToFileURL(tree).href
     const cli = writeCli(root, '{\n  "plugins": ["u1","u2"]\n}\n')
     await wireTui(tree, cli)
-    // The user appends their own entry after our managed pair. The comma after
-    // our entry is now THEIR separator - claiming it (plus the leading one)
-    // would splice out both and leave "u2" "u3" (a JSON syntax error).
     fs.writeFileSync(cli, `{\n  "plugins": ["u1","u2",\n    ${ENTRY_MARKER}\n    "${entry}", "u3"\n]\n}\n`)
     assert.equal(await unwireTui(cli), true)
     const after = fs.readFileSync(cli, "utf8")
@@ -853,7 +808,6 @@ test("unwireTui: a user entry BETWEEN two of ours unwires to a valid array (coal
     const cli = writeCli(root, '{\n  "plugins": ["u1","u2"]\n}\n')
     await wireTui(treeA, cli)
     await wireTui(treeB, cli)
-    // The user inserts their own entry between our two managed entries.
     fs.writeFileSync(
       cli,
       `{\n  "plugins": ["u1","u2",\n    ${ENTRY_MARKER}\n    "${urlA}", "uX",\n    ${ENTRY_MARKER}\n    "${urlB}"\n]\n}\n`,
@@ -874,7 +828,6 @@ test("unwireTui: keeps user entries that were added after we created the key", a
     const entry = pathToFileURL(tree).href
     const cli = writeCli(root, "{}\n")
     await wireTui(tree, cli)
-    // The user edits the managed key afterwards, adding their own entry.
     fs.writeFileSync(
       cli,
       `{\n  "plugins": [\n    ${CREATED_KEY_MARKER}\n    "${entry}",\n    "user-added"\n  ]\n}\n`,
@@ -904,8 +857,6 @@ test("wireTui: a splice that would leave a malformed plugins array is refused lo
   const root = tmpRoot()
   try {
     const tree = writeTree(root)
-    // The user's file already lacks a separator; any splice keeps it malformed,
-    // so the pre-write validation must refuse rather than rewrite.
     const before = '{\n  "plugins": ["a" "b"]\n}\n'
     const cli = writeCli(root, before)
     await assert.rejects(
@@ -956,7 +907,6 @@ test("wireTui and unwireTui: refuse loudly on a file that is not a balanced JSON
   }
 })
 
-/* ---- family prune: re-provisioning a plugin replaces its previous managed entry ---- */
 
 test("wireTui: prune-then-add replaces the previous managed entry for the same plugin family", async () => {
   const root = tmpRoot()
@@ -1052,14 +1002,10 @@ test("wireTui: dedupes the new entry by parsed value - a single-quoted copy is n
   }
 })
 
-/* ---- identity in the marker: keyed prune + guarded legacy fallback ---- */
 
 test("wireTui: a repo whose name extends another's (widget vs widget--extra) is never pruned", async () => {
   const root = tmpRoot()
   try {
-    // The blocking counterexample: `acme--widget--extra--...` CONTAINS the
-    // family `acme--widget--`, so a raw substring test would delete the
-    // different plugin's managed entry. The `--`-segment guard must reject it.
     const extraTree = writeTreeAt(
       path.join(root, "github", "v2", "acme--widget--extra--commitX--default-digestX", "tree"),
     )
@@ -1107,7 +1053,6 @@ test("wireTui: keyed replacement - a second mount at a new cache dir with the sa
     assert.ok(!after.includes(entryA), "the old URL must be pruned by exact key")
     assert.equal(after.split(`[keyWidget]`).length - 1, 1, "exactly one keyed marker may remain")
 
-    // A keyed entry is still removable by the unchanged unwire semantics.
     assert.equal(await unwireTui(cli), true)
     assert.deepEqual(readCliJson(cli), {}, "untargeted unwire must remove the keyed entry and its created key")
   } finally {
@@ -1142,9 +1087,6 @@ test("wireTui: a keyless legacy flight-deck entry at a changed ref is pruned (ex
 test("wireTui: a keyed entry is pruned by exact key even when the family is absent from the URL (long owner+repo truncation)", async () => {
   const root = tmpRoot()
   try {
-    // The 96-char slice in githubCacheId can drop the owner--repo family from
-    // the cache-dir name entirely. A keyless fallback could then never match;
-    // a KEYED block is claimed by exact key, with no URL test at all.
     const oldTree = writeTreeAt(path.join(root, "unrelated-cache-name-a", "tree"))
     const newTree = writeTreeAt(path.join(root, "unrelated-cache-name-b", "tree"))
     const oldEntry = pathToFileURL(oldTree).href
@@ -1255,7 +1197,6 @@ test("unwireTui: a legacy bare-marker entry unwires both targeted and untargeted
   }
 })
 
-/* ---- idempotence: a repeat wire must never re-claim the entry it just wrote ---- */
 
 test("wireTui: a second wire with the same tree and key writes nothing (idempotent)", async () => {
   const root = tmpRoot()
@@ -1309,14 +1250,10 @@ test("wireTui: a repeat wire keeps a managed entry at the array head in place", 
   }
 })
 
-/* ---- keyless fallback: exact canonical shape, never a segment count ---- */
 
 test("wireTui: a widget@x--y (ref with --) never claims a widget--extra legacy entry", async () => {
   const root = tmpRoot()
   try {
-    // Both names split to 5 segments, so a bare segment-count rule would
-    // claim the unrelated plugin. The canonical-shape rule sees ours != 4 and
-    // skips the fallback entirely.
     const newTree = writeTreeAt(path.join(root, "github", "v2", "acme--widget--x--y--default-fedcba9876543210", "tree"))
     const otherTree = writeTreeAt(
       path.join(root, "github", "v2", "acme--widget--extra--default--default-0011223344556677", "tree"),
@@ -1364,8 +1301,6 @@ test("wireTui: degenerate treeFamily ('/' and '--') with no key prunes nothing",
     const otherEntry = pathToFileURL(otherTree).href
     const seed = `{\n  "plugins": [\n    ${ENTRY_MARKER}\n    "${otherEntry}"\n  ]\n}\n`
 
-    // "/" makes `value.includes("/" + treeFamily)` true for every file URL, so
-    // the shape gate is the only thing standing between it and a wrong claim.
     const slash = writeCli(path.join(root, "slash"), seed)
     await wireTui(newTree, slash, { treeFamily: "/" })
     assert.ok(fs.readFileSync(slash, "utf8").includes(otherEntry), "'/' must not prune an unrelated managed entry")
@@ -1381,12 +1316,10 @@ test("wireTui: degenerate treeFamily ('/' and '--') with no key prunes nothing",
 
 const SERVER_WRAPPER_MARKER = "// oc-bifrost: managed server entry"
 
-/** The managed root index.ts body this module writes for a tree-relative server target. */
 function serverWrapperFor(target) {
   return `${SERVER_WRAPPER_MARKER}\nexport { default } from "./${target}";\n`
 }
 
-/** A tree with a TUI entry AND a server entry file at `serverRel`. */
 function writeServerTree(root, serverRel = "src/index.ts") {
   const tree = writeTree(root)
   const entry = path.join(tree, ...serverRel.split("/"))

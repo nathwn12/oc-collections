@@ -8,11 +8,6 @@ import { createReporter } from "../dist/report.js"
 
 const testDirectory = dirname(fileURLToPath(import.meta.url))
 
-/**
- * Every test name the suite registers, read from the source of test/*.test.js.
- * Names must be string literals; a dynamically built name is deliberately not
- * discoverable here, because the matrix contract needs an exact, greppable name.
- */
 function suiteTestNames() {
   const names = new Set()
   for (const file of readdirSync(testDirectory).filter((name) => name.endsWith(".test.js"))) {

@@ -7,6 +7,8 @@
 
 The plugin registers one sidebar rail and one ticker. On every tick it reads what the host already recorded and redraws the rows that changed; it never writes to the session and never blocks a turn.
 
+Requires OpenCode V2 with `@opencode/plugin` >=2.3.2 <3, plus host-supplied `@opentui/core` >=0.8.0, `@opentui/solid` >=0.8.0 and `solid-js` >=1.9.0 <2 (see the README Requirements section).
+
 **Three scopes decide which numbers you see.** `cost`, `tokens`, `cache`, `reasoning` and `tps` roll up the open conversation plus the subagent sessions the host links to it by `parentID`. `project` covers every session in the project. `elapsed` counts active turn time, not wall clock. The link is the host's own: an independently spawned top-level session is not counted as a child, and `project` is the surface for that.
 
 **Refresh behaviour.** The rail ticks every `refresh` milliseconds (default `100`, allowed range 0–60000; values 1–15 clamp up to 16). While nothing is happening the tick backs off to about one second, so an idle session costs almost nothing. `refresh: 0` turns the ticker off entirely: clock-derived rows then move only when the host fires an event, and a row that needs a tick to change its number simply stops moving. Host events always redraw immediately, whatever the interval.
@@ -14,6 +16,13 @@ The plugin registers one sidebar rail and one ticker. On every tick it reads wha
 **Restart safety.** Elapsed time and speed are recomputed from the assistant-turn spans the host recorded, not accumulated in memory, so a restart does not reset the clock and elapsed time never steps backwards while the host still reports those turns.
 
 **Config precedence.** Host plugin options beat `flight-deck.jsonc`, which beats the defaults, merged key by key. A bad value restores its default and raises a one-time toast naming the key.
+
+## Known limits
+
+- **Cost is an estimate, not a bill.** Spend and lifetime use recorded charges where the host has them and catalog prices where it does not. A figure marked `>=` is a floor: host history is incomplete, so the true figure can be higher.
+- **Realtime speed is estimated.** The `rt` rate estimates tokens from streaming delta bytes because the host publishes real counts only at step end. The `avg` rate uses settled turns only.
+- **Elapsed depends on host spans.** Elapsed time is recomputed from the assistant-turn spans the host recorded for the session and its subagents. Spans the host did not record are not counted, so elapsed is active generation time, not wall clock.
+- **Platforms.** CI tests run on Windows and Linux. macOS is not tested, and no claim is made for it.
 
 ## Panels
 
@@ -127,7 +136,7 @@ One global file: `~/.config/opencode/flight-deck.jsonc`. The `.json` name is als
 | --- | --- | --- |
 | **`notifications.enabled`** | `true` | The one-key off switch; `false` silences every toast. |
 | **`notifications.config`** | `true` | The one-time toast naming a bad config key. |
-| **`notifications.copy`** | `true` | The toast for an unverified copy. |
+| **`notifications.copy`** | `true` | The toast for a copy the host did not confirm. |
 | **`notifications.caution`** | `true` | The opt-in caution toast. Every flag only silences. |
 
 **Layout**
@@ -243,7 +252,7 @@ The plugin exposes no tools and no CLI: it draws, and the host owns the session.
 
 | Command | What it returns |
 | --- | --- |
-| `opencode plugin check` | Whether every configured plugin loads. Run it first when the rail does not draw. |
+| `opencode plugin check` | Whether an update is available for a configured plugin. |
 | `opencode plugin list` | The loaded plugins, including `oc-flight-deck`. |
 | `opencode debug paths` | The config root that holds `flight-deck.jsonc`. |
 
@@ -251,7 +260,7 @@ The shipped `flight-deck.example.jsonc` is a complete starting file, and `flight
 
 ## Troubleshooting
 
-**The rail does not draw.** Run `opencode plugin check`, confirm `oc-flight-deck` is in the loaded list, then restart. A rail with `sidebar.enabled: false` is loaded but invisible by design.
+**The rail does not draw.** Run `opencode plugin list`, confirm `oc-flight-deck` is in the loaded list, then restart. A rail with `sidebar.enabled: false` is loaded but invisible by design.
 
 **A row is missing.** Only rows named in `sidebar.rows` draw, and the default list is 11 of them; add the rest by name. Unknown names are ignored with a one-time warning. With `persist: false`, a row with no data yet is omitted rather than drawn as a zero.
 
@@ -278,6 +287,7 @@ The shipped `flight-deck.example.jsonc` is a complete starting file, and `flight
 - The caution annunciator only reports. It never aborts, kills, retries, or blocks a turn.
 - One global config file, no per-project override: a per-repo look is a non-feature here.
 - No tools are registered, so nothing in this package is callable by an agent.
+- The `./tui` export loads only inside the OpenCode TUI host. It imports `opentui:runtime-module:*` ids so its signals and memos share the host's Solid instance. Plain Node has no loader for that scheme: `import "oc-flight-deck/tui"` throws `ERR_UNSUPPORTED_ESM_URL_SCHEME` by design. The package root has no such restriction.
 
 ## Links
 

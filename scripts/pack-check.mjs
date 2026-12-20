@@ -6,7 +6,10 @@
  *   - no .gitignore / .npmignore / node_modules / .env* / lockfile / test tree,
  *   - the manifest inside the tarball is byte-equal to the built manifest,
  *   - every declared entry point (main, bin, exports targets) is present,
- *   - every `files` entry exists in the tarball (catches a dist-less pack).
+ *   - every `files` entry exists in the tarball (catches a dist-less pack),
+ *   - LICENSE present and in `files`, assets/signature-glyph.svg present,
+ *     description == README <strong> lead, no *.tgz in the package root,
+ *     and docs/spec/checker.md pins the docs-check.json checker version/SHA.
  *
  * The sanctioned path is `bun run pack:check`, which runs check + build first;
  * a bare `npm pack` can still produce a dist-less tarball (this guard only
@@ -76,6 +79,30 @@ function isForbidden(entry) {
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex")
 
+function packContentProblems(dir, pkg) {
+  const problems = []
+  if (!fs.existsSync(path.join(dir, "LICENSE"))) problems.push("LICENSE missing")
+  else if (!(pkg.files ?? []).includes("LICENSE")) problems.push("LICENSE not in files")
+  if (!fs.existsSync(path.join(dir, "assets", "signature-glyph.svg"))) problems.push("assets/signature-glyph.svg missing")
+  const readmePath = path.join(dir, "README.md")
+  const strong = fs.existsSync(readmePath) ? fs.readFileSync(readmePath, "utf8").match(/<strong>([\s\S]*?)<\/strong>/) : null
+  const normalize = (text) => text.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim()
+  if (!strong) problems.push("README has no <strong> lead")
+  else if (normalize(strong[1]) !== normalize(pkg.description ?? "")) problems.push("description != README <strong> lead")
+  const tarballs = fs.readdirSync(dir).filter((file) => file.endsWith(".tgz"))
+  if (tarballs.length > 0) problems.push("tgz in package root: " + tarballs.join(", "))
+  return problems
+}
+
+function specPinProblems() {
+  const problems = []
+  const config = JSON.parse(fs.readFileSync(path.join(ROOT, "docs-check.json"), "utf8"))
+  const spec = fs.readFileSync(path.join(ROOT, "docs", "spec", "checker.md"), "utf8")
+  if (!spec.includes(config.checker.version)) problems.push("docs/spec/checker.md does not pin checker version " + config.checker.version)
+  if (!spec.includes(config.checker.sha256)) problems.push("docs/spec/checker.md does not pin checker SHA-256 " + config.checker.sha256)
+  return problems
+}
+
 function main() {
   const raw = process.argv.slice(2)
   const packageAt = raw.indexOf("--package")
@@ -111,10 +138,15 @@ function main() {
   const outRoot = fs.mkdtempSync(path.join(os.tmpdir(), "oc-collections-pack-check-"))
   const failures = []
 
+  const pinProblems = specPinProblems()
+  console.log(`spec checker pin: ${pinProblems.length ? "FAIL " + pinProblems.join("; ") : "matches docs-check.json"}`)
+  if (pinProblems.length > 0) failures.push("docs/spec/checker.md")
+
   try {
     for (const dir of selected) {
       const pkgPath = path.join(dir, "package.json")
       const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"))
+      const contentProblems = packContentProblems(dir, pkg)
       const destination = path.join(outRoot, path.basename(dir))
       fs.mkdirSync(destination, { recursive: true })
 
@@ -159,12 +191,13 @@ function main() {
         return !entries.some((entry) => entry === `package/${clean}` || entry.startsWith(`package/${clean}/`))
       })
 
-      const ok = forbidden.length === 0 && manifestEqual && missingEntries.length === 0 && missingFiles.length === 0
+      const ok = forbidden.length === 0 && manifestEqual && missingEntries.length === 0 && missingFiles.length === 0 && contentProblems.length === 0
       console.log(`  tarball: ${filename} (${entries.length} entries)`)
       console.log(`  forbidden entries: ${forbidden.length ? forbidden.join(", ") : "none"}`)
       console.log(`  manifest byte-equal: ${manifestEqual}`)
       console.log(`  entry points present: ${missingEntries.length ? "MISSING " + missingEntries.join(", ") : `yes (${declared.size})`}`)
       console.log(`  files entries present: ${missingFiles.length ? "MISSING " + missingFiles.join(", ") : `yes (${requiredFiles.length})`}`)
+      console.log(`  pack contents: ${contentProblems.length ? "FAIL " + contentProblems.join("; ") : "ok (LICENSE in files, glyph, description == README lead, no tgz)"}`)
       console.log(`  ${ok ? "PASS" : "FAIL"}`)
       if (!ok) failures.push(pkg.name)
     }

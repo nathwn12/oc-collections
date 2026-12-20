@@ -1,7 +1,3 @@
-// Read-only fan-out planner. It does not send anything and adds no tool: the
-// existing talk_send transport already addresses one session per call. A caller
-// that wants a group takes this plan and executes the returned targets itself,
-// so talk_send's input/output typing is untouched.
 export const BROADCAST_MAX = 20;
 
 export function broadcastPlan(sessions, text, opts = {}) {

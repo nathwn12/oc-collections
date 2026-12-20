@@ -1,6 +1,3 @@
-// Read-only projection of board rows: filter + limit/cursor pagination.
-// Pure, so the tool and the tests judge exactly the same rule. The returned
-// `rows` keep the five contract fields; lease metadata is never projected.
 import { BOARD_STATES } from './board.mjs';
 
 export const VIEW_MAX_LIMIT = 100;

@@ -25,7 +25,6 @@ describe("go usage normalization", () => {
     expect(usage?.windows[0]).toEqual({ id: "5h", used: 50, limit: 100, ratio: 0.5 });
     expect(usage?.windows[1]?.ratio).toBe(0.01);
     expect(usage?.windows[2]?.ratio).toBe(0.9);
-    // Updated-at is not a reset time: it must never surface as resetAtMs.
     expect(usage?.windows.every((w) => w.resetAtMs === undefined)).toBe(true);
   });
 
@@ -41,7 +40,6 @@ describe("go usage normalization", () => {
     expect(usage?.windows[0]?.ratio).toBe(0.5);
     expect(usage?.windows[0]?.resetAtMs).toBe(1_700_000_000_000);
     expect(usage?.windows[1]?.ratio).toBe(0.25);
-    // A bare count has no known limit, so no fabricated ratio.
     expect(usage?.windows[2]?.used).toBe(3);
     expect(usage?.windows[2]?.ratio).toBeUndefined();
   });
@@ -55,7 +53,6 @@ describe("go usage normalization", () => {
     });
     expect(named?.windows.map((w) => w.id)).toEqual(["5h", "1w"]);
     expect(named?.windows[0]?.ratio).toBe(0.5);
-    // A relative reset is deliberately not turned into an absolute instant.
     expect(named?.windows[1]?.resetAtMs).toBeUndefined();
 
     const bare = [{ id: "1m", usage: 1, limit: 2 }];
@@ -90,7 +87,6 @@ describe("go usage normalization", () => {
       const zero = normalizeGoUsage({ rollingUsage: 50, rollingLimit: limit });
       expect(zero?.windows[0]?.ratio).toBeUndefined();
     }
-    // A zero use against a positive limit is a legitimate ratio of zero.
     expect(normalizeGoUsage({ rollingUsage: 0, rollingLimit: 100 })?.windows[0]?.ratio).toBe(0);
   });
 
@@ -131,7 +127,6 @@ describe("go tone and reset suffix", () => {
     expect(goTone({ id: "5h", ratio: 0.899_999 })).toBe("normal");
     expect(goTone({ id: "5h", ratio: 0.9 })).toBe("error");
     expect(goTone({ id: "5h", ratio: 1.5 })).toBe("error");
-    // No ratio is never an error: unknown is not a warning.
     expect(goTone({ id: "5h" })).toBe("normal");
     expect(goTone({ id: "5h", used: 9, limit: 10 })).toBe("normal");
   });
@@ -146,18 +141,13 @@ describe("go tone and reset suffix", () => {
     expect(goResetSuffix({ id: "5h", ratio: 0.95, resetAtMs: now + 5_000 }, now)).toBe(" · 5s");
     expect(goResetSuffix({ id: "5h", ratio: 1.2, resetAtMs: now + 5 * 86_400_000 }, now)).toBe(" · 5d");
 
-    // A calm bar gets no hint even when a reset time is known.
     expect(goResetSuffix({ id: "5h", ratio: 0.5, resetAtMs: now + 3_600_000 }, now)).toBeUndefined();
-    // Error but the reset is already past, or never known.
     expect(goResetSuffix({ id: "5h", ratio: 0.95, resetAtMs: now - 1 }, now)).toBeUndefined();
     expect(goResetSuffix({ id: "5h", ratio: 0.95 }, now)).toBeUndefined();
     expect(goResetSuffix({ id: "5h", ratio: 0.95, resetAtMs: Number.NaN }, now)).toBeUndefined();
   });
 });
 
-// The response shape observed live from `GET /zen/go/v1/usage`: each window is
-// `{ status, percent, resetsAt }`, where `percent` is 0–100 of the window USED
-// and `resetsAt` is an ISO-8601 string.
 const LIVE = {
   usage: {
     rolling: { status: "ok", percent: 0, resetsAt: "2026-09-26T13:07:26.662Z" },
@@ -186,7 +176,6 @@ describe("verified live Go usage shape", () => {
     const weekly = normalizeGoUsage(LIVE)?.windows[1];
     expect(weekly?.ratio).toBe(0.79);
     expect(goTone(weekly!)).toBe("normal");
-    // A reset hint beside a calm bar is noise, so none is shown.
     expect(goResetSuffix(weekly!, now)).toBeUndefined();
 
     const hot = { id: "5h" as const, ratio: 0.95, resetAtMs: now + 2 * 3_600_000, status: "ok" };
@@ -204,19 +193,15 @@ describe("verified live Go usage shape", () => {
     const usage = normalizeGoUsage({
       usage: { weekly: { status: "ok", percent: "79", resetsAt: "2026-09-28T00:00:00.000Z" } },
     });
-    // No usable ratio and no use/limit pair, so no window is built at all.
     expect(usage).toBeUndefined();
   });
 
   test("clamps a percent above 100 to fully spent rather than dropping it", () => {
-    // Over the limit is the state this row exists to reveal, so it must render
-    // (clamped to a full dial + error), not vanish as if the payload were junk.
     for (const percent of [100, 150]) {
       const usage = normalizeGoUsage({ usage: { weekly: { status: "ok", percent } } });
       expect(usage?.windows[0]?.ratio).toBe(1);
       expect(goTone(usage!.windows[0]!)).toBe("error");
     }
-    // A negative or non-numeric percent is still garbage, not a clamped window.
     expect(normalizeGoUsage({ usage: { weekly: { status: "ok", percent: -1 } } })).toBeUndefined();
     expect(normalizeGoUsage({ usage: { weekly: { status: "ok", percent: "150" } } })).toBeUndefined();
     expect(normalizeGoUsage({ usage: { weekly: { status: "ok", percent: Number.NaN } } })).toBeUndefined();
@@ -251,7 +236,6 @@ describe("verified live Go usage shape", () => {
     expect(goTone(usage!.windows[0]!)).toBe("error");
     expect(goTone(usage!.windows[1]!)).toBe("normal");
 
-    // A blank status is not carried through and does not flag.
     const blank = normalizeGoUsage({ usage: { monthly: { status: "   ", percent: 10 } } });
     expect(blank?.windows[0]?.status).toBeUndefined();
     expect(goTone(blank!.windows[0]!)).toBe("normal");

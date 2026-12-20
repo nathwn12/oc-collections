@@ -1,8 +1,3 @@
-// Idle-cost + liveness regression. The host's slot getter emitted by the
-// production JSX transform is captured through a narrow @opentui/solid mock and
-// invoked on each simulated tick; the headless renderer itself does not wake it.
-// Native scheduled repaint is covered separately by the isolated standalone
-// probe, not claimed from these manual invocations.
 
 import { afterAll, afterEach, beforeEach, expect, mock, setSystemTime, test } from "bun:test";
 mock.module("solid-js", () => require("solid-js/dist/solid.js"));
@@ -160,10 +155,10 @@ test("idle ticks invoke the mounted getter and never visit unchanged history", a
     const h = harness(undefined, messagesOfSize(size));
     try {
       setSystemTime(new Date(BASE));
-      h.paint(); // warm the one-second caches before sampling
+      h.paint();
       const samples: string[] = [];
       for (let tick = 1; tick <= 3; tick += 1) {
-        setSystemTime(new Date(BASE + tick * 100)); // clock-only, under 1s TTL
+        setSystemTime(new Date(BASE + tick * 100));
         h.bumpFrame();
         const painted = h.paint();
         samples.push(painted.calls + "/" + painted.elements);

@@ -2,11 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { DEFAULT_NOTIFICATIONS } from "../src/tui/config.js";
 import { shouldNotify, type NotifyKind } from "../src/tui/notify.js";
 
-// The silencing layer over every toast the plugin can raise: the
-// invalid-config warning, the copy outcome, and the opt-in caution toast.
-// These pin that the gate is pure silencing - `enabled` is the master switch,
-// each per-kind flag quiets only its own kind, and the defaults leave every
-// toast on, so quiet is always an explicit edit.
 
 const KINDS: readonly NotifyKind[] = ["config", "copy", "caution"];
 

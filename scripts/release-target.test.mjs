@@ -70,10 +70,11 @@ test("guardRegistry: a target below the newest is refused even if never publishe
   assert.throws(() => guardRegistry(["2.0.0"], "1.9.9"), /refusing to republish/)
 })
 
-test("allowlist: exactly the nine releasable packages", () => {
+test("allowlist: exactly the ten owner-admitted releasable packages (curated contract; release.yml dispatch list must match)", () => {
   assert.deepEqual(ALLOWED, [
     "@nathwn12/oc-bifrost",
     "@nathwn12/janua",
+    "oc-discord-rpc",
     "oc-flight-deck",
     "oc-harness-setup",
     "oc-phone-link",
