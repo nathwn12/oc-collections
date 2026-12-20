@@ -76,6 +76,28 @@ function describe(err) {
   return err && err.message ? err.message : String(err);
 }
 
+const BUSY_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
+
+function isBusy(err) {
+  return Boolean(err && BUSY_CODES.has(err.code));
+}
+
+function busyRefusal(what, err) {
+  return new JanuaError(
+    ERROR_CODES.UPGRADE_FAILED,
+    `${what} (${err.code}: ${describe(err)}); a session running the current version may hold it open — `
+    + 'end only those sessions (never the MCP client), then run `janua upgrade` again; '
+    + 'the current version was not changed',
+  );
+}
+
+function removeQuiet(path) {
+  try {
+    rmSync(path, { recursive: true, force: true });
+  } catch {
+  }
+}
+
 
 function probe(bin, args) {
   const result = spawnSync(process.execPath, [bin, ...args], {
@@ -219,48 +241,59 @@ function stage({ versionsDir, version, install, home }) {
   try {
     install({ prefix, version, home });
   } catch (err) {
-    rmSync(prefix, { recursive: true, force: true });
+    removeQuiet(prefix);
     throw err instanceof JanuaError ? err : upgradeFailed(`install failed: ${describe(err)}`);
   }
 
   const check = verify(prefix, version);
   if (!check.ok) {
-    rmSync(prefix, { recursive: true, force: true });
+    removeQuiet(prefix);
     throw upgradeFailed(`${version} is not usable: ${check.reason}`);
   }
 
   return prefix;
 }
 
-function restore(backup, target) {
+function restore(backup, target, rename) {
   try {
-    renameSync(backup, target);
+    rename(backup, target);
   } catch {
   }
 }
 
-function swap({ prefix, target, versionsDir, version }) {
+function swap({ prefix, target, versionsDir, version, rename }) {
   const backup = join(versionsDir, `${OLD_PREFIX}${version}~${randomUUID()}`);
   rmSync(backup, { recursive: true, force: true });
   const hadTarget = existsSync(target);
-  if (hadTarget) renameSync(target, backup);
+  if (hadTarget) {
+    try {
+      rename(target, backup);
+    } catch (err) {
+      removeQuiet(prefix);
+      throw isBusy(err)
+        ? busyRefusal(`cannot set aside the existing ${version} at ${target}`, err)
+        : upgradeFailed(`cannot set aside the existing ${version} at ${target}: ${describe(err)}`);
+    }
+  }
 
   try {
-    renameSync(prefix, target);
+    rename(prefix, target);
   } catch (err) {
-    rmSync(prefix, { recursive: true, force: true });
-    if (hadTarget) restore(backup, target);
-    throw upgradeFailed(`cannot move ${version} into ${target}: ${describe(err)}`);
+    removeQuiet(prefix);
+    if (hadTarget) restore(backup, target, rename);
+    throw isBusy(err)
+      ? busyRefusal(`cannot move ${version} into ${target}`, err)
+      : upgradeFailed(`cannot move ${version} into ${target}: ${describe(err)}`);
   }
 
   const check = verify(target, version);
   if (!check.ok) {
-    rmSync(target, { recursive: true, force: true });
-    if (hadTarget) restore(backup, target);
+    removeQuiet(target);
+    if (hadTarget) restore(backup, target, rename);
     throw upgradeFailed(`${version} does not answer from ${target}: ${check.reason}`);
   }
 
-  if (hadTarget) rmSync(backup, { recursive: true, force: true });
+  if (hadTarget) removeQuiet(backup);
 }
 
 function sweep(versionsDir) {
@@ -272,29 +305,28 @@ function sweep(versionsDir) {
   }
   for (const name of entries) {
     if (name.startsWith(STAGE_PREFIX)) {
-      rmSync(join(versionsDir, name), { recursive: true, force: true });
+      removeQuiet(join(versionsDir, name));
       continue;
     }
     if (!name.startsWith(OLD_PREFIX)) continue;
     const version = name.slice(OLD_PREFIX.length).split('~')[0];
     if (existsSync(join(versionsDir, version))) {
-      rmSync(join(versionsDir, name), { recursive: true, force: true });
+      removeQuiet(join(versionsDir, name));
     }
   }
 }
 
-function writePointer(home, version) {
+function writePointer(home, version, rename) {
   const target = join(home, POINTER_FILE);
   const tmp = `${target}.tmp-${process.pid}`;
   try {
     writeFileSync(tmp, `${JSON.stringify({ version, bin: CLI_ENTRY }, null, 2)}\n`);
-    renameSync(tmp, target);
+    rename(tmp, target);
   } catch (err) {
-    try {
-      rmSync(tmp, { force: true });
-    } catch {
-    }
-    throw upgradeFailed(`cannot write ${target}: ${describe(err)}`);
+    removeQuiet(tmp);
+    throw isBusy(err)
+      ? busyRefusal(`cannot switch ${target} to ${version}`, err)
+      : upgradeFailed(`cannot write ${target}: ${describe(err)}`);
   }
 }
 
@@ -305,6 +337,7 @@ export async function upgrade(options = {}) {
     install = npmInstall,
     resolveLatest = npmLatest,
     now = Date.now,
+    rename = renameSync,
   } = options;
 
   if (requested !== undefined) assertVersion(requested);
@@ -331,11 +364,11 @@ export async function upgrade(options = {}) {
 
     if (!kept.ok) {
       const prefix = stage({ versionsDir, version, install, home });
-      swap({ prefix, target, versionsDir, version });
+      swap({ prefix, target, versionsDir, version, rename });
       staged = true;
     }
 
-    writePointer(home, version);
+    writePointer(home, version, rename);
 
     return {
       from,

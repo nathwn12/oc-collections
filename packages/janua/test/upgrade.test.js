@@ -9,6 +9,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -592,4 +593,88 @@ test('the default install asks for the published package and no lifecycle noise'
     assert.equal(line.file, 'npm');
     assert.deepEqual(line.args, ['install', '--prefix', join('a b', 'c'), '@nathwn12/janua@1.2.3']);
   }
+});
+
+test('a live package that cannot be set aside (EBUSY) is a typed refusal and the current version stays', async (t) => {
+  const { home, fixtures } = sandbox(t);
+  const install = installerFor(fixtures);
+  buildVersion(fixtures, '0.0.1');
+  buildVersion(fixtures, '0.0.2');
+  await upgrade({ version: '0.0.1', home, install });
+  const before = pointerText(home);
+
+  const target = join(home, 'versions', '0.0.2');
+  mkdirSync(target, { recursive: true });
+  writeFileSync(join(target, 'original.txt'), 'previous copy\n');
+
+  const rename = (from, to) => {
+    if (from === target) {
+      const err = new Error('resource busy or locked, rename');
+      err.code = 'EBUSY';
+      throw err;
+    }
+    return renameSync(from, to);
+  };
+
+  await assert.rejects(upgrade({ version: '0.0.2', home, install, rename }), (err) => {
+    assert.equal(err.code, 'upgrade_failed');
+    assert.match(err.message, /cannot set aside/);
+    assert.match(err.message, /EBUSY/);
+    assert.match(err.message, /end only those sessions \(never the MCP client\)/);
+    assert.match(err.message, /then run `janua upgrade` again/);
+    assert.match(err.message, /the current version was not changed/);
+    return true;
+  });
+
+  assert.equal(pointerText(home), before, 'the pointer is byte-identical');
+  assert.equal(readFileSync(join(target, 'original.txt'), 'utf8'), 'previous copy\n', 'the held copy is untouched');
+  assert.ok(existsSync(join(home, 'versions', '0.0.1', CLI_ENTRY)), 'the old version is retained');
+  assert.equal(
+    readdirSync(join(home, 'versions')).some((name) => name.startsWith('.stage-') || name.startsWith('.old-')),
+    false,
+    'no stage or backup directory survives',
+  );
+  assert.equal(existsSync(join(home, LOCK_FILE)), false, 'the lock is released');
+});
+
+test('a failed shim switch (EPERM) rolls back: the old version stays current until the switch succeeds', async (t) => {
+  const { home, fixtures } = sandbox(t);
+  const install = installerFor(fixtures);
+  buildVersion(fixtures, '0.0.1');
+  buildVersion(fixtures, '0.0.2');
+  await upgrade({ version: '0.0.1', home, install });
+  const before = pointerText(home);
+  const pointerPath = join(home, POINTER_FILE);
+
+  const rename = (from, to) => {
+    if (to === pointerPath) {
+      const err = new Error('operation not permitted, rename');
+      err.code = 'EPERM';
+      throw err;
+    }
+    return renameSync(from, to);
+  };
+
+  await assert.rejects(upgrade({ version: '0.0.2', home, install, rename }), (err) => {
+    assert.equal(err.code, 'upgrade_failed');
+    assert.match(err.message, /cannot switch/);
+    assert.match(err.message, /EPERM/);
+    assert.match(err.message, /then run `janua upgrade` again/);
+    assert.match(err.message, /the current version was not changed/);
+    return true;
+  });
+
+  assert.equal(pointerText(home), before, 'the pointer still names the old version');
+  assert.ok(existsSync(join(home, 'versions', '0.0.1', CLI_ENTRY)), 'the old version is retained');
+  assert.equal(
+    readdirSync(home).some((name) => name.startsWith(`${POINTER_FILE}.tmp-`)),
+    false,
+    'no switch temp file survives',
+  );
+  assert.equal(existsSync(join(home, LOCK_FILE)), false, 'the lock is released');
+
+  const receipt = await upgrade({ version: '0.0.2', home, install });
+  assert.equal(receipt.switched, true, 'the retry switches');
+  assert.equal(readPointer(home).version, '0.0.2');
+  assert.ok(existsSync(join(home, 'versions', '0.0.1', CLI_ENTRY)), 'the old version stays on disk after the switch');
 });
