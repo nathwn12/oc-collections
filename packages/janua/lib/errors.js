@@ -13,6 +13,11 @@ export const ERROR_CODES = Object.freeze({
   DAEMON_ALREADY_RUNNING: 'daemon_already_running',
   DAEMON_FAILED: 'daemon_failed',
   VERSION_SKEW: 'version_skew',
+  MCP_START_FAILED: 'mcp_start_failed',
+  MCP_SERVER_NOT_FOUND: 'mcp_server_not_found',
+  MCP_TOOL_NOT_FOUND: 'mcp_tool_not_found',
+  MCP_SERVER_EXITED: 'mcp_server_exited',
+  MCP_CALL_FAILED: 'mcp_call_failed',
   INTERNAL: 'internal_error',
 });
 

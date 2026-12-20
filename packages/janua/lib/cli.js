@@ -407,14 +407,14 @@ async function startMcp() {
     import('@modelcontextprotocol/server/stdio'),
     import('./server.js'),
   ]);
-  const { server, manager } = await createServer();
+  const { server, manager, gateway } = await createServer();
 
   let closing = false;
   async function shutdown(code = 0) {
     if (closing) return;
     closing = true;
     try {
-      await manager.killAll();
+      await Promise.allSettled([manager.killAll(), gateway.killAll()]);
     } finally {
       process.exit(code);
     }

@@ -1,6 +1,6 @@
 # janua roadmap
 
-Locked scope for 0.5. The self-upgrade and daemon slices below are implemented; the gateway is not started.
+Locked scope for 0.5. The self-upgrade, daemon and gateway slices below are implemented.
 
 ## 0.5 — self-upgrade and lockout prevention
 
@@ -30,7 +30,7 @@ client and an older or newer daemon.
 forward calls to them, and namespace them by server. One janua mount then gives a barebones harness
 every MCP it needs, and servers are added or removed at runtime without editing client config.
 
-Any stdio MCP server works; no specific session model is required. Status: not started; this is the next slice and no part of it is implemented yet.
+Any stdio MCP server works; no specific session model is required. Status: implemented in `lib/gateway.js` — `mcp_start` launches any stdio MCP server at runtime (command, args and env, no config edit) and namespaces its tools as `<server>/<tool>`, so same-named tools on different servers never overwrite each other; `mcp_list` shows mounted servers and their tools; `mcp_call` forwards calls with schema and result passthrough and maps mount failures back as typed errors (`mcp_server_not_found`, `mcp_tool_not_found`, `mcp_server_exited`, `mcp_call_failed`); and `mcp_stop` terminates the child and removes the mount. Gateway children are stdio JSON-RPC processes, not PTY sessions, so the daemon does not own them: the gateway module owns their lifecycle and stops them when the MCP server exits.
 
 Costs and risks: faithful schema and result passthrough, tool-name collisions across servers,
 auth and environment for child servers, child lifecycle and cleanup, error mapping back to the
@@ -40,4 +40,4 @@ caller, and janua becoming a trusted gateway for everything behind it.
 
 Self-upgrade first, then daemon, then gateway: self-upgrade protects the command layer before
 anything else changes it, and the gateway's session-like children want the daemon to own them.
-0.4 (`run`, names, CLI) is the prerequisite for all three. Self-upgrade and the daemon are implemented; the gateway is not started.
+0.4 (`run`, names, CLI) is the prerequisite for all three. Self-upgrade, the daemon and the gateway are implemented.

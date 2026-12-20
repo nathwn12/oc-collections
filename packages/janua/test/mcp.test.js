@@ -8,7 +8,10 @@ import { januaEnv } from './janua-home.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const BIN = join(here, '..', 'bin', 'janua.js');
-const TOOL_NAMES = ['pty_kill', 'pty_list', 'pty_read', 'pty_resize', 'pty_spawn', 'pty_write'];
+const TOOL_NAMES = [
+  'mcp_call', 'mcp_list', 'mcp_start', 'mcp_stop',
+  'pty_kill', 'pty_list', 'pty_read', 'pty_resize', 'pty_spawn', 'pty_write',
+];
 const MISSING_ID = '22222222-2222-2222-2222-222222222222';
 
 function textOf(result) {
@@ -34,14 +37,18 @@ test('MCP handshake: tools/list, then spawn, read and kill over stdio', async (t
   const listed = await client.listTools();
   const names = listed.tools.map((tool) => tool.name).sort();
   console.log(`tools/list -> ${names.join(', ')}`);
-  assert.equal(names.length, 6, 'the MCP surface is exactly six tools');
+  assert.equal(names.length, 10, 'the MCP surface is exactly ten tools');
   assert.deepEqual(names, TOOL_NAMES);
   assert.equal(names.includes('run'), false, 'no run tool may be registered');
 
   for (const tool of listed.tools) {
     assert.ok(tool.outputSchema, `${tool.name} must declare an outputSchema`);
     assert.equal(typeof tool.annotations, 'object', `${tool.name} must carry annotations`);
-    assert.equal(tool.annotations.openWorldHint, false, `${tool.name} must not claim the open web`);
+    assert.equal(
+      tool.annotations.openWorldHint,
+      tool.name === 'mcp_start' || tool.name === 'mcp_call',
+      `${tool.name} claims the open web only when it launches or forwards to arbitrary servers`,
+    );
   }
   const byName = Object.fromEntries(listed.tools.map((tool) => [tool.name, tool]));
   assert.equal(byName.pty_read.annotations.readOnlyHint, true);
@@ -51,6 +58,10 @@ test('MCP handshake: tools/list, then spawn, read and kill over stdio', async (t
   assert.equal(byName.pty_resize.annotations.readOnlyHint, false);
   assert.equal(byName.pty_resize.annotations.destructiveHint, false);
   assert.equal(byName.pty_kill.annotations.destructiveHint, true);
+  assert.equal(byName.mcp_list.annotations.readOnlyHint, true);
+  assert.equal(byName.mcp_stop.annotations.destructiveHint, true);
+  assert.equal(byName.mcp_start.annotations.readOnlyHint, false);
+  assert.equal(byName.mcp_call.annotations.readOnlyHint, false);
   assert.equal(byName.pty_spawn.annotations.destructiveHint, false);
   assert.deepEqual(
     byName.pty_list.outputSchema.required?.sort(),
