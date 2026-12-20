@@ -10,6 +10,14 @@ const USAGE = `janua ${version}
 Usage:
   janua run [options] -- <command> [args...]
   janua mcp                     start the stdio MCP server (the default)
+  janua serve [--endpoint <e>]  run the daemon that owns sessions, in the
+                                foreground, on a Windows named pipe or a
+                                Unix domain socket
+  janua list [--endpoint <e>]   list the sessions the daemon holds
+  janua attach <name> [--endpoint <e>] [--cursor <n>]
+                                print one daemon session and its buffered
+                                output; the session keeps running
+  janua stop [--endpoint <e>]   stop the daemon; its sessions end with it
   janua upgrade [version]       install a version beside the running one, verify
                                 it, then point current.json at it
   janua --version, -v           print the version
@@ -36,6 +44,13 @@ it does in a console. pty_spawn (MCP) always uses a PTY.
 Without --json the command's output is written to stdout unchanged (no added
 newline) and the exit status is the command's own; 124 means --timeout ran out
 and 2 means a usage or spawn failure.
+
+The daemon (serve/list/attach/stop) listens on a Windows named pipe or a
+Unix domain socket under JANUA_HOME (override with --endpoint). list, attach
+and stop are clients: they need a running daemon and say so when there is
+none. A session survives a client restart, so attach again after a crash and
+the session is still there; several clients can read one session. Stopping
+the daemon ends its sessions with it.
 
 upgrade installs the newest published version (or the one named) under
 JANUA_HOME, checks that it answers --version and can run a command, and only then
@@ -220,6 +235,173 @@ async function upgradeCommand(argv) {
   }
 }
 
+function parseEndpointArgs(argv, { name = false } = {}) {
+  const parsed = {};
+  let rest = argv;
+  if (name) {
+    const [first, ...tail] = argv;
+    if (first === undefined || first.startsWith('-')) {
+      throw new UsageError('attach needs a session name: janua attach <name>');
+    }
+    parsed.name = first;
+    rest = tail;
+  }
+  for (let index = 0; index < rest.length; index += 1) {
+    const token = rest[index];
+    if (token === '--endpoint') {
+      parsed.endpoint = optionValue(rest, index + 1, token);
+      index += 1;
+    } else if (token === '--cursor' && name) {
+      const raw = optionValue(rest, index + 1, token);
+      const cursor = Number(raw);
+      if (!Number.isInteger(cursor) || cursor < 0) {
+        throw new UsageError(`--cursor needs a non-negative integer, got "${raw}"`);
+      }
+      parsed.cursor = cursor;
+      index += 1;
+    } else {
+      throw new UsageError(`unknown option ${token}`);
+    }
+  }
+  return parsed;
+}
+
+function daemonExitCode(err) {
+  const code = err && typeof err.code === 'string' ? err.code : 'internal_error';
+  return code === 'invalid_args' ? 2 : 1;
+}
+
+async function reportDaemonError(err) {
+  const code = err && typeof err.code === 'string' ? err.code : 'internal_error';
+  const message = err && typeof err.message === 'string' ? err.message : String(err);
+  await writeStderr(`janua: ${code}: ${message}\n`);
+  return daemonExitCode(err);
+}
+
+async function serveCommand(argv) {
+  let parsed;
+  try {
+    parsed = parseEndpointArgs(argv);
+  } catch (err) {
+    await writeStderr(`janua: ${err.message}\n\n${USAGE}`);
+    return 2;
+  }
+
+  const { startDaemon } = await import('./daemon.js');
+  let handle;
+  try {
+    handle = await startDaemon(parsed.endpoint === undefined ? {} : { endpoint: parsed.endpoint });
+  } catch (err) {
+    return reportDaemonError(err);
+  }
+
+  await writeStdout(`janua daemon listening on ${handle.endpoint}\n`);
+
+  await new Promise((resolve) => {
+    let settled = false;
+    const stop = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    process.on('SIGINT', stop);
+    process.on('SIGTERM', stop);
+    handle.done.then(stop);
+  });
+  await handle.close();
+  return 0;
+}
+
+async function listCommand(argv) {
+  let parsed;
+  try {
+    parsed = parseEndpointArgs(argv);
+  } catch (err) {
+    await writeStderr(`janua: ${err.message}\n\n${USAGE}`);
+    return 2;
+  }
+
+  const { connectDaemon } = await import('./daemon.js');
+  let client;
+  try {
+    client = await connectDaemon(parsed.endpoint);
+    const listed = await client.call('list');
+    if (!listed.sessions || listed.sessions.length === 0) {
+      await writeStdout('no sessions\n');
+    } else {
+      const lines = listed.sessions.map((session) => [
+        session.name ?? '-',
+        session.sessionId,
+        session.title,
+        `pid=${session.pid}`,
+        session.exited ? 'exited' : 'running',
+      ].join(' '));
+      await writeStdout(`${lines.join('\n')}\n`);
+    }
+    return 0;
+  } catch (err) {
+    return reportDaemonError(err);
+  } finally {
+    client?.close();
+  }
+}
+
+async function attachCommand(argv) {
+  let parsed;
+  try {
+    parsed = parseEndpointArgs(argv, { name: true });
+  } catch (err) {
+    await writeStderr(`janua: ${err.message}\n\n${USAGE}`);
+    return 2;
+  }
+
+  const { connectDaemon } = await import('./daemon.js');
+  let client;
+  try {
+    client = await connectDaemon(parsed.endpoint);
+    const args = { name: parsed.name };
+    if (parsed.cursor !== undefined) args.cursor = parsed.cursor;
+    const attached = await client.call('attach', args);
+    const session = attached.session;
+    const header = [
+      session.name ?? session.sessionId,
+      session.sessionId,
+      `pid=${session.pid}`,
+      session.exited ? 'exited' : 'running',
+    ].join(' ');
+    await writeStdout(`${header}\n`);
+    if (attached.data) await writeStdout(attached.data);
+    return 0;
+  } catch (err) {
+    return reportDaemonError(err);
+  } finally {
+    client?.close();
+  }
+}
+
+async function stopCommand(argv) {
+  let parsed;
+  try {
+    parsed = parseEndpointArgs(argv);
+  } catch (err) {
+    await writeStderr(`janua: ${err.message}\n\n${USAGE}`);
+    return 2;
+  }
+
+  const { connectDaemon } = await import('./daemon.js');
+  let client;
+  try {
+    client = await connectDaemon(parsed.endpoint);
+    await client.call('shutdown');
+    await writeStdout('janua daemon stopped\n');
+    return 0;
+  } catch (err) {
+    return reportDaemonError(err);
+  } finally {
+    client?.close();
+  }
+}
+
 async function startMcp() {
   const [{ StdioServerTransport }, { createServer }] = await Promise.all([
     import('@modelcontextprotocol/server/stdio'),
@@ -267,6 +449,18 @@ export async function main(argv = process.argv.slice(2)) {
   }
   if (first === 'upgrade') {
     process.exit(await upgradeCommand(rest));
+  }
+  if (first === 'serve') {
+    process.exit(await serveCommand(rest));
+  }
+  if (first === 'list') {
+    process.exit(await listCommand(rest));
+  }
+  if (first === 'attach') {
+    process.exit(await attachCommand(rest));
+  }
+  if (first === 'stop') {
+    process.exit(await stopCommand(rest));
   }
   await writeStderr(`janua: unknown command "${first}"\n\n${USAGE}`);
   process.exitCode = 2;
