@@ -1,11 +1,11 @@
 # janua roadmap
 
-Locked scope for 0.5. Nothing here is started: 0.5 is a plan, not a work log.
+Locked scope for 0.5. The self-upgrade slice below is implemented; the daemon and gateway are not started.
 
 ## 0.5 — self-upgrade and lockout prevention
 
 - A global `janua` install is never uninstalled before its replacement is installed and proven. `janua upgrade` stages the new version in a versioned directory, verifies `janua --version` and one real `janua run` from the staged binary, then switches the command shim atomically; the old version stays until the new one answers, and a failed switch rolls back.
-- Windows can hold a live package open through a running MCP server or daemon. The upgrade must not overwrite a live package in place: stop only the old adapter or defer the shim switch, never the MCP client/service process, and handle EBUSY/EPERM as a typed refusal with the recovery step.
+- Windows can hold a live package open through a running MCP server or daemon. The upgrade must not overwrite a live package in place: stop only the old adapter or defer the shim switch, never the MCP client/service process, and handle EBUSY/EPERM as a typed refusal with the recovery step. Status: implemented in `lib/upgrade.js` — versioned staging, `--version` and `janua run` verification, atomic `current.json` switch, rollback on a failed switch, and a typed EBUSY/EPERM/EACCES refusal naming the recovery step.
 - Once the daemon owns sessions, upgrading the daemon does not kill them; clients reconnect after the shim switch.
 - Install rule: the command layer is never uninstalled; shell remains the fallback until the new binary answers. A self-lockout is an install defect, not a janua outage.
 
@@ -39,4 +39,4 @@ caller, and janua becoming a trusted gateway for everything behind it.
 
 Self-upgrade first, then daemon, then gateway: self-upgrade protects the command layer before
 anything else changes it, and the gateway's session-like children want the daemon to own them.
-0.4 (`run`, names, CLI) is the prerequisite for all three. None is started.
+0.4 (`run`, names, CLI) is the prerequisite for all three. Self-upgrade is implemented; the daemon and gateway are not started.
