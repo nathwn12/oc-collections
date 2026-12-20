@@ -9,6 +9,10 @@ export const ERROR_CODES = Object.freeze({
   PTY_KILL_FAILED: 'pty_kill_failed',
   UPGRADE_FAILED: 'upgrade_failed',
   UPGRADE_IN_PROGRESS: 'upgrade_in_progress',
+  DAEMON_NOT_RUNNING: 'daemon_not_running',
+  DAEMON_ALREADY_RUNNING: 'daemon_already_running',
+  DAEMON_FAILED: 'daemon_failed',
+  VERSION_SKEW: 'version_skew',
   INTERNAL: 'internal_error',
 });
 
