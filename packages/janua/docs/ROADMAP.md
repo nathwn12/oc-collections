@@ -1,6 +1,6 @@
 # janua roadmap
 
-Locked scope for 0.5. The self-upgrade slice below is implemented; the daemon and gateway are not started.
+Locked scope for 0.5. The self-upgrade and daemon slices below are implemented; the gateway is not started.
 
 ## 0.5 — self-upgrade and lockout prevention
 
@@ -18,6 +18,7 @@ owning sessions themselves, so a session survives a restart of the agent, the mo
 - `janua list` prints the live sessions; `janua attach <name>` attaches to one.
 - Several clients (agents, terminals, other harnesses) can share one session.
 - Crash recovery: a client reconnects and finds its sessions still there.
+- Status: implemented in `lib/daemon.js` — `janua serve` owns the sessions on a local socket (a Windows named pipe, a Unix domain socket elsewhere); `janua list`, `janua attach <name>` and `janua stop` are clients of it. A session survives a client restart and several clients can read one session; a stale socket is cleaned on start, a second daemon on a live endpoint is refused, and a protocol-version mismatch is a typed `version_skew` refusal. The MCP server still owns its own sessions; moving it behind the daemon is later work.
 
 Costs and risks: daemon lifecycle (start, stop, upgrade, orphan), stale socket files, socket
 permissions, write arbitration when several clients type into one PTY, and version skew between a
@@ -29,7 +30,7 @@ client and an older or newer daemon.
 forward calls to them, and namespace them by server. One janua mount then gives a barebones harness
 every MCP it needs, and servers are added or removed at runtime without editing client config.
 
-Any stdio MCP server works; no specific session model is required.
+Any stdio MCP server works; no specific session model is required. Status: not started; this is the next slice and no part of it is implemented yet.
 
 Costs and risks: faithful schema and result passthrough, tool-name collisions across servers,
 auth and environment for child servers, child lifecycle and cleanup, error mapping back to the
@@ -39,4 +40,4 @@ caller, and janua becoming a trusted gateway for everything behind it.
 
 Self-upgrade first, then daemon, then gateway: self-upgrade protects the command layer before
 anything else changes it, and the gateway's session-like children want the daemon to own them.
-0.4 (`run`, names, CLI) is the prerequisite for all three. Self-upgrade is implemented; the daemon and gateway are not started.
+0.4 (`run`, names, CLI) is the prerequisite for all three. Self-upgrade and the daemon are implemented; the gateway is not started.
