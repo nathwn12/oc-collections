@@ -51,7 +51,7 @@ function envInt(name, fallback) {
   return Number.isInteger(raw) && raw > 0 ? raw : fallback;
 }
 
-function mergeEnv(extra) {
+export function mergeEnv(extra) {
   const env = { ...process.env };
   for (const [key, value] of Object.entries(extra ?? {})) {
     if (process.platform === 'win32') {
