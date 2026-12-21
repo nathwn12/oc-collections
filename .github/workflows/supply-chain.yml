@@ -28,7 +28,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: "1.4.4"
+          bun-version: "1.5.0"
       - run: bun install --frozen-lockfile --ignore-scripts
       # picomatch 4.0.7 is the newest release and the advisory covers <=4.0.7,
       # so there is no patched version to move to yet (transitive: tinyglobby >
