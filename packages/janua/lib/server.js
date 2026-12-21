@@ -5,6 +5,7 @@ import { SKILLS_GET_METHOD, SKILLS_LIST_METHOD } from '@modelcontextprotocol/ser
 import { loadSkills } from '@modelcontextprotocol/server/ext/skills/node';
 import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
+import { McpGateway } from './gateway.js';
 import { SessionManager } from './sessions.js';
 import { toolFailure, toolSuccess } from './errors.js';
 
@@ -20,7 +21,9 @@ const INSTRUCTIONS = [
   'prompts), and give it a name to address the session by that name later. Keep the returned sessionId or name,',
   'read with pty_read using the cursor it returns so output is never duplicated, write with pty_write, resize',
   'with pty_resize when a full-screen program finds the terminal too small, and pty_kill when done. Every',
-  'sessionId input also accepts a session name.',
+  'sessionId input also accepts a session name. mcp_start mounts any stdio MCP server under a name at',
+  'runtime and mcp_call forwards tool calls to it; mcp_list shows mounted servers with their tools '
+  + 'namespaced as <server>/<tool>, and mcp_stop removes one.',
 ].join(' ');
 
 function wrap(handler) {
@@ -132,9 +135,48 @@ const LIST_OUTPUT = z.object({
   total: z.number().describe('Sessions known in total, not just this page.'),
   nextOffset: z.number().nullable().describe('Offset of the next page, or null on the last one.'),
 });
+const MCP_TOOL_SHAPE = z.looseObject({
+  name: z.string().describe('Tool name inside its server, as the server advertises it.'),
+  qualifiedName: z.string().describe('Namespaced name "<server>/<tool>", unique across mounted servers.'),
+  description: z.string().optional().describe('Tool description as the server advertises it.'),
+  inputSchema: z.unknown().optional().describe('Tool input schema, passed through exactly as the server advertises it.'),
+});
+const MCP_START_OUTPUT = z.object({
+  name: z.string().describe('Mount name given to mcp_start.'),
+  pid: z.number().describe('Process id of the mounted server child.'),
+  tools: z.array(MCP_TOOL_SHAPE).describe('Tools the server advertised at mount, namespaced by qualifiedName.'),
+});
+const MCP_LIST_OUTPUT = z.object({
+  servers: z.array(z.looseObject({
+    name: z.string().describe('Mount name given to mcp_start.'),
+    pid: z.number().describe('Process id of the mounted server child.'),
+    command: z.string().describe('Command the server was started with.'),
+    args: z.array(z.string()).describe('Arguments the server was started with.'),
+    exited: z.boolean().describe('Whether the server child has exited.'),
+    exitCode: z.number().nullable().describe('Exit code once exited, otherwise null.'),
+    tools: z.array(MCP_TOOL_SHAPE).describe('Tools advertised at mount, namespaced by qualifiedName.'),
+  })).describe('Every mounted MCP server, in mount order.'),
+});
+const MCP_CALL_OUTPUT = z.looseObject({
+  content: z.array(z.looseObject({
+    type: z.string().describe('Content block type, as the server returned it.'),
+  })).optional().describe('Content blocks, passed through exactly as the server returned them.'),
+  structuredContent: z.unknown().optional().describe('Structured content, passed through exactly as the server returned it.'),
+  isError: z.boolean().optional().describe('Tool-level error flag from the server, passed through when present.'),
+});
+const MCP_STOP_OUTPUT = z.object({
+  name: z.string().describe('Mount name that was stopped.'),
+  ok: z.boolean().describe('True when the child is gone and the mount was removed.'),
+  exited: z.boolean().describe('Whether the process is actually gone, confirmed after the stop.'),
+  exitCode: z.number().nullable().describe('Exit code once the child reported one, otherwise null.'),
+  pid: z.number().describe('Process id that was terminated.'),
+  error: z.string().optional().describe('Why the child survived; present only when ok is false.'),
+});
+const OPEN_WORLD = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true };
 
 export async function createServer(options = {}) {
   const manager = options.manager ?? new SessionManager();
+  const gateway = options.gateway ?? new McpGateway();
   const server = new McpServer(
     { name: 'janua', version },
     { instructions: INSTRUCTIONS, capabilities: { resources: {} } },
@@ -310,10 +352,91 @@ export async function createServer(options = {}) {
     wrap(async ({ limit, offset }) => manager.list({ limit, offset })),
   );
 
+  server.registerTool(
+    'mcp_start',
+    {
+      title: 'Mount MCP server',
+      description:
+        'Launch any stdio MCP server at runtime — command, args and env, no config edit — and mount it '
+        + 'under name, returning {name, pid, tools}. The server is spoken to over its stdio pipes '
+        + '(initialize, then tools/list); its tools are namespaced as <server>/<tool> in every listing, '
+        + 'so a tool name another mounted server also uses never overwrites anything. A name a live '
+        + 'server already holds is invalid_args with name_taken. A command that cannot be started or '
+        + 'cannot finish the handshake is mcp_start_failed and nothing stays mounted. Mounted children '
+        + 'belong to this gateway: they end with mcp_stop or when this server exits.',
+      inputSchema: z.object({
+        name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/).describe('Mount name (1-64 characters: letter or digit first, then letters, digits, ".", "_" or "-"). Tools are namespaced under it.'),
+        command: z.string().describe('Executable to run: a name resolved on PATH, or an absolute path. No shell string.'),
+        args: z.array(z.string()).optional().describe('Arguments for command, one array entry each.'),
+        env: z.record(z.string(), z.string()).optional().describe('Extra environment variables, merged over the server environment.'),
+      }),
+      outputSchema: MCP_START_OUTPUT,
+      annotations: OPEN_WORLD,
+    },
+    wrap(async (args) => gateway.start(args)),
+  );
+
+  server.registerTool(
+    'mcp_list',
+    {
+      title: 'List mounted MCP servers',
+      description:
+        'List every MCP server mounted with mcp_start, in mount order: name, pid, command, args, exited, '
+        + 'exitCode and tools. Each tool carries its own name as the server advertises it, a qualifiedName '
+        + 'of <server>/<tool> that is unique across mounts, and its description and inputSchema passed '
+        + 'through exactly. An exited server stays listed (exited: true, with its exitCode) until '
+        + 'mcp_stop removes it, so a crash is visible here before the next mcp_call reports it.',
+      inputSchema: z.object({}),
+      outputSchema: MCP_LIST_OUTPUT,
+      annotations: READ_ONLY,
+    },
+    wrap(async () => gateway.list()),
+  );
+
+  server.registerTool(
+    'mcp_call',
+    {
+      title: 'Call mounted MCP tool',
+      description:
+        'Forward one tool call to a mounted server and return its result exactly: content blocks, '
+        + 'structuredContent and a tool-level isError flag all pass through unchanged, so the caller sees '
+        + 'what the server answered in its own shape. Failures of the mount itself are typed instead: '
+        + 'mcp_server_not_found (no such mount), mcp_tool_not_found (the mount never advertised that tool), '
+        + 'mcp_server_exited (the child died, including during this call), and mcp_call_failed (the server '
+        + 'answered with a protocol error, or the call timed out).',
+      inputSchema: z.object({
+        server: z.string().describe('Mount name given to mcp_start.'),
+        tool: z.string().describe('Tool name inside that server, as mcp_list shows it (without the <server>/ prefix).'),
+        arguments: z.record(z.string(), z.unknown()).optional().describe('Arguments for the tool, in the shape its inputSchema declares.'),
+      }),
+      outputSchema: MCP_CALL_OUTPUT,
+      annotations: OPEN_WORLD,
+    },
+    wrap(async (args) => gateway.call(args)),
+  );
+
+  server.registerTool(
+    'mcp_stop',
+    {
+      title: 'Unmount MCP server',
+      description:
+        'Terminate a mounted server\'s child and remove the mount: returns {name, ok, exited, exitCode, '
+        + 'pid}. exited is the state confirmed after the stop request, so ok:false with an error means '
+        + 'the child survived, stays listed, and mcp_stop can be retried. Stopping a server that already '
+        + 'exited removes its mount and returns ok:true. An unknown name is mcp_server_not_found.',
+      inputSchema: z.object({
+        name: z.string().describe('Mount name given to mcp_start.'),
+      }),
+      outputSchema: MCP_STOP_OUTPUT,
+      annotations: DESTRUCTIVE,
+    },
+    wrap(async ({ name }) => gateway.stop(name)),
+  );
+
   const skillsDir = fileURLToPath(new URL('../skills/', import.meta.url));
   const skills = await loadSkills(skillsDir);
   skills.attach(server);
   reinforceSkills(server);
 
-  return { server, manager, skills };
+  return { server, manager, gateway, skills };
 }

@@ -9,6 +9,15 @@ export const ERROR_CODES = Object.freeze({
   PTY_KILL_FAILED: 'pty_kill_failed',
   UPGRADE_FAILED: 'upgrade_failed',
   UPGRADE_IN_PROGRESS: 'upgrade_in_progress',
+  DAEMON_NOT_RUNNING: 'daemon_not_running',
+  DAEMON_ALREADY_RUNNING: 'daemon_already_running',
+  DAEMON_FAILED: 'daemon_failed',
+  VERSION_SKEW: 'version_skew',
+  MCP_START_FAILED: 'mcp_start_failed',
+  MCP_SERVER_NOT_FOUND: 'mcp_server_not_found',
+  MCP_TOOL_NOT_FOUND: 'mcp_tool_not_found',
+  MCP_SERVER_EXITED: 'mcp_server_exited',
+  MCP_CALL_FAILED: 'mcp_call_failed',
   INTERNAL: 'internal_error',
 });
 

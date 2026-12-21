@@ -56,7 +56,7 @@ There is no config file; the client block above is the whole setup. These enviro
 
 ## Tools
 
-The six tools are `pty_spawn`, `pty_write`, `pty_read`, `pty_resize`, `pty_kill` and `pty_list`. Pass a session id or a chosen name to any of them. A spawn that reuses a live name returns that session with `reused: true` instead of starting a second copy.
+The ten tools are the six terminal tools `pty_spawn`, `pty_write`, `pty_read`, `pty_resize`, `pty_kill` and `pty_list`, plus the MCP gateway tools `mcp_start`, `mcp_list`, `mcp_call` and `mcp_stop`, which mount any stdio MCP server at runtime under a name and forward tool calls to it. Pass a session id or a chosen name to any terminal tool. A spawn that reuses a live name returns that session with `reused: true` instead of starting a second copy.
 
 ## Requirements
 
