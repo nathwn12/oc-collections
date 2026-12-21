@@ -9,7 +9,7 @@ const PKG = require('../package.json');
 
 const NAME = 'rea-shim';
 const UPSTREAM = 'rea-agents';
-const PIN = '7.1.0';
+const PIN = '7.2.0';
 const SPEC = UPSTREAM + '@' + PIN;
 
 function log(message) {
