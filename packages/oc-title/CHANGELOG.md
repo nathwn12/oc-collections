@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Dev pin `@opencode/plugin` moves `2.6.3` -> `2.6.6` (exact); peer `>=2.3.2 <3` unchanged. Keywords refreshed (generic `plugin` dropped). No title, tool or RPC behaviour changed; sources had no prose comments to prune.
+
 ## [0.5.1] - 2026-12-18
 
 ### Changed

@@ -9,8 +9,7 @@
     "ai-agent",
     "ai-coding-agent",
     "session-title",
-    "session-state",
-    "plugin"
+    "session-state"
   ],
   "license": "MIT",
   "author": "nathwn12",
@@ -62,7 +61,7 @@
     "@opencode/plugin": ">=2.3.2 <3"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.6.3"
+    "@opencode/plugin": "2.6.6"
   },
   "peerDependenciesMeta": {
     "@opencode/plugin": {

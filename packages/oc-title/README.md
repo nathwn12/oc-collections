@@ -3,9 +3,9 @@
 <p align="center"><strong>Sets an OpenCode session title from the session's lifecycle, so the list reads as a board.</strong></p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/oc-title"><img src="https://img.shields.io/npm/v/oc-title" alt="npm version"></a>
-  <img src="https://img.shields.io/badge/platform-windows--linux-2b3137" alt="platform">
-  <a href="https://github.com/nathwn12/oc-collections/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT"></a>
+  <a href="https://www.npmjs.com/package/oc-title"><img src="https://img.shields.io/npm/v/oc-title" alt="npm version" /></a>
+  <img src="https://img.shields.io/badge/platform-any-2b3137" alt="Any platform the host runs on" />
+  <a href="https://github.com/nathwn12/oc-collections/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT licence" /></a>
 </p>
 
 ## Install
