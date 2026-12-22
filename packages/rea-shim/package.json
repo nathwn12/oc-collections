@@ -36,12 +36,12 @@
     "mcp",
     "mcp-server",
     "model-context-protocol",
+    "cli",
     "decompiler",
     "binary-analysis",
     "reverse-engineering",
     "rea",
-    "launcher",
-    "stdio"
+    "launcher"
   ],
   "author": "nathwn12",
   "bugs": "https://github.com/nathwn12/oc-collections/issues"

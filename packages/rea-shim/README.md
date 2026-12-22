@@ -10,7 +10,36 @@
 
 ## Install
 
-Install into the current project with the official command:
+Register the MCP server with the official OpenCode command, then restart your client:
+
+```sh
+opencode mcp add rea -- npx -y rea-shim@latest
+```
+
+Add `--global` to write the server into global config instead of project config.
+
+### Wire it yourself
+
+Add the block yourself:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "rea": {
+        "type": "local",
+        "command": ["npx", "-y", "rea-shim@latest"]
+      }
+    }
+  }
+}
+```
+
+Config file: `~/.config/opencode/opencode.jsonc`. Claude Code, Claude Desktop, Cursor and VS Code configs: see the [guide](https://github.com/nathwn12/oc-collections/blob/main/packages/rea-shim/docs/GUIDE.md#multi-client-configs).
+
+### Offline or pinned
+
+Install into the current project with npm instead:
 
 ```sh
 npm i rea-shim@latest
@@ -30,29 +59,6 @@ Or run it once with npx, installing nothing into your project:
 ```sh
 npx -y rea-shim@latest
 ```
-
-### Wire it yourself
-
-```sh
-opencode mcp add rea -- npx -y rea-shim@latest
-```
-
-Add `--global` to write the server into global config instead of project config. Or add the block yourself:
-
-```json
-{
-  "mcp": {
-    "servers": {
-      "rea": {
-        "type": "local",
-        "command": ["npx", "-y", "rea-shim@latest"]
-      }
-    }
-  }
-}
-```
-
-Config file: `~/.config/opencode/opencode.jsonc`. Claude Code, Claude Desktop, Cursor and VS Code configs: see the [guide](https://github.com/nathwn12/oc-collections/blob/main/packages/rea-shim/docs/GUIDE.md#multi-client-configs).
 
 ## Use it
 

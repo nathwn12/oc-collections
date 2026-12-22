@@ -1,6 +1,4 @@
 'use strict';
-// Signal-aware stub upstream: records its pid, answers initialize, and on
-// SIGINT/SIGTERM records the signal name and exits 0.
 
 const fs = require('node:fs');
 if (process.env.STUB_PID_FILE) {

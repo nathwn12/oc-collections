@@ -1,9 +1,4 @@
 'use strict';
-// Test preload: counts taskkill invocations (spawn-count observation), and
-// when the trigger file appears acts inside the shim process -- emits the
-// named signal (default) or exits directly (action=exit). External kill on
-// win32 is TerminateProcess and never reaches JS handlers (verified
-// empirically), so this is the honest in-subprocess path.
 
 const fs = require('node:fs');
 const childProcess = require('node:child_process');

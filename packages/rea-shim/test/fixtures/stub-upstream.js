@@ -1,6 +1,4 @@
 'use strict';
-// Stub upstream MCP server: answers initialize and tools/list only, records
-// every received frame, and exits with STUB_EXIT. No target, no analysis.
 
 const fs = require('node:fs');
 let buffer = '';
