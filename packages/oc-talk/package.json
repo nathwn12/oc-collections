@@ -11,8 +11,7 @@
     "agent-messaging",
     "multi-agent",
     "coordination",
-    "cross-session",
-    "plugin"
+    "cross-session"
   ],
   "license": "MIT",
   "author": "nathwn12",
@@ -54,7 +53,7 @@
     "@opencode/plugin": ">=2.3.2 <3"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.6.3"
+    "@opencode/plugin": "2.6.6"
   },
   "peerDependenciesMeta": {
     "@opencode/plugin": {

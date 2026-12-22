@@ -3,10 +3,10 @@
 <p align="center"><strong>Two-way cross-session messaging for OpenCode: send an addressed synthetic note to a live session and read the reply.</strong></p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/oc-talk"><img src="https://img.shields.io/npm/v/oc-talk" alt="npm version"></a>
-  <img src="https://img.shields.io/badge/platform-windows--linux-2b3137" alt="platform">
-  <img src="https://img.shields.io/badge/tools-2-brightgreen" alt="2 tools">
-  <a href="https://github.com/nathwn12/oc-collections/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT"></a>
+  <a href="https://www.npmjs.com/package/oc-talk"><img src="https://img.shields.io/npm/v/oc-talk" alt="npm version" /></a>
+  <img src="https://img.shields.io/badge/platform-any-2b3137" alt="Any platform the host runs on" />
+  <img src="https://img.shields.io/badge/tools-2-brightgreen" alt="2 tools" />
+  <a href="https://github.com/nathwn12/oc-collections/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT licence" /></a>
 </p>
 
 ## Install
