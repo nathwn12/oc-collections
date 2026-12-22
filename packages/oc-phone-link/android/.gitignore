@@ -1,0 +1,13 @@
+# Signing secrets must never enter the repo (real files live outside it,
+# under %USERPROFILE%\.android\oc-phone-link\).
+*.keystore
+*.jks
+keystore-passwords.txt
+release.keystore
+local.properties
+.gradle/
+build/
+app/build/
+captures/
+*.iml
+.idea/

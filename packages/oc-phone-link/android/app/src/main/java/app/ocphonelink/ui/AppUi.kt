@@ -1,0 +1,720 @@
+package app.ocphonelink.ui
+
+import android.net.wifi.WifiManager
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import app.ocphonelink.data.BeaconClient
+import app.ocphonelink.data.BeaconError
+import app.ocphonelink.data.Fingerprint
+import app.ocphonelink.data.Json
+import app.ocphonelink.data.PairingInfo
+import app.ocphonelink.data.PairingStore
+import app.ocphonelink.data.ChatRole
+import app.ocphonelink.data.CompatGuard
+import app.ocphonelink.data.Pin
+import app.ocphonelink.data.PortBlock
+import app.ocphonelink.data.PromptRequest
+import app.ocphonelink.data.SessionClassify
+import app.ocphonelink.data.SessionError
+import app.ocphonelink.data.SessionInfo
+import app.ocphonelink.data.SessionPaths
+import app.ocphonelink.data.SessionsJson
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.net.InetAddress
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+sealed interface Stage {
+    data object Discover : Stage
+    data class Verify(val pairing: PairingInfo, val peerHost: String?) : Stage
+    data class PinEntry(val pairing: PairingInfo, val peerHost: String?) : Stage
+    data object Paired : Stage
+}
+
+@Composable
+fun OcPhoneLinkApp(store: PairingStore) {
+    var stage by remember { mutableStateOf<Stage>(if (store.isPaired) Stage.Paired else Stage.Discover) }
+    MaterialTheme {
+        if (stage == Stage.Paired) {
+            // Sessions home owns its own scroll/prompt layout; it must not
+            // nest a LazyColumn inside the pairing flow's verticalScroll.
+            SessionsHome(
+                store = store,
+                onPairingGone = {
+                    store.clearPairing()
+                    stage = Stage.Discover
+                },
+            )
+        } else {
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)
+            ) {
+                Text("OpenCode Link", style = MaterialTheme.typography.headlineMedium)
+                Text("Pair this phone with the OpenCode beacon on your PC.")
+                Spacer(Modifier.height(16.dp))
+                when (val s = stage) {
+                    Stage.Discover -> DiscoverScreen(
+                        store = store,
+                        onFound = { pairing, host -> stage = Stage.Verify(pairing, host) },
+                    )
+                    is Stage.Verify -> VerifyScreen(
+                        pairing = s.pairing,
+                        onContinue = { stage = Stage.PinEntry(s.pairing, s.peerHost) },
+                        onBack = { stage = Stage.Discover },
+                    )
+                    is Stage.PinEntry -> PinScreen(
+                        store = store,
+                        pairing = s.pairing,
+                        peerHost = s.peerHost,
+                        onPaired = { stage = Stage.Paired },
+                        onBack = { stage = Stage.Verify(s.pairing, s.peerHost) },
+                    )
+                    Stage.Paired -> Unit // handled above
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscoverScreen(store: PairingStore, onFound: (PairingInfo, String?) -> Unit) {
+    val context = LocalContext.current
+    var status by remember { mutableStateOf("") }
+    var stepLines by remember { mutableStateOf(listOf<String>()) }
+    var manualUrl by remember { mutableStateOf("") }
+    var manualPending by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+
+    fun addStep(line: String) { stepLines = stepLines + line }
+
+    suspend fun tryPairingUrl(url: String, label: String): PairingInfo? {
+        // Trust-on-first-use fetch: capture cert fingerprint, then require
+        // the body fingerprint to match before handing off to Verify.
+        val client = BeaconClient(
+            pinnedFingerprint = null,
+            deviceKeyProvider = { null },
+            onKeyRotated = {},
+        )
+        val pairing = withContext(Dispatchers.IO) { runCatching { client.fetchPairingInfo(url) }.getOrNull() }
+            ?: return null
+        val bodyFp = pairing.info.fingerprint
+        val captured = client.capturedFingerprint
+        if (Fingerprint.isValid(bodyFp) && captured != null && !bodyFp.equals(captured, ignoreCase = true)) {
+            addStep("✗ $label — certificate changed; refused (fingerprint mismatch).")
+            return null
+        }
+        addStep("✓ $label — ${pairing.info.name} (${pairing.info.agent})")
+        onFound(pairing, null)
+        return pairing
+    }
+
+    suspend fun runDiscovery() {
+        busy = true
+        try {
+            stepLines = emptyList()
+            status = "Looking for your PC…"
+
+            // (a) Last proven address replay
+            val lastHost = store.lastProvenHost
+            if (!lastHost.isNullOrEmpty()) {
+                addStep("Trying the PC we paired with before…")
+                val httpsPort = store.httpsPort.takeIf { it != 0 } ?: PortBlock.DEFAULT_HTTPS_PORT
+                val hostOnly = lastHost.substringAfter("://").substringBefore('/').substringBefore(':')
+                if (hostOnly.isNotEmpty()) {
+                    tryPairingUrl("https://$hostOnly:$httpsPort/info?pair=1", "Last PC")?.let { return }
+                }
+            }
+
+            // (b) Active UDP probe to broadcast
+            addStep("Sending a discovery ping on your Wi-Fi…")
+            val probeJson = withContext(Dispatchers.IO) {
+                BeaconClient.udpProbe("255.255.255.255", PortBlock.DEFAULT_UDP_PORT)
+            }
+            if (probeJson != null) {
+                val info = Json.parseInfo(probeJson)
+                addStep("✓ PC answered: ${info.name}")
+                val httpsPort = if (info.agentUrl.isNotEmpty()) {
+                    runCatching { java.net.URL(info.agentUrl).port }.getOrDefault(PortBlock.DEFAULT_HTTPS_PORT)
+                } else PortBlock.DEFAULT_HTTPS_PORT
+                val host = info.hosts.firstOrNull() ?: "127.0.0.1"
+                tryPairingUrl("https://$host:$httpsPort/info?pair=1", "Discovered PC")?.let { return }
+            } else {
+                addStep("No answer to the ping — listening a few seconds for the PC to announce itself…")
+                val listened = withContext(Dispatchers.IO) {
+                    BeaconClient.udpListen(3500, PortBlock.DEFAULT_UDP_PORT)
+                }
+                if (listened != null) {
+                    val info = Json.parseInfo(listened)
+                    addStep("✓ PC announced itself: ${info.name}")
+                    val host = info.hosts.firstOrNull() ?: "127.0.0.1"
+                    tryPairingUrl("https://$host:${PortBlock.DEFAULT_HTTPS_PORT}/info?pair=1", "Announced PC")?.let { return }
+                }
+            }
+
+            // (c) HTTPS /24 sweep on the agent port
+            addStep("Scanning your Wi-Fi network directly…")
+            val prefix = localSubnetPrefix(context) // e.g. "192.168.1" or null
+            if (prefix == null) {
+                addStep("Couldn't read the Wi-Fi address. Enter the pairing address from the PC panel below.")
+            } else {
+                val found = withContext(Dispatchers.IO) { sweepSubnet(prefix, PortBlock.DEFAULT_HTTPS_PORT) }
+                if (found != null) {
+                    tryPairingUrl(found, "Scanned PC")?.let { return }
+                } else {
+                    addStep("Scan finished — no PC beacon found on this network.")
+                }
+            }
+
+            status = "No beacon answered. Check both devices are on the same Wi-Fi (not guest/AP-isolated), " +
+                "accept the Windows firewall prompt for OpenCode, then Retry — or enter the pairing address from the PC panel."
+        } finally {
+            busy = false
+        }
+    }
+
+    LaunchedEffect(Unit) { if (!busy) runDiscovery() }
+
+    Text("Looking for your PC…", style = MaterialTheme.typography.titleMedium)
+    stepLines.forEach { Text(it, Modifier.padding(top = 4.dp)) }
+    if (status.isNotEmpty()) {
+        Spacer(Modifier.height(12.dp))
+        Text(status)
+    }
+    Spacer(Modifier.height(16.dp))
+    if (!busy) {
+        Button(onClick = { status = "retry" }) { Text("Retry discovery") }
+    }
+    LaunchedEffect(status) {
+        if (status == "retry") { status = ""; runDiscovery() }
+    }
+    Spacer(Modifier.height(20.dp))
+    Text("Or enter the pairing address from the PC panel:", style = MaterialTheme.typography.titleSmall)
+    OutlinedTextField(
+        value = manualUrl,
+        onValueChange = { manualUrl = it },
+        label = { Text("https://192.168.1.50:41338/info?pair=1") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(8.dp))
+    OutlinedButton(
+        onClick = {
+            val url = manualUrl.trim()
+            if (url.startsWith("https://")) {
+                status = "Connecting…"
+                // Fire discovery-to-manual via same helper in next composition pass
+                manualPending = url
+            } else {
+                status = "Enter the full pairing address starting with https://"
+            }
+        },
+        enabled = manualUrl.isNotBlank(),
+    ) { Text("Connect to this address") }
+    if (manualPending.isNotEmpty()) {
+        val url = manualPending
+        LaunchedEffect(url) {
+            manualPending = ""
+            tryPairingUrl(url, "Manual address") ?: run {
+                status = "Couldn't reach that address. Check the PC is on and the address matches the PC panel, then retry."
+            }
+        }
+    }
+}
+
+private fun localSubnetPrefix(context: android.content.Context): String? {
+    val wm = context.applicationContext.getSystemService(android.content.Context.WIFI_SERVICE) as? WifiManager
+    val ip = wm?.connectionInfo?.ipAddress ?: 0
+    if (ip == 0) return null
+    fun octet(n: Int) = (ip shr (8 * n)) and 0xFF
+    return "${octet(0)}.${octet(1)}.${octet(2)}"
+}
+
+private fun sweepSubnet(prefix: String, httpsPort: Int): String? {
+    val pool = Executors.newFixedThreadPool(32)
+    try {
+        val tasks = (1..254).map { i ->
+            Callable {
+                val host = "$prefix.$i"
+                val client = BeaconClient(null, { null }, {})
+                runCatching {
+                    client.fetchPairingInfo("https://$host:$httpsPort/info?pair=1")
+                    "https://$host:$httpsPort/info?pair=1"
+                }.getOrNull()
+            }
+        }
+        val futures = tasks.map { pool.submit(it) }
+        for (f in futures) {
+            val r = runCatching { f.get(6, TimeUnit.SECONDS) }.getOrNull()
+            if (r != null) {
+                futures.forEach { it.cancel(true) }
+                return r
+            }
+        }
+        return null
+    } finally {
+        pool.shutdownNow()
+    }
+}
+
+@Composable
+private fun VerifyScreen(pairing: PairingInfo, onContinue: () -> Unit, onBack: () -> Unit) {
+    val info = pairing.info
+    Text("Confirm this is your PC", style = MaterialTheme.typography.titleMedium)
+    Spacer(Modifier.height(8.dp))
+    Text("PC name: ${info.name}")
+    Text("Beacon version: ${info.agent}")
+    Spacer(Modifier.height(12.dp))
+    Text("Short code on this phone:")
+    Text(Fingerprint.shortCode(info.fingerprint), style = MaterialTheme.typography.titleLarge)
+    Spacer(Modifier.height(8.dp))
+    Text(
+        "Compare it with the short code in the PC panel's Pairing section. " +
+            "Tap Continue only if they match exactly."
+    )
+    Spacer(Modifier.height(16.dp))
+    Button(onClick = onContinue, modifier = Modifier.fillMaxWidth()) { Text("Codes match — continue") }
+    Spacer(Modifier.height(8.dp))
+    OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Not my PC — search again") }
+    Spacer(Modifier.height(12.dp))
+    Text("Full fingerprint: ${info.fingerprint}", style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun PinScreen(
+    store: PairingStore,
+    pairing: PairingInfo,
+    peerHost: String?,
+    onPaired: () -> Unit,
+    onBack: () -> Unit,
+) {
+    var pin by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("") }
+    var countdown by remember { mutableStateOf(0) }
+    var wrongAttempts by remember { mutableStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var setupMode by remember { mutableStateOf(pairing.pinRequired) }
+    val deviceName = remember { "${android.os.Build.MODEL ?: "Android phone"}" }
+
+    LaunchedEffect(countdown) {
+        if (countdown > 0) {
+            delay(1000)
+            countdown--
+        }
+    }
+
+    Text("Enter the 4-digit code", style = MaterialTheme.typography.titleMedium)
+    Spacer(Modifier.height(4.dp))
+    Text(
+        "Needs app 2.5.0+ with a 4-digit PIN. Apps 2.2.0 and older expect 8 digits and cannot pair with this beacon.",
+        style = MaterialTheme.typography.bodySmall,
+    )
+    Spacer(Modifier.height(12.dp))
+    OutlinedTextField(
+        value = pin,
+        onValueChange = { v ->
+            pin = v.filter { it.isDigit() }.take(8)
+            if (v.length != 4 && v.isNotEmpty()) {
+                message = if (v.length > 4) "PIN must be exactly 4 digits. Apps 2.2.0 and older used 8 digits — this beacon needs 4." else ""
+            } else message = ""
+        },
+        label = { Text("4-digit code from the PC panel") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+        singleLine = true,
+        enabled = countdown <= 0 && !busy,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    if (countdown > 0) {
+        Spacer(Modifier.height(8.dp))
+        Text("Too many tries — try again in ${countdown}s")
+    }
+    if (message.isNotEmpty()) {
+        Spacer(Modifier.height(8.dp))
+        Text(message)
+    }
+    Spacer(Modifier.height(16.dp))
+    Button(
+        onClick = {
+            if (!Pin.isValid(pin)) {
+                message = "PIN must be exactly 4 digits."
+                return@Button
+            }
+            busy = true
+            message = ""
+            pending = pin to setupMode
+        },
+        enabled = countdown <= 0 && !busy && Pin.isValid(pin),
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text(if (setupMode) "Set this PIN and pair" else "Pair with this code") }
+    Spacer(Modifier.height(8.dp))
+    OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Back") }
+
+    pending?.let { (submittedPin, submittedSetup) ->
+        LaunchedEffect(submittedPin, submittedSetup) {
+            pending = null
+            val client = BeaconClient(
+                pinnedFingerprint = pairing.info.fingerprint.takeIf { Fingerprint.isValid(it) },
+                deviceKeyProvider = { store.deviceKey },
+                onKeyRotated = { store.deviceKey = it },
+            )
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    client.pair(submittedPin, store.deviceId, deviceName, pairing.agentBase(), submittedSetup)
+                }
+            }
+            busy = false
+            result.onSuccess { res ->
+                if (res.ok && !res.key.isNullOrEmpty()) {
+                    store.savePairing(res.key, pairing.info.fingerprint, pairing)
+                    onPaired()
+                    return@LaunchedEffect
+                }
+                val err = BeaconError.fromCode(res.error)
+                when (err) {
+                    BeaconError.BAD_PIN -> {
+                        wrongAttempts++
+                        message = "Wrong code (attempt $wrongAttempts). " +
+                            "Only wrong codes count; a correct one clears the count. ${err.nextAction}"
+                    }
+                    BeaconError.THROTTLED -> {
+                        countdown = (res.retryAfterSeconds ?: 60).coerceAtLeast(1)
+                        message = err.nextAction
+                    }
+                    BeaconError.PIN_EXISTS -> {
+                        setupMode = false
+                        message = "${err.nextAction} Enter the existing PIN to pair."
+                    }
+                    BeaconError.NO_PIN -> {
+                        setupMode = true
+                        message = "${err.nextAction} Set a 4-digit PIN to pair."
+                    }
+                    BeaconError.LOCAL_ONLY -> message = err.nextAction
+                    else -> message = err.nextAction
+                }
+            }.onFailure { e ->
+                message = if (e.message?.contains("timeout") == true)
+                    "The PC didn't answer in time. Check both devices are on the same Wi-Fi, then retry."
+                else "Couldn't reach the PC (${e.message ?: "network error"}). Check Wi-Fi, then retry."
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionsHome(store: PairingStore, onPairingGone: () -> Unit) {
+    val client = remember {
+        BeaconClient(store.pinnedFingerprint, { store.deviceKey }, { store.deviceKey = it })
+    }
+    val proxyBase = remember { store.proxyBaseUrl ?: "" }
+    var banner by remember { mutableStateOf<String?>(null) }
+    var sessions by remember { mutableStateOf<List<SessionInfo>?>(null) }
+    var listError by remember { mutableStateOf<SessionError?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var listTick by remember { mutableStateOf(0) }
+    var countdown by remember { mutableStateOf(0) }
+    var openSession by remember { mutableStateOf<SessionInfo?>(null) }
+
+    LaunchedEffect(countdown) {
+        if (countdown > 0) {
+            delay(1000)
+            countdown--
+        }
+    }
+
+    // Version banner: only when /api/info positively reports an
+    // incompatible upstream major (or the stored beacon v is not 2).
+    LaunchedEffect(Unit) {
+        if (proxyBase.isNotEmpty()) {
+            val version = withContext(Dispatchers.IO) {
+                runCatching { client.proxyCall(proxyBase, SessionPaths.SERVER_INFO) }
+                    .getOrNull()
+                    ?.takeIf { it.status in 200..299 }
+                    ?.let { SessionsJson.parseServerInfo(it.body).version }
+            }
+            banner = CompatGuard.banner(store.beaconV, version)
+        }
+    }
+
+    LaunchedEffect(listTick) {
+        if (proxyBase.isEmpty()) {
+            loading = false
+            listError = SessionError.NOT_PAIRED
+            return@LaunchedEffect
+        }
+        loading = true
+        val result = withContext(Dispatchers.IO) {
+            runCatching { client.proxyCall(proxyBase, SessionPaths.sessions()) }
+        }
+        loading = false
+        result.onSuccess { res ->
+            if (res.status in 200..299) {
+                sessions = SessionsJson.parseSessions(res.body)
+                listError = null
+            } else {
+                val err = SessionClassify.of(res.status, res.body)
+                if (err == SessionError.NOT_PAIRED) onPairingGone()
+                if (err == SessionError.THROTTLED) {
+                    countdown = SessionClassify.retryAfterSeconds(res.body)?.coerceAtLeast(1) ?: 60
+                }
+                listError = err
+            }
+        }.onFailure {
+            listError = SessionError.UNREACHABLE
+        }
+    }
+
+    Column(Modifier.fillMaxSize().padding(20.dp)) {
+        Text("OpenCode Link", style = MaterialTheme.typography.headlineMedium)
+        val open = openSession
+        if (open == null) {
+            Text(
+                "PC: ${store.pcName ?: "unknown"}",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        banner?.let {
+            Text(it, color = MaterialTheme.colorScheme.error)
+            Spacer(Modifier.height(8.dp))
+        }
+        if (open != null) {
+            SessionThread(
+                client = client,
+                proxyBase = proxyBase,
+                session = open,
+                countdown = countdown,
+                onCountdown = { countdown = it },
+                onPairingGone = onPairingGone,
+                onBack = { openSession = null },
+            )
+        } else {
+            Row {
+                Button(
+                    onClick = { listTick++ },
+                    enabled = !loading && countdown <= 0,
+                ) { Text(if (loading) "Loading…" else "Refresh") }
+                Spacer(Modifier.padding(horizontal = 4.dp))
+                OutlinedButton(onClick = onPairingGone) { Text("Unpair") }
+            }
+            if (countdown > 0) {
+                Spacer(Modifier.height(8.dp))
+                Text("Too many requests — try again in ${countdown}s")
+            }
+            listError?.let { err ->
+                Spacer(Modifier.height(12.dp))
+                Text(err.nextAction)
+                if (err == SessionError.UNREACHABLE || err == SessionError.UPSTREAM_DOWN) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = onPairingGone) {
+                        Text("Re-run discovery / enter pairing address")
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            when {
+                loading && sessions == null -> Text("Loading sessions from your PC…")
+                sessions != null && sessions!!.isEmpty() && listError == null -> Text(
+                    "No sessions on this PC yet. Sessions are created in OpenCode on the PC — " +
+                        "open OpenCode there, start a session, then refresh here."
+                )
+                sessions != null -> LazyColumn(Modifier.weight(1f)) {
+                    items(sessions!!, key = { it.id }) { s ->
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { openSession = s }
+                                .padding(vertical = 10.dp)
+                        ) {
+                            Text(
+                                s.title.ifBlank { "(untitled session)" },
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            val whenText = formatWhen(s.updated)
+                            if (whenText.isNotEmpty()) {
+                                Text(whenText, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatWhen(epochMs: Long): String =
+    if (epochMs <= 0) "" else java.text.SimpleDateFormat("MMM d, yyyy HH:mm", java.util.Locale.getDefault())
+        .format(java.util.Date(epochMs))
+
+@Composable
+private fun ColumnScope.SessionThread(
+    client: BeaconClient,
+    proxyBase: String,
+    session: SessionInfo,
+    countdown: Int,
+    onCountdown: (Int) -> Unit,
+    onPairingGone: () -> Unit,
+    onBack: () -> Unit,
+) {
+    var messages by remember { mutableStateOf<List<app.ocphonelink.data.ChatMessage>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var tick by remember { mutableStateOf(0) }
+    var draft by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    var queuedNote by remember { mutableStateOf(false) }
+
+    LaunchedEffect(tick) {
+        loading = true
+        val result = withContext(Dispatchers.IO) {
+            runCatching { client.proxyCall(proxyBase, SessionPaths.messages(session.id)) }
+        }
+        loading = false
+        result.onSuccess { res ->
+            if (res.status in 200..299) {
+                messages = SessionsJson.parseMessages(res.body)
+                error = null
+            } else {
+                val err = SessionClassify.of(res.status, res.body)
+                if (err == SessionError.NOT_PAIRED) onPairingGone()
+                if (err == SessionError.THROTTLED) {
+                    onCountdown(SessionClassify.retryAfterSeconds(res.body)?.coerceAtLeast(1) ?: 60)
+                }
+                error = if (res.status == 404) "This session is gone on the PC. Go back and pick another session."
+                else err.nextAction
+            }
+        }.onFailure {
+            error = SessionError.UNREACHABLE.nextAction
+        }
+    }
+
+    Column(Modifier.weight(1f)) {
+        OutlinedButton(onClick = onBack) { Text("← Sessions") }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            session.title.ifBlank { "(untitled session)" },
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row {
+            Button(onClick = { tick++ }, enabled = !loading && countdown <= 0) {
+                Text(if (loading) "Loading…" else "Refresh")
+            }
+        }
+        if (countdown > 0) {
+            Spacer(Modifier.height(8.dp))
+            Text("Too many requests — try again in ${countdown}s")
+        }
+        error?.let {
+            Spacer(Modifier.height(8.dp))
+            Text(it)
+        }
+        if (queuedNote) {
+            Spacer(Modifier.height(8.dp))
+            Text("Sent. The reply appears here as the PC works — tap Refresh to see it.")
+        }
+        Spacer(Modifier.height(8.dp))
+        Box(Modifier.weight(1f)) {
+            when {
+                loading && messages == null -> Text("Loading this session…")
+                messages != null && messages!!.isEmpty() && error == null ->
+                    Text("No messages in this session yet. Say hello below.")
+                messages != null -> LazyColumn(Modifier.fillMaxSize()) {
+                    items(messages!!, key = { it.id.ifEmpty { it.hashCode().toString() } }) { m ->
+                        if (m.role != ChatRole.OTHER || m.text.isNotBlank()) {
+                            Column(Modifier.padding(vertical = 6.dp)) {
+                                Text(
+                                    when (m.role) {
+                                        ChatRole.USER -> "You"
+                                        ChatRole.ASSISTANT -> "OpenCode"
+                                        ChatRole.SYSTEM -> "System"
+                                        ChatRole.OTHER -> "Message"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                                if (m.text.isNotBlank()) Text(m.text)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth()) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                label = { Text("Message OpenCode…") },
+                modifier = Modifier.weight(1f),
+                singleLine = false,
+            )
+            Spacer(Modifier.padding(horizontal = 4.dp))
+            Button(
+                onClick = { sending = true },
+                enabled = PromptRequest.isSendable(draft) && !sending && countdown <= 0,
+            ) { Text(if (sending) "Sending…" else "Send") }
+        }
+    }
+
+    if (sending) {
+        val text = draft
+        LaunchedEffect(text) {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    client.proxyCall(proxyBase, SessionPaths.prompt(session.id), "POST", PromptRequest.body(text))
+                }
+            }
+            sending = false
+            result.onSuccess { res ->
+                if (res.status in 200..299) {
+                    draft = ""
+                    queuedNote = true
+                    error = null
+                    tick++
+                } else {
+                    val err = SessionClassify.of(res.status, res.body)
+                    if (err == SessionError.NOT_PAIRED) onPairingGone()
+                    if (err == SessionError.THROTTLED) {
+                        onCountdown(SessionClassify.retryAfterSeconds(res.body)?.coerceAtLeast(1) ?: 60)
+                    }
+                    error = if (res.status == 404) "This session is gone on the PC. Go back and pick another session."
+                    else SessionError.SEND_FAILED.nextAction + " " + err.nextAction
+                }
+            }.onFailure {
+                error = SessionError.SEND_FAILED.nextAction + " " + SessionError.UNREACHABLE.nextAction
+            }
+        }
+    }
+    // Keep InetAddress import referenced for sweep helpers on some lint configs.
+    remember { InetAddress.getByName("127.0.0.1") }
+}
