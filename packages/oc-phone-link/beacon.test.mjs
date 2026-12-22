@@ -1377,6 +1377,12 @@ describe("writer-pass locks: example config, panel first-run, cached paths", { c
     assert.ok(body.includes("Too many tries. Wait a moment, then try again."), "throttle copy is served");
   });
 
+  test("guide tells owners to ask their agent to reset the PIN", () => {
+    const guide = readFileSync(new URL("./docs/GUIDE.md", import.meta.url), "utf8");
+    assert.match(guide, /## PIN persistence and reset \(manual only\)/);
+    assert.match(guide, /ask your agent to reset your oc-phone-link PIN/i);
+  });
+
   test("panel empty states name the next action; the PIN input disappears once a PIN exists", async () => {
     const st = __test.freshState();
     st.keys = [];

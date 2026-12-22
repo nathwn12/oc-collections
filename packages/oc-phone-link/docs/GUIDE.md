@@ -71,7 +71,7 @@ The test file covers PIN derivation, key revoke and rotation, discovery and the 
 
 The PIN is set once and saved hashed in the beacon state file. It survives beacon restarts, OpenCode restarts and plugin updates at the same state version; nothing clears it automatically. On the phone, the device key saved at pairing likewise survives app updates installed in place (same package, same signing cert). A clean install of the app (uninstall, then install the same APK again) starts unpaired by design — enter the same PIN once and it pairs again, minting a fresh device key.
 
-Reset is manual only, by the PC owner or an agent acting for them, in either of two ways:
+Reset is manual only, on this PC. Easiest path: ask your agent to reset your oc-phone-link PIN — your agent runs the reset below for you, then you set the PIN you want and pair again. The two ways reset can run:
 
 - The panel's Reset button (owner token required), or
 - The command `oc-phone-link reset` on the PC (from the installed plugin's `bin`; `oc-phone-link status` shows whether a PIN is saved and how many devices are paired). Until a publish carrying the command rolls out, an agent can run the same reset directly against the local state.
