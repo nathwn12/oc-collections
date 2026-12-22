@@ -1,16 +1,4 @@
 #!/usr/bin/env node
-/**
- * ci-matrix.mjs - the CI check matrix, derived from the shared plan.
- *
- * Prints one JSON array on stdout: every workspace directory basename, in
- * `workspaceDirs()` order. The `ci` workflow fans one leg out per entry and
- * each leg runs `node scripts/workspace-run.mjs check --package <entry>`,
- * so a red package fails its own leg instead of the whole monorepo gate.
- *
- * Fail-closed like the plan itself: a workspace missing from `PLAN.check`,
- * or a plan entry with no directory, exits 2 instead of emitting a matrix
- * that silently skips a package.
- */
 import path from "node:path"
 
 import { PLAN, ROOT, workspaceDirs } from "./workspace-plan.mjs"

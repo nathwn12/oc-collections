@@ -1,15 +1,4 @@
 #!/usr/bin/env node
-/**
- * preflight.test.mjs - offline proof of the two halves that can be wrong
- * silently: which packages a diff selects, and whether a failing step reaches
- * the exit code.
- *
- * No git, no network, no pwsh: the changed paths and the step runner are
- * injected. A fake runner records the steps preflight asked for and returns a
- * chosen status, so the failure path is proved without breaking the tree.
- *
- * Usage: node --test scripts/preflight.test.mjs
- */
 import { test } from "node:test"
 import assert from "node:assert/strict"
 
@@ -147,7 +136,6 @@ test("runPreflight: an unknown flag is a usage error, not a green run", async ()
   assert.equal(steps.length, 0)
 })
 
-/** Peak overlap of package legs: 1 proves the default cannot starve a timing test. */
 async function peakConcurrency(argv) {
   let active = 0
   let peak = 0

@@ -15,15 +15,15 @@ Versions live in each package.json — this index is static; npm shows the publi
 | Package | Kind | Version | What it does | Install |
 | --- | --- | --- | --- | --- |
 | oc-bifrost | plugin | - | Run V1-era OpenCode plugins on V2: supported hooks bridge, the rest refuse out loud. [README](packages/oc-bifrost/README.md) · [npm](https://www.npmjs.com/package/@nathwn12/oc-bifrost) | `opencode plugin add @nathwn12/oc-bifrost` |
-| oc-discord-rpc | plugin | - | An OpenCode plugin that publishes a Discord Rich Presence card with the app name, the selected model's human name and a clock that runs from when OpenCode opened. [README](packages/oc-discord-rpc/README.md) · [npm](https://www.npmjs.com/package/oc-discord-rpc) | `opencode plugin add oc-discord-rpc` |
+| oc-discord-rpc | plugin | - | Publishes a Discord Rich Presence card: app name, the model's human name and a clock from when OpenCode opened. [README](packages/oc-discord-rpc/README.md) · [npm](https://www.npmjs.com/package/oc-discord-rpc) | `opencode plugin add oc-discord-rpc` |
 | oc-flight-deck | plugin | - | Live cost, token, cache and context telemetry for every OpenCode session in your sidebar. [README](packages/oc-flight-deck/README.md) · [npm](https://www.npmjs.com/package/oc-flight-deck) | `opencode plugin add oc-flight-deck` |
 | oc-phone-link | plugin | - | Drive OpenCode from an Android phone on the same Wi-Fi: in-server beacon, pinned TLS, one PIN, no tray, no QR. [README](packages/oc-phone-link/README.md) · [npm](https://www.npmjs.com/package/oc-phone-link) | `opencode plugin add oc-phone-link`. [Android APK](https://github.com/nathwn12/oc-collections/releases/tag/oc-phone-link-latest). |
 | oc-plugin-view | plugin | - | See every loaded OpenCode server plugin in the sidebar, without opening a dialog. [README](packages/oc-plugin-view/README.md) · [npm](https://www.npmjs.com/package/oc-plugin-view) | `opencode plugin add oc-plugin-view` |
 | oc-talk | plugin | - | Two-way cross-session messaging for OpenCode: send an addressed synthetic note to a live session and read the reply. [README](packages/oc-talk/README.md) · [npm](https://www.npmjs.com/package/oc-talk) | `opencode plugin add oc-talk` |
 | oc-title | plugin | - | Sets an OpenCode session title from the session's lifecycle, so the list reads as a board. [README](packages/oc-title/README.md) · [npm](https://www.npmjs.com/package/oc-title) | `opencode plugin add oc-title` |
-| janua | MCP | - | Persistent interactive terminals for agents: spawn once, then write and read across calls. [README](packages/janua/README.md) · [npm](https://www.npmjs.com/package/@nathwn12/janua) | `npx @nathwn12/janua` |
+| janua | MCP | - | Persistent interactive terminals for agents: spawn once, then write and read across calls. [README](packages/janua/README.md) · [npm](https://www.npmjs.com/package/@nathwn12/janua) | `opencode mcp add janua -- npx -y @nathwn12/janua` |
 | oc-harness-setup | CLI | - | A consent-first OpenCode starter for Windows with skills and a doctor gate in one command. [README](packages/oc-harness-setup/README.md) · [npm](https://www.npmjs.com/package/oc-harness-setup) | `npx --yes oc-harness-setup setup` |
-| rea-shim | CLI | - | Unofficial one-line MCP launcher for REA (morluto/rea). No upstream code and no install hook: the official pinned agent is resolved by npx at run time. [README](packages/rea-shim/README.md) · [npm](https://www.npmjs.com/package/rea-shim) | `npx -y rea-shim@latest` |
+| rea-shim | CLI | - | Unofficial one-line MCP launcher for REA. No upstream code or install hook: pinned agent resolved by npx at run time. [README](packages/rea-shim/README.md) · [npm](https://www.npmjs.com/package/rea-shim) | `opencode mcp add rea -- npx -y rea-shim@latest` |
 | oc-collections | repo | — | This index and the npm-workspaces monorepo behind it. | — |
 
 An MCP goes into your client's server list, a plugin into `plugins` in your `opencode.jsonc`, and a CLI runs once.
@@ -32,7 +32,7 @@ An MCP goes into your client's server list, a plugin into `plugins` in your `ope
 
 ## Requirements
 
-- Node 22 or newer. Each workspace's `package.json` declares its own engines range; read that source instead of a copied list.
+- Node `^22.23.4 || ^24.22.1 || >=26.12.1`. Each workspace's `package.json` declares its own engines range; read that source instead of a copied list.
 - OpenCode 2 for the plugins and the starter. Each package's install guide and manifest state its own host floor; read those sources rather than a copied table.
 - Windows 10 or 11 x64 for `oc-harness-setup`. `rea-shim` and `janua` run on Windows, Linux and macOS.
 - An MCP client for `janua` and `rea-shim`.

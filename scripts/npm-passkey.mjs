@@ -1,29 +1,4 @@
 #!/usr/bin/env node
-/**
- * npm-passkey.mjs - the owner-only npm steps that need a physical passkey.
- *
- * `npm login --auth-type=web`, `npm publish` and `npm trust github` are
- * 2FA-gated: the second factor is a passkey in the owner's browser, with no
- * code to type and no token an agent may use. This script is the procedure.
- *
- * It must run in a visible terminal. It prints a banner before each step,
- * inherits npm's own browser flow, and waits for the process to exit. The
- * owner clicks the passkey; the log records every step and exit code.
- *
- * Usage:
- *   node scripts/npm-passkey.mjs login
- *   node scripts/npm-passkey.mjs publish [--workspace <name>]
- *   node scripts/npm-passkey.mjs trust --package <name> --repo <owner/repo> --file <workflow.yml>
- *   node scripts/npm-passkey.mjs release [--workspace <name>] --package <name> --repo <owner/repo> --file <workflow.yml>
- *
- * Options:
- *   --cwd <dir>    run in this repository (default: the current directory)
- *   --log <file>   log path (default: %TEMP%/oc-npm-passkey-<timestamp>.log)
- *   --dry-run      print the exact sequence; run no npm command
- *
- * Never pass a token. Never run this headless. Never automate the browser.
- * A failure stops the sequence; fix the step and re-run the same command.
- */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

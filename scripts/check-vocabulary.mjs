@@ -1,22 +1,4 @@
 #!/usr/bin/env node
-// check-vocabulary.mjs - the one definition of the index's internal-vocabulary guard.
-//
-// CI and `bun run check` both run this file, so the local gate and the PR gate
-// cannot disagree about which names are retired. The two pattern classes and the
-// excluded path are the ones the workflow carried inline; bracketed classes keep
-// the retired names out of this file's own text.
-//
-// Scope is the index's own files (root docs, workflows, scripts), not packages/.
-// Imported trees are their own published documents: oc-harness-setup's shipped
-// contract uses one of those names, oc-bifrost keeps vendor/rtk-LICENSE
-// byte-identical to upstream, and the imported sources and design docs use the
-// words as ordinary English.
-//
-// A grep exit of 1 means "no match" and is success. Any other nonzero exit is a
-// tool failure: it is reported with the command and stderr, never as clean.
-//
-// Failures set process.exitCode and return; a forced exit can truncate the lines
-// still queued when CI pipes them.
 import { spawnSync } from "node:child_process"
 import path from "node:path"
 

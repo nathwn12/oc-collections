@@ -1,32 +1,4 @@
 #!/usr/bin/env node
-/**
- * Validate the SOURCE metadata of an npx launcher workspace, offline.
- *
- * Run from the launcher workspace directory (the workspace plan does this), or
- * pass that directory as the first argument. npm publishes the workspace root:
- * release.yml uses `npm publish --workspace <name>`, and pack-check.mjs packs
- * the same root. So package identity, bin and files paths all come from
- * <dir>/package.json and resolve against <dir>. This checks the source tree the
- * publish path packs, not an already-packed tarball artifact.
- *
- * The runtime engine manifest is nested at <dir>/npm/engine-manifest.json. Its
- * `package` and `serverVersion` own the engine identity and pin, which are
- * separate from the package identity. A legacy <dir>/npm/package.json may still
- * exist from the old single-directory publication; it is stale source metadata,
- * is deliberately NOT read here, and is not removed or republished by this check.
- *
- * What is genuinely checkable offline:
- *   - the workspace root package.json and the nested manifest exist and parse;
- *   - the package names a version and declares bin and files that exist;
- *   - the manifest names an engine package and the same server version;
- *   - runtime.source is a GitHub release URL, runtime names exist, and sha256
- *     slots are either the release placeholder or 64 hex.
- *
- * It never fetches, never spawns the engine, and never writes.
- *
- * Failures set process.exitCode and return; a forced exit can truncate the
- * FAIL lines still queued on stderr when CI pipes them.
- */
 import fs from "node:fs"
 import path from "node:path"
 
@@ -45,9 +17,6 @@ function main() {
     }
   }
 
-  // The workspace root is the published root. Never substitute the legacy
-  // nested npm/package.json: it names the upstream engine, while the launcher
-  // publishes from the root.
   const pkg = readJson(path.join(launcherDir, "package.json"), "package.json")
   if (!pkg) return
   const manifest = readJson(path.join(launcherDir, "npm", "engine-manifest.json"), "npm/engine-manifest.json")

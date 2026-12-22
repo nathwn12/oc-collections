@@ -1,7 +1,3 @@
-// set-version.test.mjs - one command, manifest only, proven.
-//
-// The fixture mirrors check-version-cell.test.mjs: a root manifest, one
-// publishable package and the README table. Nothing writes into this repo.
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import fs from "node:fs"

@@ -1,53 +1,10 @@
 #!/usr/bin/env node
-// check-docs.mjs - mechanical truth check for maintainer docs.
-//
-// Scope: the docs this repo owns and can edit: the root index documents and
-// the four workspace package trees. Imports are audited by their own repos.
-//
-// A backticked token is treated as a path claim when it looks like a path:
-// it is not absolute, not a URL/anchor, contains no glob or placeholder
-// characters, and contains either a slash or a known file extension. The
-// token passes if it resolves relative to the document's directory or to the
-// repo root. Backticked tokens inside fenced code blocks are examples, not
-// prose claims, and are skipped.
-//
-// The packages this repo releases are also npm's front doors: npm renders
-// packages/<pkg>/README.md and GitHub shows that same file, so those READMEs
-// must stay slim and self-contained. The front-door set and the package walk
-// both come from scripts/index-registry.ps1 (scope `released`) - the one
-// inventory of what this repo publishes - so neither list can drift into a
-// stale second registry. They fail on a version literal beside their own
-// package name (the stale pin that shipped twice) and on a relative link or
-// <img src> (npm has no repo tree to resolve one against). The two exceptions
-// are the brand header mark and the house footer glyph: a relative image passes
-// when it resolves to a real file inside the package that `files` ships. A
-// missing or unshipped relative image still fails. The full document lives beside them in
-// docs/GUIDE.md. Prerequisites such as a Node floor are not pins and do not trip
-// the version rule. Absolute blob/main URLs into this repo are verified
-// hermetically here (the CI lychee run is offline, so blob rot would otherwise
-// stay green forever): the path must exist in-tree and any #anchor must match
-// a heading slug in the target. Each front door must also carry the brand H2
-// vocabulary (FRONT_DOOR_SECTIONS below): Why, Install, Use it, Tools,
-// Requirements, Status, Links. The five spine sections are required; Why and
-// Tools are optional. No per-package override exists. Status is one brand label
-// line, Links is last with the licence entry final, a page is at most 90 lines,
-// and a public page carries no machine-local path. Drift fails here.
-//
-// Usage:
-//   node scripts/check-docs.mjs            # in-scope docs
-//   node scripts/check-docs.mjs --file X   # one file (used by the self-test)
-//   node scripts/check-docs.mjs --file X --pkg NAME  # front-door rule as NAME
-//   node scripts/check-docs.mjs --print-front-doors  # JSON coverage for the self-test
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 
-// The released-scope entries of scripts/index-registry.ps1 are the canonical
-// inventory of packages this repo publishes. Derive the front doors and the
-// package walk from that one table. Fail closed if it stops parsing: a silent
-// drop back to a smaller set would reopen the coverage hole.
 function releasedPackages() {
   const text = fs.readFileSync(path.join(ROOT, "scripts/index-registry.ps1"), "utf8");
   const re = /^\s*'([^']+)'\s*=\s*\[pscustomobject\]@\{\s*\r?\n\s*Scope\s*=\s*'released'\s*\r?\n\s*Reason\s*=\s*'packages\/([^;]+);/gm;
@@ -63,33 +20,21 @@ function releasedPackages() {
 const RELEASED = releasedPackages();
 const NAMES = new Set(["AGENTS.md", "CONTRIBUTING.md", "INSTALL.md", "PUBLISHING.md", "README.md", "SKILL.md"]);
 const IN_SCOPE = ["README.md", "AGENTS.md", ...RELEASED.map((p) => p.dir)];
-// Bare filenames are only claims when they name a maintainer document or a
-// manifest. Config examples such as `opencode.jsonc` are not repo paths.
-// `MIGRATIONS.md` lives in docs/ and its bare name stays claimed on purpose: the
-// token still resolves from docs/ itself, while a stale reference to the old
-// root location names a file that is gone and fails.
 const BARE_CLAIMS = new Set([
   "README.md", "AGENTS.md", "CONTRIBUTING.md", "INSTALL.md", "PUBLISHING.md",
   "SKILL.md", "CHANGELOG.md", "MIGRATIONS.md", "LICENSE", "package.json",
   "package-lock.json", "Cargo.toml", "Cargo.lock",
 ]);
 
-// Slash-bearing tokens that are not repo paths: host config/cache/state
-// locations, GitHub owner/repo slugs, and upstream project paths.
 const NON_REPO_PREFIXES = [
   ".opencode/", "./legacy/", "legacy/", "plugin/", "plugins/", "state/",
   "oc-bifrost/github", "nathwn12/", "rtk-ai/", "hooks/opencode/",
 ];
 
-// Genuinely illustrative tokens, each with a reason. Keep this list small:
-// if it grows, the docs are describing things that do not exist.
 const SKIPS = [
   { file: "AGENTS.md", token: "docs/repo-guide", reason: "example branch name, not a path" },
   { file: "packages/oc-harness-setup/CONTRIBUTING.md", token: "docs/repo-guide-shape", reason: "example branch name, not a path" },
 ];
-// The brand npm profile's H2 vocabulary, in model order. One set for every
-// package; no per-package override exists. Why and Tools are optional; the
-// five spine sections below are required on every front door.
 const FRONT_DOOR_SECTIONS = ["Why", "Install", "Use it", "Tools", "Requirements", "Status", "Links"];
 const REQUIRED_SECTIONS = ["Install", "Use it", "Requirements", "Status", "Links"];
 const STATUS_LABELS = [
@@ -101,9 +46,6 @@ const STATUS_LABELS = [
 const LINKS_ORDER = ["issues", "releases", "docs", "upstream", "licence"];
 const PACKAGE_LINE_CEILING = 90;
 
-// Hermetic check for absolute blob/main URLs into this repo. GitHub slug rule:
-// lowercase, drop punctuation except word chars and hyphens, spaces to
-// hyphens, later duplicates suffixed -1, -2, ...
 const BLOB_RE = /^https:\/\/github\.com\/nathwn12\/oc-collections\/blob\/main\/([^#\s]+)(?:#(.+))?$/;
 const slugCache = new Map();
 function headingSlugs(absPath) {
@@ -155,15 +97,11 @@ for (let i = 0; i < args.length; i++) {
   if (args[i] === "--pkg" && args[i + 1]) { forcedPkg = args[i + 1]; i++; }
 }
 
-// The npm front doors, keyed by package directory, valued by the exact name
-// npm and the README use for that package. Derived from the canonical registry
-// table above; `--print-front-doors` exposes it for the coverage self-test.
 const FRONT_DOOR = new Map(RELEASED.map((p) => [p.dir, p.name]));
 if (args.includes("--print-front-doors")) {
   console.log(JSON.stringify(RELEASED));
   process.exit(0);
 }
-// Absolute targets: a scheme (https:, mailto:, ...), a root path, or an anchor.
 const ABSOLUTE = /^(?:[a-z][a-z0-9+.-]*:|\/|#)/i;
 
 function walk(target, out = []) {
@@ -225,13 +163,10 @@ function skipped(file, token) {
   return SKIPS.some((s) => s.file === rel && s.token === token);
 }
 
-// Missing + git-ignored is build output, not a broken link; this is a git rule, not a filename allowlist.
 function isGitIgnored(absPath) {
   const rel = path.relative(ROOT, absPath);
   if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return false;
   const normalized = rel.split(path.sep).join("/");
-  // Try both forms: a missing directory matches `dist/`, a missing file
-  // matches `dist/file`; git needs the directory form for the former.
   for (const candidate of [normalized, `${normalized}/`]) {
     const result = spawnSync("git", ["check-ignore", "-q", "--", candidate], { cwd: ROOT, stdio: "ignore" });
     if (result.status === 0) return true;
@@ -239,8 +174,6 @@ function isGitIgnored(absPath) {
   return false;
 }
 
-// The front-door identity of a file: one of the released package READMEs (or a
-// fixture told which package it stands for). Null for everything else.
 function frontDoorName(file, forced) {
   if (forced) return forced;
   const rel = path.relative(ROOT, file).split(path.sep).join("/");
@@ -249,9 +182,6 @@ function frontDoorName(file, forced) {
   return FRONT_DOOR.get(`${parts[0]}/${parts[1]}`) ?? null;
 }
 
-// One npm `files` entry as a predicate over a package-relative posix path.
-// npm ships a bare directory entry with everything under it, and matches a
-// glob entry against the path; this keeps the same two shapes.
 function filesEntryMatches(entry, relPath) {
   const pattern = entry.replace(/^\.\//, "").replace(/\/+$/, "");
   if (!pattern) return false;
@@ -263,11 +193,6 @@ function filesEntryMatches(entry, relPath) {
   return new RegExp(`^${re}$`).test(relPath) || new RegExp(`^${re}/`).test(relPath);
 }
 
-// The brand assets a front door may carry relatively: the header mark and the
-// house footer glyph. No other relative image passes, and no relative markdown
-// link passes. npm renders the README out of the published tarball, so each
-// asset must be real and shipped by the package's `files` manifest. Returns
-// the package-relative path when the asset qualifies.
 const BRAND_ASSETS = new Set(["assets/icon.svg", "assets/signature-glyph.svg"]);
 
 function shippedAsset(src, dir, pkgRoot) {
@@ -285,7 +210,6 @@ function shippedAsset(src, dir, pkgRoot) {
   return manifest.files.some((entry) => filesEntryMatches(String(entry), rel)) ? rel : null;
 }
 
-// The brand model's section and link vocabulary, shared by every front door.
 function norm(s) {
   return String(s).trim().toLowerCase().replace(/\s+/g, " ");
 }
@@ -334,10 +258,6 @@ function machineLocalHits(text) {
   if (/\$env:(?:localappdata|appdata|userprofile|programdata)/i.test(text)) hits.push("machine environment variable");
   return hits;
 }
-// A version literal beside the package's own name breaks npm consumers two
-// ways: it ships a pin that goes stale on the next release, and it reads as the
-// current version after the manifest has moved. Prerequisites (`Node 22.14.0`,
-// `OpenCode 2.1.1`) name no package and pass.
 function frontDoorProblems(text, name, dir, pkgRoot) {
   const problems = [];
   const add = (what, line = 1) => problems.push({ line, what });

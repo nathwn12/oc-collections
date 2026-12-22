@@ -1,48 +1,4 @@
 #!/usr/bin/env node
-/**
- * Install the packed tarballs into an empty project and prove they work there.
- *
- * pack-check inspects a tarball's bytes; it never installs one. This is the
- * consumer's half: every workspace is packed with `--ignore-scripts` (no
- * lifecycle side effects, so the tarball is exactly what `npm publish` would
- * upload), all of them are declared as `file:` dependencies in a private
- * throwaway package.json, `npm install --ignore-scripts` resolves them with
- * their real dependencies and peers, and each installed copy is probed from
- * `node_modules/<dir>`:
- *
- *   - every declared entry point exists (main, exports targets, bin),
- *   - every `files` entry landed in the install,
- *   - the package declares something a consumer can load at all,
- *   - every loadable entry point evaluates: library entries are imported and
- *     must export something, bins must answer `--version`/`--help` (a bin
- *     executes on import, so executing it is the load proof that still forces
- *     node to parse and evaluate the module),
- *   - a declared host-runtime entry is audited instead: every static import or
- *     export specifier must be a builtin, a declared dependency or peer, a path
- *     inside the package, or an `opentui:runtime-module:*` host id. The
- *     bundled TUI shares the host's Solid instance, so plain node (which has
- *     no `opentui:` loader) cannot import it; loading it here would also pull
- *     a second reactive graph into the test.
- *
- * then, with the same cwd, the package's own `test` command when the tarball
- * ships the test tree it names. No tarball in this repo ships one (pack-check
- * refuses a `test/` entry), so today that step reports "not shipped" and the
- * probe is the install's proof; it goes live for a package that ships tests.
- *
- * Order is the workspace-plan order, the same list the root fan-out uses;
- * packs run concurrently but install and probe in that order. The release lane
- * passes --package to scope this to the released package; a bare run still proves every workspace.
- *
- * `--check` proves this harness in both directions, offline against fixtures:
- * a good fixture installs and probes clean; a wrong `main`, an entry file
- * that throws on import, and a package with no entry point must all be
- * refused; a host id without a declaration and an undeclared import inside a
- * declared host-runtime entry must also be refused; and the zero-workspace
- * preflight must fail closed. Exit 1 when an expectation is violated.
- *
- * Failures set process.exitCode and return; a forced exit can truncate the
- * lines still queued when CI pipes them.
- */
 import { spawn, spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
@@ -253,11 +209,6 @@ if (loadFailures > 0) process.exit(1)
 console.log(\`  PASS \${name}@\${manifest.version}: \${entries.size} entry point(s) and \${files.length} files entr\${files.length === 1 ? "y" : "ies"} present\`)
 `
 
-/**
- * `npm_execpath` is npm's own JS entry when npm runs this script, and the bun
- * binary when `bun run` does. Only a JS entry can be handed to node, so any
- * other value falls back to the `npm` shim on PATH.
- */
 function npmExecpath() {
   const exec = process.env.npm_execpath
   return exec && /\.[cm]?js$/i.test(exec) ? exec : undefined
@@ -276,10 +227,8 @@ function npm(args, cwd) {
 
 const fileUrl = (target) => path.resolve(target).split(path.sep).join("/")
 
-// Packs run concurrently across workspaces (one tarball set, same flags).
 const PACK_CONCURRENCY = Math.max(1, Math.min(os.cpus().length || 4, 8))
 
-/** Async npm with captured output, for the concurrent pack phase. */
 function npmAsync(args, cwd) {
   return new Promise((resolve) => {
     const npmCli = npmExecpath()
@@ -298,7 +247,6 @@ function npmAsync(args, cwd) {
   })
 }
 
-/** Pack one workspace into `destination`; returns the tarball path or null. */
 async function packWorkspaceAsync(name, destination) {
   const packed = await npmAsync(["pack", "--ignore-scripts", "--workspace", name, "--pack-destination", destination], ROOT)
   if (packed.status !== 0) {
@@ -309,7 +257,6 @@ async function packWorkspaceAsync(name, destination) {
   return path.join(destination, filename)
 }
 
-/** Write the throwaway consumer manifest and install every tarball into it. */
 function installTarballs(root, tarballs) {
   const app = path.join(root, "app")
   fs.mkdirSync(app, { recursive: true })
@@ -338,8 +285,6 @@ function installTarballs(root, tarballs) {
   return app
 }
 
-/** Probe one installed copy, with cwd inside it. A scoped name is two segments.
- *  Returns the probe's exit status: 0 is clean, anything else is a failure. */
 function probe(app, name) {
   const dir = path.join(app, "node_modules", name)
   if (!fs.existsSync(dir)) {
@@ -353,12 +298,6 @@ function probe(app, name) {
   return result.status ?? 1
 }
 
-/**
- * Run the installed copy's own test command, with cwd in node_modules/<name>.
- * A tarball in this repo ships no test tree (pack-check refuses one), so the
- * honest answer for such a package is the probe above; the test run is live the
- * moment a package starts shipping its own tests.
- */
 function runOwnTest(app, name) {
   const dir = path.join(app, "node_modules", name)
   const manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"))
@@ -381,7 +320,6 @@ function runOwnTest(app, name) {
   return result.status === 0
 }
 
-/** Fail closed: nothing discovered means nothing was proven. */
 function preflight(dirs, quiet = false) {
   if (dirs.length === 0) {
     if (!quiet) console.error("cleanroom FAILED: no workspace packages found; there is nothing to install")
@@ -401,8 +339,6 @@ async function runReal(scoped = null) {
     const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"))
     byName.set(path.basename(dir), pkg.name)
   }
-  // The release lane names the manifest package (scoped for janua/oc-bifrost);
-  // a bare directory name works too. Either way this resolves to one directory.
   let scopedDir = null
   if (scoped !== null) {
     const match = [...byName.entries()].find(([dir, name]) => scoped === dir || scoped === name)
@@ -414,8 +350,6 @@ async function runReal(scoped = null) {
     }
     scopedDir = match[0]
   }
-  // Plan order, then anything discovered but unplanned (pack-check owns the
-  // plan-mismatch refusal; this run still installs what exists).
   const order = Object.keys(PLAN.check).filter((name) => byName.has(name))
   for (const name of byName.keys()) if (!order.includes(name)) order.push(name)
   const selected = scopedDir === null ? order : order.filter((name) => name === scopedDir)
@@ -438,8 +372,6 @@ async function runReal(scoped = null) {
       }
     }
     await Promise.all(Array.from({ length: Math.min(PACK_CONCURRENCY, selected.length) }, packWorker))
-    // Plan order is preserved for the install below: same tarball set as the
-    // serial run, only packed concurrently.
     const tarballs = selected.filter((dirName) => packedByDir.has(dirName)).map((dirName) => packedByDir.get(dirName))
     if (tarballs.length > 0) {
       console.log(`\n[cleanroom] installing ${tarballs.length} tarball(s) into a private project`)
@@ -466,7 +398,6 @@ async function runReal(scoped = null) {
   console.log(`\ncleanroom: ${selected.length} package(s) installed from their tarballs and loadable`)
 }
 
-/** One fixture package, optionally broken, packed, installed and probed. */
 function fixtureRun(root, { dirName, manifest, files, label }, expectClean) {
   const source = path.join(root, `${dirName}-src`)
   fs.mkdirSync(source, { recursive: true })

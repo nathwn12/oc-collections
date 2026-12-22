@@ -1,84 +1,4 @@
 #!/usr/bin/env node
-/**
- * Derive the version a release run must produce.
- *
- * The release lane takes no version from a human. One release unit is one
- * package (`--package <name>`); the base is the highest `<name>@X.Y.Z` tag for
- * that package, and with no tag the base is the package's manifest version and
- * the derivation says so. The commit range is `<base>..HEAD`, scoped to the
- * paths that package owns:
- *
- *   git log --no-merges -z --format='%H%x09%s%x09%b' <base>..HEAD -- <dir> bun.lock
- *
- * `-z` terminates each record with NUL so a multi-line body cannot be confused
- * with the next commit; the format string is otherwise the one the lane names.
- *
- * Invariant: a package's range holds the commits that changed a path the
- * package owns, and no others. It owns its own directory, plus the root
- * lockfile — the lockfile counts only for a commit that changes that package's
- * version cell in it, which is what `readOwnedCommits` decides. These packages
- * version independently on one shared release branch, so an unscoped
- * `base..HEAD` would derive six versions from one commit: a commit outside a
- * package's paths cannot derive a version for it, and a package with no commit
- * in its paths derives nothing and is skipped.
- *
- * Level, highest wins: major on `!` or `BREAKING CHANGE`; else minor on `feat`;
- * else patch on `fix`/`perf`/`docs`. A docs commit counts only when it lands in
- * a path the package owns: root docs touch no package and release nothing.
- * A 0.x base bumps the minor instead of the major.
- *
- * Refusals (each names what to change):
- *   EMPTY_RANGE        no commit since the base
- *   NO_RELEASABLE      every commit has a non-releasable type
- *   NON_CONVENTIONAL   subjects that are not `type(scope)!: description`, or
- *                      name a type this lane does not know (listed verbatim)
- *   CHANGELOG_EMPTY    `## [Unreleased]` in the package changelog is empty and
- *                      there is no section for the derived version
- *   MANIFEST_MISMATCH  the derived version is not the package manifest version
- *
- * `release:` is an ignored type, not an unknown one: this repository wrote
- * `release: <package> <version>` commits before the derivation existed, and
- * they stay in a package's range until its next tag. Any other unknown type is
- * still refused, because a typo such as `feats:` would ship as no change.
- *
- * Modes:
- *   --package <name>              derive and enforce every refusal (release gate)
- *   --package <name> --prepare    the release lane will close the changelog and
- *                                 write the manifest and lockfile in the
- *                                 runner (the root index is static), so
- *                                 CHANGELOG_EMPTY and MANIFEST_MISMATCH
- *                                 become notes, never refusals
- *   --package <name> --dry-run    print the derivation, list refusals as
- *                                 "would refuse", exit 0
- *   --package <name> --json       the same result as one JSON object
- *   --all                         every releasable package with a derived
- *                                 version, in the allowlist order; the push
- *                                 lane's plan, so it implies --prepare
- *   --all --json                  `{ packages: [...], skipped: [...] }`
- *   --package <name> --version <v> --write-cells
- *                                 write <v> into the package manifest and the
- *                                 lockfile cell (runner only; the root index
- *                                 stays static; the caller restores them,
- *                                 never commits)
- *   --package <name> --version <v> --assert-cells
- *                                 assert the package manifest and the lockfile
- *                                 cell carry <v> and the root index cell is
- *                                 static (no version literal)
- *   --tag-exists <tag>            exit 0 when the local tag exists, 1 when it
- *                                 does not (the release lane's never-retag guard)
- *   --check                       run the offline fixtures
- *
- * `--all` is the batch lane's plan: it reports each package's own refusals but
- * exits 0, because one package refusing must not stop the others. The per
- * package gate is the same command without `--all`.
- *
- * Output for the workflow: with GITHUB_OUTPUT set, `name`, `version`, `tag`,
- * `base` and `level` are appended there (`--all` instead writes `matrix` and
- * `count`).
- *
- * Failures set process.exitCode and return; a forced exit can truncate the
- * lines still queued when CI pipes them.
- */
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
@@ -88,14 +8,10 @@ import { fileURLToPath } from "node:url"
 import { ROOT } from "./workspace-plan.mjs"
 import { ALLOWED, compareVersions, parseTag, resolvePackage } from "./release-target.mjs"
 
-// Conventional types this lane understands. A type outside this table is
-// refused rather than ignored: `feats: ...` is a typo for a minor bump, and
-// silence would ship it as no change at all.
 const TYPES = {
   feat: "minor",
   fix: "patch",
   perf: "patch",
-  // Docs count only inside a package's owned path; root docs own no package.
   docs: "patch",
   chore: "ignore",
   ci: "ignore",
@@ -104,23 +20,12 @@ const TYPES = {
   style: "ignore",
   test: "ignore",
   revert: "ignore",
-  // Housekeeping commits this repo already wrote before the derivation
-  // existed (`release: janua 0.1.2 and oc-talk 0.1.2`). Ignored, not unknown:
-  // they are still inside a package's tag range until its next release.
   release: "ignore",
 }
 
 const LEVEL_RANK = { patch: 1, minor: 2, major: 3 }
 const SUBJECT_RE = /^([a-z]+)(?:\(([^()]*)\))?(!)?: (.+)$/
-// Git writes its own revert subject as `Revert "<original subject>"`, which is
-// not `type(scope): description`. The spec's own type for the same intent is
-// `revert: <original subject>`, so the shape is accepted here - and ONLY when
-// the quoted original is itself a known conventional subject. `Revert the diff
-// change` and `Revert "Fixed the thing"` stay refusals: a revert is exempt from
-// the shape only because it names a commit that was not.
 const GIT_REVERT_RE = /^Revert "(.+)"$/
-// Non-null so `---` and `-1` cannot pass as a version; leading zeros are not
-// semver and would produce a tag npm rejects.
 const VERSION_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 
 function git(args, root = ROOT) {
@@ -132,15 +37,12 @@ function git(args, root = ROOT) {
   return result.stdout
 }
 
-// The root lockfile is the one path outside a package directory that can carry
-// a package's version, so it is the one extra pathspec a package's range names.
 const LOCKFILE = "bun.lock"
 
 function refusal(code, message) {
   return { code, message }
 }
 
-/** The highest `<name>@X.Y.Z` tag for one package, or null when it has none. */
 export function highestTag(tags, name) {
   let best = null
   for (const tag of tags) {
@@ -148,7 +50,7 @@ export function highestTag(tags, name) {
     try {
       parsed = parseTag(tag)
     } catch {
-      continue // `archive/...` and the repository's own `v<version>` tags
+      continue
     }
     if (parsed.name !== name) continue
     if (!VERSION_RE.test(parsed.version)) continue
@@ -157,18 +59,14 @@ export function highestTag(tags, name) {
   return best
 }
 
-/** Read the tags git knows about in `root`, local and nothing else. */
 export function readTags(root = ROOT) {
   return git(["tag", "--list"], root).split(/\r?\n/).filter(Boolean)
 }
 
-/** Exact membership: a prefix or a similar tag is never a match. */
 export function hasTag(tags, tag) {
   return tags.includes(tag)
 }
 
-/** Commits in `<base>..HEAD` that touched `paths`, or all of HEAD when there is
- *  no base commit. With no `paths` the range is the whole repository. */
 export function readCommits(baseRef, paths = null, root = ROOT) {
   const range = baseRef ? `${baseRef}..HEAD` : "HEAD"
   const args = ["log", "--no-merges", "-z", "--format=%H%x09%s%x09%b", range]
@@ -183,12 +81,6 @@ export function readCommits(baseRef, paths = null, root = ROOT) {
   return { range, paths: paths ?? [], commits }
 }
 
-/**
- * The text of one `workspaces` entry in bun.lock, brace-matched from its key so
- * a brace inside a value cannot end it early. bun.lock is JSONC - bun writes
- * trailing commas - so the cell is read and written as text: re-serialising the
- * whole tree would rewrite 900 lines to move one version.
- */
 function workspaceEntry(text, dir) {
   const section = text.indexOf('"workspaces"')
   if (section < 0) return null
@@ -216,8 +108,6 @@ function workspaceEntry(text, dir) {
   return null
 }
 
-/** The version cell a bun.lock workspace entry carries, or null when the
- *  lockfile is not there, does not name that directory, or names no version. */
 export function lockVersion(text, dir) {
   const entry = workspaceEntry(text, dir)
   if (!entry) return null
@@ -225,11 +115,6 @@ export function lockVersion(text, dir) {
   return cell ? cell[1] : null
 }
 
-/**
- * Rewrite one bun.lock workspace entry's version cell, byte-identical
- * everywhere else. A missing entry or cell throws: a lockfile the lane cannot
- * read is a refusal, never a silent skip.
- */
 export function setLockVersion(text, dir, version) {
   if (!VERSION_RE.test(String(version))) throw new Error(`"${version}" is not X.Y.Z`)
   const entry = workspaceEntry(text, dir)
@@ -241,8 +126,6 @@ export function setLockVersion(text, dir, version) {
   return text.slice(0, entry.start) + updated + text.slice(entry.end)
 }
 
-/** The lockfile's version cell for one package directory in one commit, or null
- *  when the commit has no lockfile or no entry for that directory. */
 function lockCellVersion(ref, dir, root) {
   let raw
   try {
@@ -257,22 +140,12 @@ function lockCellVersion(ref, dir, root) {
   }
 }
 
-/** Did this commit change the package's lockfile cell to an unreleased version?
- *  A lockfile edit elsewhere belongs to nobody, and syncing a stale cell to the
- *  already-released version is not new release intent. */
 function lockCellChanged(sha, dir, root, releasedVersion) {
   const version = lockCellVersion(sha, dir, root)
   const changed = version !== lockCellVersion(`${sha}^`, dir, root)
   return changed && (releasedVersion === null || version !== releasedVersion)
 }
 
-/**
- * The commits one package owns, newest first. Its own directory is the primary
- * range; a commit that touches only the root lockfile joins it only when that
- * commit changes the package's version cell there. A commit touching no owned
- * path is never in the range, however it is typed: this is what keeps one
- * package's change, docs included, from bumping the other five.
- */
 export function readOwnedCommits(baseRef, dir, root = ROOT, releasedVersion = null) {
   const own = readCommits(baseRef, [dir], root)
   const lock = readCommits(baseRef, [LOCKFILE], root)
@@ -283,14 +156,11 @@ export function readOwnedCommits(baseRef, dir, root = ROOT, releasedVersion = nu
     if (lockCellChanged(commit.sha, dir, root, releasedVersion)) lockOnly.add(commit.sha)
   }
   if (lockOnly.size === 0) return { range: own.range, paths: [dir, LOCKFILE], commits: own.commits }
-  // Both sources have commits in this range: read the union in one pass so the
-  // rendered order stays git's own, newest first.
   const union = readCommits(baseRef, [dir, LOCKFILE], root)
   const keep = new Set([...ownShas, ...lockOnly])
   return { range: union.range, paths: [dir, LOCKFILE], commits: union.commits.filter((commit) => keep.has(commit.sha)) }
 }
 
-/** Classify raw commits into the level they imply, what was ignored, what cannot parse. */
 export function classify(commits) {
   const considered = []
   const ignored = []
@@ -299,9 +169,6 @@ export function classify(commits) {
   for (const commit of commits) {
     const subject = String(commit.subject ?? "")
     const body = String(commit.body ?? "")
-    // A git revert names a conventional subject it undoes. The revert carries
-    // no hop of its own: the hop belongs to the change being reverted, which is
-    // in the same range and already counted (or not) on its own merits.
     const gitRevert = GIT_REVERT_RE.exec(subject)
     if (gitRevert) {
       const original = SUBJECT_RE.exec(gitRevert[1])
@@ -343,7 +210,6 @@ export function classify(commits) {
   return { level, considered, ignored, rejected }
 }
 
-/** Apply one level to a base version. A 0.x base bumps the minor, not the major. */
 export function bumpVersion(base, level) {
   const match = VERSION_RE.exec(base)
   if (!match) throw new Error(`base version "${base}" is not X.Y.Z`)
@@ -353,7 +219,6 @@ export function bumpVersion(base, level) {
   return `${major}.${minor}.${patch + 1}`
 }
 
-/** What a package changelog says about the derived version. */
 export function readChangelog(text, version) {
   const lines = String(text ?? "").split(/\r?\n/)
   let unreleasedAt = -1
@@ -378,11 +243,6 @@ export function readChangelog(text, version) {
   return { unreleased: unreleasedAt >= 0, unreleasedEntries, versionSection }
 }
 
-/**
- * The whole decision, pure: no filesystem and no git, so `--check` can drive
- * every branch. `changelog` is `{ path, text }` or null when the package has no
- * changelog file.
- */
 export function evaluate(input) {
   const { name, dir, manifestVersion, baseVersion, baseSource, baseRef, range, paths = null, commits, changelog, prepare = false } = input
   const refusals = []
@@ -420,9 +280,6 @@ export function evaluate(input) {
   }
 
   const changelogState = changelog === null ? null : readChangelog(changelog.text, version)
-  // With --prepare the lane itself supplies the changelog close and the
-  // version cells in the runner, so a manifest that is behind and a changelog
-  // whose [Unreleased] is still empty are facts to report, never blockers.
   const supplied = prepare ? notes : refusals
   if (version !== null) {
     if (!changelog) {
@@ -471,8 +328,6 @@ export function evaluate(input) {
   }
 }
 
-/** Everything the git-backed path needs, assembled from the working tree.
- *  `root` exists so `--check` can drive this against a throwaway fixture repo. */
 export function runDerivation(name, prepare = false, root = ROOT) {
   const target = resolvePackage(name, root)
   const dir = path.relative(root, target.dir).split(path.sep).join("/")
@@ -558,12 +413,9 @@ function emitOutputs(result) {
   const file = process.env.GITHUB_OUTPUT
   if (!file || !result.ok) return
   fs.appendFileSync(file, `name=${result.package}\nversion=${result.version}\ntag=${result.tag}\nbase=${result.base.version}\nlevel=${result.level}\ndir=${result.dir}\n`)
-  // One shape for both dispatch modes: the workflow always fans out over a
-  // matrix, and a single package is a matrix of one.
   emitMatrix([result])
 }
 
-/** The batch matrix the release workflow fans out over. */
 function emitMatrix(results) {
   const file = process.env.GITHUB_OUTPUT
   if (!file) return
@@ -576,7 +428,6 @@ function emitMatrix(results) {
   fs.appendFileSync(file, `matrix=${JSON.stringify({ include })}\ncount=${include.length}\n`)
 }
 
-/** Split a batch derivation into the packages to release and the ones to skip. */
 export function selectAll(results) {
   return {
     release: results.filter((result) => result.version !== null),
@@ -584,10 +435,6 @@ export function selectAll(results) {
   }
 }
 
-/** Derive every releasable package, in the allowlist order. `--all` is the
- *  push lane's plan, so it prepares (the lane writes the cells and closes the
- *  changelog in the runner). Each package derives from its own paths only, so a
- *  commit that touches one package is listed for that package alone. */
 export function deriveAll(prepare = true, root = ROOT) {
   return selectAll(ALLOWED.map((name) => runDerivation(name, prepare, root)))
 }
@@ -616,20 +463,8 @@ export function renderAll({ release, skipped }) {
   return lines.join("\n")
 }
 
-/**
- * Assert the cells that carry the version, each read from its own file.
- * The root index cell carries none: it is static and must name no literal.
- */
 const escapeRe = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
-/**
- * Set one index table row's version cell (the fourth pipe field) to the
- * static dash. The index carries no version literal - versions live in
- * package.json - so a legacy backticked version is normalised back to the
- * dash, never written. The row's other cells and the file's line endings
- * stay byte-identical; a missing row or an unrecognised cell throws instead
- * of guessing.
- */
 export function setIndexCell(text, label) {
   const eol = text.includes("\r\n") ? "\r\n" : "\n"
   const lines = text.split(/\r?\n/)
@@ -644,14 +479,6 @@ export function setIndexCell(text, label) {
   return lines.join(eol)
 }
 
-/**
- * Write the derived version into the two cells that carry it: the package
- * manifest (the tarball's version) and the lockfile workspace entry. The
- * root index row is static - no version literal - so it is only normalised
- * to the dash if a legacy literal is still there. Idempotent. The release
- * lane runs this in the runner and restores the files afterwards; nothing
- * here is committed.
- */
 export function writeCells(name, version) {
   if (!VERSION_RE.test(String(version))) throw new Error(`"${version}" is not X.Y.Z`)
   const target = resolvePackage(name)
@@ -718,8 +545,6 @@ export function assertCells(name, version) {
   return { name, version, cells, problems, ok: problems.length === 0 }
 }
 
-// Offline fixtures for every branch: the gate must be able to say no, and it
-// must say no for the reason it claims. Each case is pure input plus the verdict.
 const FIXTURE_CHANGELOG = "# Changelog\n\n## [Unreleased]\n\n### Added\n\n- a new thing.\n\n## [1.2.3] - 2026-01-01\n\n### Fixed\n\n- an old thing.\n"
 const CLOSED_CHANGELOG = "# Changelog\n\n## [Unreleased]\n\n## [1.3.0] - 2026-11-02\n\n### Added\n\n- a new thing.\n"
 const EMPTY_CHANGELOG = "# Changelog\n\n## [Unreleased]\n\n## [1.2.3] - 2026-01-01\n\n### Fixed\n\n- an old thing.\n"
@@ -867,10 +692,6 @@ const FIXTURES = [
     changelog: FIXTURE_CHANGELOG,
     expect: { ok: false, codes: ["NON_CONVENTIONAL"], rejected: 1 },
   },
-  // A revert is a legitimate commit, not a malformed subject. Git writes its
-  // own as `Revert "<original subject>"`; the Conventional Commits type for the
-  // same intent is `revert: <original subject>`. Both are accepted, and neither
-  // carries a hop of its own: the hop belongs to the change being reverted.
   {
     name: "accept-git-revert-of-conventional",
     baseVersion: "1.2.3",
@@ -1022,10 +843,6 @@ export function runFixtures() {
       console.log(`PASS ${fixture.name}: ${verdict}`)
     }
   }
-  // `--all` is what decides which packages a batch run touches, so its split is
-  // a decided fact too: a package with no releasable commit is skipped, never
-  // attempted, and a package with a derived version is listed even when its own
-  // gate would refuse it.
   const allCase = (commits, options = {}) =>
     evaluate({
       name: "@fixture/unit",
@@ -1083,8 +900,6 @@ export function runFixtures() {
       console.log(`PASS ${fixture.name}: ${split.release.length} to release, ${split.skipped.length} skipped`)
     }
   }
-  // The runner-write step and the never-retag guard are pure functions here, so
-  // both can fail offline: a wrong row or a similar tag must never pass.
   const README_FIXTURE = "| janua | MCP | `0.3.1` | x |\n| oc-talk | plugin | `0.1.7` | y |\n"
   const CELL_CASES = [
     {
@@ -1157,9 +972,6 @@ export function runFixtures() {
   return failures.length === 0
 }
 
-// The scoping rule is a git fact, so it is proved against real commits in a
-// throwaway repository rather than against a synthetic list of file names: the
-// pathspec is what decides, and only git can say what the pathspec matched.
 const FIXTURE_BASE = "0.1.0"
 const FIXTURE_PACKAGES = [
   { dir: "oc-bifrost", name: "@nathwn12/oc-bifrost", scoped: true },
@@ -1183,7 +995,6 @@ const FIXTURE_LOCK = {
   packages: Object.fromEntries(FIXTURE_PACKAGES.map((pkg) => [pkg.name, [`${pkg.name}@workspace:packages/${pkg.dir}`]])),
 }
 
-/** The fixture lockfile with one deliberate edit, as the bytes a commit carries. */
 function fixtureLock(edit) {
   const copy = JSON.parse(JSON.stringify(FIXTURE_LOCK))
   if (edit) edit(copy)
@@ -1196,18 +1007,11 @@ function writeFixtureFile(root, rel, content) {
   fs.writeFileSync(full, content)
 }
 
-/**
- * One throwaway repository: every fixture package's manifest, a root lockfile carrying every
- * package's version cell, one tag per package at the base, then `commits`.
- * The caller removes the returned directory.
- */
 function fixtureRepo(commits, initialLockEdit = null) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "derive-release-"))
   const run = (args) =>
     spawnSync(
       "git",
-      // Pinned identity and no signing: the fixture must not depend on the
-      // machine's git config or open a pinentry prompt.
       ["-c", "user.name=derive fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args],
       { cwd: root, encoding: "utf8" },
     )
@@ -1324,8 +1128,6 @@ const GIT_CASES = [
   },
 ]
 
-/** Derive every fixture package over one fixture repo and report every package that
- *  disagrees with the expected version (`null` = derives nothing). */
 function runGitCase(fixture) {
   const problems = []
   let root = null
@@ -1339,7 +1141,6 @@ function runGitCase(fixture) {
       const actual = derived[pkg.name] ?? null
       if (actual !== expected) problems.push(`${pkg.name}=${actual ?? "none"}, expected ${expected ?? "none"}`)
     }
-    // Skipped for the right reason: no owned commit at all, not a failed parse.
     for (const result of split.skipped) {
       if (!result.refusals.some((item) => item.code === "EMPTY_RANGE")) {
         problems.push(`${result.package} skipped without EMPTY_RANGE (${result.refusals.map((i) => i.code).join(", ") || "none"})`)
@@ -1364,7 +1165,6 @@ function usage() {
   ].join("\n")
 }
 
-/** Argument parsing kept separate so `--check` stays dependency-free. */
 function parseArgs(argv) {
   const options = {
     mode: "derive",
@@ -1456,8 +1256,6 @@ function main() {
     }
 
     if (options.all) {
-      // Batch plan, not a gate: a package that refuses is reported here and
-      // skipped by the run, never allowed to stop the packages beside it.
       const split = deriveAll()
       if (options.json) {
         console.log(JSON.stringify({ packages: split.release, skipped: split.skipped }, null, 2))

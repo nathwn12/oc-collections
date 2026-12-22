@@ -1,19 +1,4 @@
 #!/usr/bin/env node
-// set-version.mjs - one command, manifest only, at the moment of the bump.
-//
-// The root README index is static, so a bump writes only the package manifest:
-// the version lives there alone. This prints what it changed, and then runs
-// scripts/check-version-cell.mjs on the package it just touched, so the bump
-// proves itself instead of trusting that one edit landed.
-//
-// Semver is the release guard's own grammar: VERSION_RE in release-target.mjs,
-// reached through compareVersions rather than copied, so a version this tool
-// accepts is a version that file accepts.
-//
-// Usage:
-//   node scripts/set-version.mjs <package-dir-or-name> <version>
-//
-// OC_INDEX_ROOT points it at a fixture tree. Unset in every real run.
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -24,7 +9,6 @@ import { ROOT, readInventory, readReadme } from "./index-table.mjs"
 
 export class SetVersionError extends Error {}
 
-/** Valid iff the release guard's parser accepts it. */
 function assertSemver(version) {
   try {
     compareVersions(version, version)
@@ -58,10 +42,6 @@ function lineDiff(relPath, before, after, eol = "\n") {
   return out.join(eol)
 }
 
-/**
- * Set the manifest version. The static index row is never rewritten; its
- * presence is reported so a missing row is visible at bump time.
- */
 export function setVersion({ root = process.env.OC_INDEX_ROOT || ROOT, target, version }) {
   const to = String(version ?? "").trim()
   assertSemver(to)

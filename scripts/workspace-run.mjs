@@ -1,28 +1,4 @@
 #!/usr/bin/env node
-/**
- * Root fan-out runner.
- *
- * Workspace packages do not share script names: oc-bifrost and oc-flight-deck
- * call their build `compile`, and oc-harness-setup runs its tests before its
- * pack dry-run. So each package's own exact command is named in the shared plan
- * (scripts/workspace-plan.mjs) instead of assuming one script name. Discovery
- * is fail-closed: a workspace missing from the plan is an error, never a silent
- * skip.
- *
- * Failures set process.exitCode and return; a forced exit can truncate the
- * message still queued on stderr when CI pipes it, and the child's exact
- * status is what the caller must see.
- *
- * Usage: node scripts/workspace-run.mjs [--serial] [--no-cache] [--package <name>] <check|build|test>
- * Workspaces run concurrently (min(cpus, 8)); --serial forces plan order.
- * The check purpose caches green runs (scripts/check-cache.mjs): a workspace
- * whose key is unchanged prints "unchanged since last green (cached)" and is
- * not re-run. `node scripts/workspace-run.mjs check --no-cache` or
- * `OC_CHECK_CACHE=0` disables the cache entirely. The npm `--no-cache`
- * spellings must not be used: npm consumes `--no-cache` as its own cache
- * config (warns `invalid config cache=false`) and delivers an empty argv
- * plus an unchanged environment, so no in-script detection can see it.
- */
 import { spawn, spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
@@ -33,11 +9,6 @@ import { clear as cacheClear, read as cacheRead, workspaceKey, write as cacheWri
 
 const CONCURRENCY = Math.max(1, Math.min(os.cpus().length || 4, 8))
 
-/**
- * `npm_execpath` is npm's own JS entry when npm runs this script, and the bun
- * binary when `bun run` does. Only a JS entry can be handed to node, so any
- * other value falls back to the `npm` shim on PATH.
- */
 function npmExecpath() {
   const exec = process.env.npm_execpath
   return exec && /\.[cm]?js$/i.test(exec) ? exec : undefined
@@ -70,7 +41,6 @@ function runNpm(args, cwd) {
   return true
 }
 
-/** Async captured run: same command forms as the serial path, output piped. */
 function runCapture(cmd, args, cwd, opts = {}) {
   return new Promise((resolve) => {
     const child = spawn(cmd, args, { cwd, ...opts })
@@ -82,7 +52,6 @@ function runCapture(cmd, args, cwd, opts = {}) {
   })
 }
 
-/** Steps inside one workspace stay serial; the exact per-step command forms. */
 async function runWorkspace(dir, purpose, plan, useCache) {
   const name = path.basename(dir)
   const workspacePath = path.relative(ROOT, dir).replace(/\\/g, "/")
@@ -98,7 +67,7 @@ async function runWorkspace(dir, purpose, plan, useCache) {
         return { name, code: 0, block: `\n[${purpose}] ${name}: unchanged since last green (cached)\n` }
       }
     } catch {
-      key = null // key failure is a miss, never a pass
+      key = null
     }
   }
   let block = ""
@@ -107,7 +76,6 @@ async function runWorkspace(dir, purpose, plan, useCache) {
       try {
         cacheClear(name)
       } catch {
-        /* the absent entry is the desired end state */
       }
     }
     return { name, code, block }
@@ -179,7 +147,6 @@ function runSerial(purpose, plan, dirs, useCache) {
         try {
           cacheClear(name)
         } catch {
-          /* the absent entry is the desired end state */
         }
       }
       return
@@ -232,7 +199,6 @@ function main() {
   }
   const rest = packageAt >= 0 ? raw.filter((_, index) => index !== packageAt && index !== packageAt + 1) : raw
   const serial = rest.includes("--serial")
-  // `--no-cache` works on direct invocation only; through npm use OC_CHECK_CACHE=0.
   const cacheOff =
     rest.includes("--no-cache") ||
     process.env.OC_CHECK_CACHE === "0"

@@ -1,43 +1,4 @@
 #!/usr/bin/env node
-/**
- * preflight.mjs - the local mirror of the `ci` workflow's gate.
- *
- * One command, seconds, changed packages only. Every step it runs is a step
- * .github/workflows/ci.yml runs, in the same order and with the same
- * argument grammar:
- *
- *   static  (ci.yml `static`)     vocabulary, index structure + its self-test,
- *                                 documentation truth + its self-test
- *   check   (ci.yml `check` leg)  `node scripts/workspace-run.mjs check
- *                                 --package <name>`, one leg per package, with
- *                                 OC_CHECK_CACHE=0 - the same env the matrix
- *                                 legs set, because a gate that skips is not a
- *                                 gate
- *
- * `launchers` (scripts/check-launchers.mjs) is the one step ci.yml's static job
- * does not carry, but the root `check` script does: it is kept here so the
- * local gate is a superset of both, never weaker than either.
- *
- * The one step that exists only as PowerShell (scripts/check-index.ps1 and its
- * self-test) is called as `pwsh -NoProfile -File`, exactly as ci.yml calls it;
- * every other step is Node and adds no pwsh dependency to the hot path.
- *
- * Modes:
- *   --changed (default)  the packages touched by `git diff --name-only
- *                        origin/main...HEAD` plus uncommitted changes, and
- *                        always the repo-wide static steps
- *   --all                every package: the pre-merge ceremony
- *   --jobs <n>           package legs at once; default 1, cap 8
- *   --install            write .git/hooks/pre-push running `--changed`
- *   --uninstall          remove that hook, and only that hook
- *
- * Output is one PASS/FAIL line per step with its elapsed milliseconds, then
- * `preflight: N passed, M failed, X.Xs`, then the failing steps' own output
- * verbatim. Exit is 1 on any failure, 2 on a usage error.
- *
- * Failures set process.exitCode and return; a forced exit can truncate output
- * still queued when a hook pipes it.
- */
 import { spawn, spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
@@ -50,19 +11,8 @@ export const ROOT = path.resolve(import.meta.dirname, "..")
 const USAGE =
   "usage: node scripts/preflight.mjs [--changed|--all] [--jobs <n>] | --install | --uninstall"
 
-/**
- * Package legs run as separate processes, exactly as the CI legs do, so a red
- * package cannot fail another's leg. They run one at a time by default, because
- * they are not independent in the way the matrix makes them look: CI gives each
- * leg its own runner, and two of the packages assert their own wall clock.
- * oc-stacked's self-test refuses a `route()` worst case over 5 ms, and under
- * four concurrent legs it reported 8.353 ms - a flake the local gate would have
- * manufactured, on a push that had nothing wrong with it. `--jobs <n>` (cap 8)
- * buys the parallel path back when the machine is idle and the tree is trusted.
- */
 const MAX_JOBS = Math.max(1, Math.min(os.cpus().length || 4, 8))
 
-/** Root-level paths whose change can affect every package's check. */
 const WHOLE_REPO = new Set([
   "package.json",
   "package-lock.json",
@@ -71,12 +21,10 @@ const WHOLE_REPO = new Set([
   "scripts/workspace-plan.mjs",
 ])
 
-/** Marker identifying the hook this script owns; --uninstall trusts only it. */
 export const HOOK_MARKER = "managed by scripts/preflight.mjs"
 
 const nodeStep = (name, args) => ({ group: "static", name, cmd: process.execPath, args })
 
-/** The ci.yml `static` steps, in gate order, plus supersets the root gate runs and CI static does not: launchers, and test:scripts coverage as node steps. */
 export const STATIC_STEPS = [
   nodeStep("vocabulary", ["scripts/check-vocabulary.mjs"]),
   nodeStep("launchers", ["scripts/check-launchers.mjs"]),
@@ -99,15 +47,6 @@ export const STATIC_STEPS = [
   nodeStep("scripts tests", ["--test", "scripts/check-version-cell.test.mjs", "scripts/preflight.test.mjs", "scripts/release-target.test.mjs", "scripts/set-version.test.mjs", "scripts/workspace-plan.test.mjs"]),
 ]
 
-/**
- * Which packages a diff can affect. Pure, so the derivation is proved offline.
- *
- * A root manifest or lockfile, and the shared plan that defines what `check`
- * means, select every package: the last one because a plan edit can change any
- * package's command. Docs, the README index and unrelated scripts select none -
- * the static steps cover them. A path naming a workspace the plan does not know
- * selects nothing; the plan's own fail-closed check reports that case.
- */
 export function selectPackages(changedPaths, names) {
   const selected = new Set()
   for (const raw of changedPaths) {
@@ -119,7 +58,6 @@ export function selectPackages(changedPaths, names) {
   return [...selected].sort()
 }
 
-/** Every workspace directory basename, in the plan's own order. */
 export function packageNames(root = ROOT) {
   return workspaceDirs(root).map((dir) => path.basename(dir))
 }
@@ -130,7 +68,6 @@ function git(args, root) {
   return result.stdout
 }
 
-/** Paths in `git status --porcelain` form, with renames reduced to the new path. */
 function statusPaths(root) {
   const out = git(["status", "--porcelain"], root)
   if (out === null) return []
@@ -144,12 +81,6 @@ function statusPaths(root) {
   return paths
 }
 
-/**
- * The changed set: `origin/main...HEAD` (the merge base, as GitHub computes it
- * for a pull request) plus everything uncommitted, staged and untracked. Base
- * resolution falls back to `main` and then to the working tree alone, so the
- * command answers in a clone that has no remote yet instead of failing.
- */
 export function changedPaths(root = ROOT) {
   const paths = new Set(statusPaths(root))
   for (const base of ["origin/main", "main"]) {
@@ -166,7 +97,6 @@ export function changedPaths(root = ROOT) {
   return [...paths]
 }
 
-/** Async captured run: the whole output is kept, and shown only if it failed. */
 export function spawnStep(step) {
   return new Promise((resolve) => {
     let output = ""
@@ -184,7 +114,6 @@ export function spawnStep(step) {
   })
 }
 
-/** Fixed-width label so PASS/FAIL lines line up. */
 function label(step) {
   return (step.group === "package" ? `pkg ${step.name}` : step.name).padEnd(26)
 }
@@ -200,11 +129,6 @@ async function forEachLimit(items, limit, fn) {
   await Promise.all(workers)
 }
 
-/**
- * Run the gate. Everything that touches the world is injectable - `runner` to
- * prove the failure path offline, `changedPaths` and `names` to prove the
- * derivation - so the test needs no git, no network and no pwsh.
- */
 export async function runPreflight({
   argv = [],
   root = ROOT,
@@ -269,9 +193,6 @@ export async function runPreflight({
     if (status !== 0) failures.push(record)
   }
 
-  // Static steps are a second in total and share the tree's index files: run
-  // them in gate order. Package legs are separate processes; `jobs` is 1 unless
-  // asked for more, so a timing assertion inside a package is never starved.
   for (const step of steps.filter((step) => step.group === "static")) await run(step)
   const legs = steps.filter((step) => step.group === "package")
   await forEachLimit(legs, jobs, run)
@@ -304,8 +225,6 @@ function stamp(now) {
 }
 
 function hookContent() {
-  // sh, one line per decision, because a hook that fails silently is worse than
-  // none: a missing node aborts instead of passing the push.
   return `#!/bin/sh
 # pre-push: ${HOOK_MARKER} --install. The local mirror of the ci gate.
 # Remove with: node scripts/preflight.mjs --uninstall
@@ -321,10 +240,6 @@ fi
 `
 }
 
-/**
- * Write the hook. An existing hook that is not ours is copied to
- * `pre-push.bak-<timestamp>` first and reported, never overwritten blind.
- */
 export function installHook({ root = ROOT, now = new Date() } = {}) {
   const file = hookPath(root)
   fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -340,12 +255,10 @@ export function installHook({ root = ROOT, now = new Date() } = {}) {
   try {
     fs.chmodSync(file, 0o755)
   } catch {
-    // Windows has no executable bit; git for Windows runs hooks through sh.
   }
   return { file, backup }
 }
 
-/** Remove the hook only when it carries our marker. */
 export function uninstallHook({ root = ROOT } = {}) {
   const file = hookPath(root)
   if (!fs.existsSync(file)) return { file, removed: false, reason: "there is no pre-push hook" }

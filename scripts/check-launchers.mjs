@@ -1,17 +1,4 @@
 #!/usr/bin/env node
-// check-launchers.mjs - the two invariants that bit us on 2026-11-10.
-//
-// 1. A launcher that downloads a pinned engine refuses to run when its own
-//    version and `npm/engine-manifest.json`'s serverVersion disagree:
-//      "version skew: launcher 0.8.0 vs manifest serverVersion 0.7.1"
-//    The release lane bumps the manifest and cannot bump the engine, so the
-//    pair must move together or the package ships broken. This catches it in
-//    the working tree, before a push, instead of at cleanroom.
-//
-// 2. A private package inside the release allowlist aborts the entire plan at
-//    resolvePackage, so one private package would block every other release.
-//
-// Scope is the workspace: every packages/<name> with a manifest.
 import fs from "node:fs"
 import path from "node:path"
 

@@ -1,28 +1,4 @@
 #!/usr/bin/env node
-// check-version-cell.mjs - every published package has a static index row.
-//
-// The root README index is static: a version bump touches only
-// packages/<pkg>/package.json, which is the single source for the version.
-// This checker proves the other half of that contract instead of equality: each
-// publishable package's manifest names a version, the README carries a row for
-// it (matched by package label, or by its packages/<dir>/ path cell), and that
-// row's Version cell carries no version literal. A literal there is a stale
-// claim waiting for the next bump, so it fails here and in
-// scripts/check-index.ps1 --structural, which names the same failure.
-//
-// The grammar is scripts/index-table.mjs, which restates check-index.ps1's own
-// rules; the parity test beside it proves the two name the same failure.
-//
-// Which packages are checked: scripts/release-target.mjs's ALLOWED, the set this
-// repo releases. A package absent from this tree is not checked, and neither is
-// one this repo does not publish.
-//
-// Usage:
-//   node scripts/check-version-cell.mjs              every publishable package
-//   node scripts/check-version-cell.mjs .            one package directory
-//   node scripts/check-version-cell.mjs ../../packages/oc-talk   a path
-//
-// OC_INDEX_ROOT points the check at a fixture tree. Unset in every real run.
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -32,12 +8,6 @@ import { ROOT, cellVersion, packageLabel, readInventory, readReadme } from "./in
 
 export class CheckError extends Error {}
 
-/**
- * Verify every publishable package has a static README index row and that its
- * Version cell carries no version literal. Returns the lines to print plus the
- * counts; never prints and never exits, so a test can assert both. `packages`
- * narrows the run to those directories.
- */
 export function checkVersionCells({ root = process.env.OC_INDEX_ROOT || ROOT, packages = null } = {}) {
   const readmePath = path.join(root, "README.md")
   if (!fs.existsSync(readmePath)) throw new CheckError(`no index table at ${readmePath}`)
@@ -79,8 +49,6 @@ export function checkVersionCells({ root = process.env.OC_INDEX_ROOT || ROOT, pa
     passes.push(`PASS ${label.padEnd(20)} static index row (version in package.json)`)
   }
 
-  // A run that matched nothing proves nothing: a narrowed invocation naming no
-  // publishable package is a mistake, not a green.
   if (checked === 0) {
     throw new CheckError(
       packages
@@ -92,7 +60,6 @@ export function checkVersionCells({ root = process.env.OC_INDEX_ROOT || ROOT, pa
   return { passes, failures, checked, skipped }
 }
 
-/** Resolve a CLI argument (directory or manifest name) to a package directory. */
 export function resolvePackageDir(arg, root = process.env.OC_INDEX_ROOT || ROOT) {
   const dir = path.resolve(arg)
   if (fs.existsSync(path.join(dir, "package.json"))) return dir

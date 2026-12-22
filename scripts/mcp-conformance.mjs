@@ -1,21 +1,4 @@
 #!/usr/bin/env node
-// MCP conformance check for the skills extension + function-calling schemas.
-// Zero dependencies. Speaks newline-delimited JSON-RPC over stdio.
-//
-// Usage:
-//   node mcp-conformance.mjs --node <script.js>
-//   node mcp-conformance.mjs --bin <path.exe>
-//   node mcp-conformance.mjs --cmd-file <file.json>   (JSON array of argv strings)
-//   add --json for machine output, --timeout <ms> per request (default 20000)
-//
-// What it asserts (protocol revision 2026-07-28):
-//  1. tools/list: every tool's inputSchema ROOT is type "object" and carries none of
-//     oneOf/anyOf/allOf/enum/const/not. Property-level combinators are allowed.
-//  2. resources capability advertised => resources/list answers (never -32601).
-//  3. skills extension advertised => skills/list result carries resultType "complete",
-//     ttlMs (number), cacheScope (string), and entries with uri + name.
-//  4. skills/get and resources/read answer for the first advertised skill uri.
-// Exit: 0 conformant, 1 findings, 2 usage/transport failure.
 
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -94,7 +77,7 @@ async function main() {
     note('spawn-failed', message);
     const failure = { error: { code: 'spawn-failed', message } };
     for (const cb of [...state.pending.values()]) {
-      try { cb(failure); } catch { /* already settled */ }
+      try { cb(failure); } catch {   }
     }
     state.pending.clear();
   });

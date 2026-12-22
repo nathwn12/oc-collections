@@ -1,21 +1,4 @@
 #!/usr/bin/env node
-/**
- * Green-check cache for `node scripts/workspace-run.mjs check`.
- *
- * A repeat `bun run check` on an unchanged tree should cost seconds. Each
- * workspace's entry lives at `.cache/checks/<workspace>.json` and holds the
- * key of the last green run. The key is a sha256 over, in a stable order:
- * every file path plus its bytes under the package (skipping `node_modules`,
- * `.git` and `.cache` at any depth), the root `package-lock.json`, every file
- * under root `scripts/`, the root `package.json`, the plan steps for that
- * package, `process.platform`, and the `process.versions.node` major.
- *
- * Safety: entries are written only after a workspace's check exited 0. A
- * failure never writes and deletes any entry for that workspace, so a real
- * failure can never read green from a stale entry.
- *
- * Usage: node scripts/check-cache.mjs --check   (hermetic self-test, temp dirs only)
- */
 import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
@@ -25,7 +8,6 @@ export const ROOT = path.resolve(import.meta.dirname, "..")
 
 const SKIP_DIRS = new Set(["node_modules", ".git", ".cache"])
 
-/** Every regular file under dir, sorted; SKIP_DIRS pruned at any depth. */
 function listFiles(dir) {
   const out = []
   function walk(current) {
@@ -56,10 +38,6 @@ function hashFile(h, tag, absPath, baseDir) {
   h.update("\0")
 }
 
-/**
- * Stable sha256 key for one workspace. `root` is overridable so the
- * self-test can run against temp dirs; callers pass (dir, planSteps).
- */
 export function workspaceKey(dir, planSteps, root = ROOT) {
   const h = crypto.createHash("sha256")
   const major = String(process.versions.node).split(".")[0]
@@ -82,10 +60,6 @@ function cacheFile(name, root = ROOT) {
   return path.join(root, ".cache", "checks", `${name}.json`)
 }
 
-/**
- * The cached entry when its key matches expectedKey, else null (missing,
- * corrupt, or stale entries are never reused).
- */
 export function read(name, expectedKey, root = ROOT) {
   let raw
   try {
@@ -103,7 +77,6 @@ export function read(name, expectedKey, root = ROOT) {
   return entry
 }
 
-/** Record a green run. Call only after the workspace's check exited 0. */
 export function write(name, key, root = ROOT) {
   const file = cacheFile(name, root)
   fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -119,12 +92,10 @@ export function write(name, key, root = ROOT) {
   return entry
 }
 
-/** Delete any entry for a workspace; called when its check fails. */
 export function clear(name, root = ROOT) {
   try {
     fs.unlinkSync(cacheFile(name, root))
   } catch {
-    /* missing entry is the desired end state */
   }
 }
 

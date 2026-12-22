@@ -1,15 +1,4 @@
 #!/usr/bin/env node
-/**
- * Shared workspace plan.
- *
- * Single source of truth for which packages the root fan-out knows about and
- * the exact commands each package's own check/build/test run. It is imported
- * by workspace-run.mjs (which executes a purpose's plan) and pack-check.mjs
- * (which fails closed on an unplanned workspace), so the two cannot drift.
- *
- * Every workspace must be listed under `check`; `build` and `test` may be an
- * empty array for a package that has no such step.
- */
 import fs from "node:fs"
 import path from "node:path"
 
@@ -69,10 +58,6 @@ export function workspaceDirs(root = ROOT) {
   return dirs.sort()
 }
 
-/**
- * Fail closed when a discovered workspace has no plan entry, or when the plan
- * names something that is not a workspace. Returns false after naming why.
- */
 export function checkPlan(plan, dirs, label) {
   const discovered = new Set(dirs.map((dir) => path.basename(dir)))
   for (const name of discovered) {

@@ -1,12 +1,4 @@
 #!/usr/bin/env node
-// Fails when a workspace installs a package the host already provides.
-// The host registers "effect" and "@opencode/plugin" as runtime modules
-// (packages/plugin/src/runtime-modules.ts) and throws when a plugin resolves
-// its own copy. The TUI loader serves @opentui/core, @opentui/solid and
-// solid-js through opentui:runtime-module ids, so a bare copy is unused.
-// A runtime dependency, or a peer npm installs, therefore ships tens of
-// megabytes the host never loads. All five must be optional peers.
-// Run with --selftest to prove every direction offline.
 import { readFileSync, readdirSync, existsSync, mkdtempSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";

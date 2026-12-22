@@ -1,28 +1,4 @@
 #!/usr/bin/env node
-/**
- * Pack every workspace package and verify the artifact that ships.
- *
- * For each package: `npm pack`, then (with the real `tar`) assert
- *   - no .gitignore / .npmignore / node_modules / .env* / lockfile / test tree,
- *   - the manifest inside the tarball is byte-equal to the built manifest,
- *   - every declared entry point (main, bin, exports targets) is present,
- *   - every `files` entry exists in the tarball (catches a dist-less pack),
- *   - LICENSE present and in `files`, assets/signature-glyph.svg present,
- *     description == README <strong> lead, no *.tgz in the package root,
- *     and docs/spec/checker.md pins the docs-check.json checker version/SHA.
- *
- * The sanctioned path is `bun run pack:check`, which runs check + build first;
- * a bare `npm pack` can still produce a dist-less tarball (this guard only
- * reports it, it cannot intercept a direct npm invocation). A release leg
- * verifies one package: `node scripts/pack-check.mjs --package <name>`.
- *
- * Fail-closed: zero discovered workspaces, or a workspace missing from the
- * shared plan (scripts/workspace-plan.mjs), exits 1 instead of verifying
- * nothing and reporting success.
- *
- * Failures set process.exitCode and return; a forced exit can truncate the
- * FAIL lines still queued on stderr when CI pipes them.
- */
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import fs from "node:fs"
@@ -31,11 +7,6 @@ import path from "node:path"
 
 import { PLAN, ROOT, checkPlan, workspaceDirs } from "./workspace-plan.mjs"
 
-/**
- * `npm_execpath` is npm's own JS entry when npm runs this script, and the bun
- * binary when `bun run` does. Only a JS entry can be handed to node, so any
- * other value falls back to the `npm` shim on PATH.
- */
 function npmExecpath() {
   const exec = process.env.npm_execpath
   return exec && /\.[cm]?js$/i.test(exec) ? exec : undefined
@@ -183,8 +154,6 @@ function main() {
         .map((target) => target.replace(/^\.\//, ""))
         .filter((target) => !entries.includes(`package/${target}`))
 
-      // A `files` entry starting with `!` is an npm exclusion pattern, never a
-      // required path (e.g. oc-plugin-view's `!src/**/*.test.*`).
       const requiredFiles = (pkg.files ?? []).filter((file) => !String(file).startsWith("!"))
       const missingFiles = requiredFiles.filter((file) => {
         const clean = file.replace(/\/+$/, "")
