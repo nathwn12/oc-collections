@@ -44,7 +44,9 @@ signing. Unit tests do not need signing material.
   (`/info?pair=1`, `/setup`, `/auth`, `/health`, keyed proxy on 41340).
 - `app/src/main/java/app/ocphonelink/data/PairingStore.kt` — Android-Keystore-encrypted pairing storage.
 - `app/src/main/java/app/ocphonelink/ui/AppUi.kt` — single-activity Compose flow: Discover → Verify
-  (short-code compare) → PIN entry (lockout countdown) → Paired.
+  (short-code compare) → PIN entry (lockout countdown) → Paired. Paired home is a sessions drawer
+  with live polling (list 5s, thread 2.5s while idle) and adaptive widths (centred capped at medium,
+  permanent drawer plus thread at expanded).
 - `app/src/main/res/drawable/ic_launcher_background.xml` /
   `ic_launcher_foreground.xml` + `res/mipmap-anydpi-v26/` — adaptive launcher
   icon traced from `../../assets/icon.svg`; `res/values/themes.xml` is the

@@ -4,10 +4,12 @@ import android.net.wifi.WifiManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,6 +17,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -26,6 +30,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -41,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.ocphonelink.data.BeaconClient
 import app.ocphonelink.data.BeaconError
@@ -96,8 +103,8 @@ private val BrandDarkScheme = darkColorScheme(
 )
 
 @Composable
-private fun BrandMark() {
-    Canvas(Modifier.size(56.dp)) {
+private fun BrandMark(markSize: Dp = 56.dp) {
+    Canvas(Modifier.size(markSize)) {
         val k = size.minDimension / 512f * 0.82f
         val ox = (size.width - 512f * k) / 2f
         val oy = (size.height - 512f * k) / 2f
@@ -640,82 +647,172 @@ private fun SessionsHome(store: PairingStore, onPairingGone: () -> Unit) {
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(20.dp)) {
-        BrandHeader("OpenCode on your PC, from your phone.")
+    // Live drawer: re-fetch while home is visible (stops when a thread opens).
+    LaunchedEffect(openSession) {
+        while (openSession == null) {
+            delay(5000)
+            if (!loading && countdown <= 0) listTick++
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val expanded = maxWidth >= 840.dp
+        val medium = maxWidth >= 600.dp && !expanded
         val open = openSession
-        if (open == null) {
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "PC: ${store.pcName ?: "unknown"}",
-                style = MaterialTheme.typography.bodySmall,
-                color = BrandMuted,
-            )
-        }
-        Spacer(Modifier.height(8.dp))
-        banner?.let {
-            Text(it, color = MaterialTheme.colorScheme.error)
-            Spacer(Modifier.height(8.dp))
-        }
-        if (open != null) {
-            SessionThread(
-                client = client,
-                proxyBase = proxyBase,
-                session = open,
-                countdown = countdown,
-                onCountdown = { countdown = it },
-                onPairingGone = onPairingGone,
-                onBack = { openSession = null },
-            )
-        } else {
-            Row {
-                Button(
-                    onClick = { listTick++ },
-                    enabled = !loading && countdown <= 0,
-                ) { Text(if (loading) "Loading…" else "Refresh") }
-                Spacer(Modifier.padding(horizontal = 4.dp))
-                OutlinedButton(onClick = onPairingGone) { Text("Unpair") }
-            }
-            if (countdown > 0) {
-                Spacer(Modifier.height(8.dp))
-                Text("Too many requests — try again in ${countdown}s")
-            }
-            listError?.let { err ->
-                Spacer(Modifier.height(12.dp))
-                Text(err.nextAction)
-                if (err == SessionError.UNREACHABLE || err == SessionError.UPSTREAM_DOWN) {
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(onClick = onPairingGone) {
-                        Text("Re-run discovery / enter pairing address")
+        if (expanded) {
+            Row(Modifier.fillMaxSize()) {
+                Column(Modifier.width(320.dp).fillMaxHeight().padding(20.dp)) {
+                    SessionsDrawer(
+                        pcName = store.pcName,
+                        banner = banner,
+                        loading = loading,
+                        countdown = countdown,
+                        sessions = sessions,
+                        listError = listError,
+                        selectedId = open?.id,
+                        onRefresh = { listTick++ },
+                        onUnpair = onPairingGone,
+                        onSelect = { openSession = it },
+                    )
+                }
+                VerticalDivider()
+                Column(Modifier.weight(1f).fillMaxHeight().padding(20.dp)) {
+                    if (open != null) {
+                        SessionThread(
+                            client = client,
+                            proxyBase = proxyBase,
+                            session = open,
+                            countdown = countdown,
+                            onCountdown = { countdown = it },
+                            onPairingGone = onPairingGone,
+                            onBack = { openSession = null },
+                        )
+                    } else {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                BrandMark()
+                                Spacer(Modifier.height(12.dp))
+                                Text("Select a session", color = BrandMuted)
+                            }
+                        }
                     }
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            when {
-                loading && sessions == null -> Text("Loading sessions from your PC…")
-                sessions != null && sessions!!.isEmpty() && listError == null -> Text(
-                    "No sessions on this PC yet. Sessions are created in OpenCode on the PC — " +
-                        "open OpenCode there, start a session, then refresh here."
-                )
-                sessions != null -> LazyColumn(Modifier.weight(1f)) {
-                    items(sessions!!, key = { it.id }) { s ->
-                        Card(
-                            onClick = { openSession = s },
-                            colors = CardDefaults.cardColors(containerColor = BrandSurface),
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                        ) {
-                            Column(Modifier.padding(14.dp)) {
-                                Text(
-                                    s.title.ifBlank { "(untitled session)" },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = BrandOnDark,
-                                )
-                                val whenText = formatWhen(s.updated)
-                                if (whenText.isNotEmpty()) {
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(whenText, style = MaterialTheme.typography.bodySmall, color = BrandMuted)
-                                }
+        } else {
+            Column(
+                (if (medium) Modifier.align(Alignment.Center).widthIn(max = 720.dp).fillMaxHeight()
+                else Modifier.fillMaxSize()).padding(20.dp)
+            ) {
+                if (open != null) {
+                    SessionThread(
+                        client = client,
+                        proxyBase = proxyBase,
+                        session = open,
+                        countdown = countdown,
+                        onCountdown = { countdown = it },
+                        onPairingGone = onPairingGone,
+                        onBack = { openSession = null },
+                    )
+                } else {
+                    SessionsDrawer(
+                        pcName = store.pcName,
+                        banner = banner,
+                        loading = loading,
+                        countdown = countdown,
+                        sessions = sessions,
+                        listError = listError,
+                        selectedId = null,
+                        onRefresh = { listTick++ },
+                        onUnpair = onPairingGone,
+                        onSelect = { openSession = it },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.SessionsDrawer(
+    pcName: String?,
+    banner: String?,
+    loading: Boolean,
+    countdown: Int,
+    sessions: List<SessionInfo>?,
+    listError: SessionError?,
+    selectedId: String?,
+    onRefresh: () -> Unit,
+    onUnpair: () -> Unit,
+    onSelect: (SessionInfo) -> Unit,
+) {
+    BrandHeader("OpenCode on your PC, from your phone.")
+    Spacer(Modifier.height(4.dp))
+    Text(
+        "PC: ${pcName ?: "unknown"}",
+        style = MaterialTheme.typography.bodySmall,
+        color = BrandMuted,
+    )
+    Spacer(Modifier.height(8.dp))
+    banner?.let {
+        Text(it, color = MaterialTheme.colorScheme.error)
+        Spacer(Modifier.height(8.dp))
+    }
+    Row {
+        Button(
+            onClick = onRefresh,
+            enabled = !loading && countdown <= 0,
+        ) { Text(if (loading) "Loading…" else "Refresh") }
+        Spacer(Modifier.padding(horizontal = 4.dp))
+        OutlinedButton(onClick = onUnpair) { Text("Unpair") }
+    }
+    if (countdown > 0) {
+        Spacer(Modifier.height(8.dp))
+        Text("Too many requests — try again in ${countdown}s")
+    }
+    listError?.let { err ->
+        Spacer(Modifier.height(12.dp))
+        Text(err.nextAction)
+        if (err == SessionError.UNREACHABLE || err == SessionError.UPSTREAM_DOWN) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onUnpair) {
+                Text("Re-run discovery / enter pairing address")
+            }
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    val list = sessions
+    when {
+        loading && list == null -> Text("Loading sessions from your PC…")
+        list != null && list.isEmpty() && listError == null -> Text(
+            "No sessions on this PC yet. Sessions are created in OpenCode on the PC — " +
+                "open OpenCode there, start a session, then refresh here."
+        )
+        list != null -> LazyColumn(Modifier.weight(1f)) {
+            items(list, key = { it.id }) { s ->
+                Card(
+                    onClick = { onSelect(s) },
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (s.id == selectedId) BrandSurfaceVariant else BrandSurface
+                    ),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                ) {
+                    Row(
+                        Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                s.title.ifBlank { "(untitled session)" },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = BrandOnDark,
+                            )
+                            val whenText = formatWhen(s.updated)
+                            if (whenText.isNotEmpty()) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(whenText, style = MaterialTheme.typography.bodySmall, color = BrandMuted)
                             }
                         }
+                        Text("›", style = MaterialTheme.typography.titleMedium, color = BrandMuted)
                     }
                 }
             }
@@ -737,13 +834,13 @@ private fun ColumnScope.SessionThread(
     onPairingGone: () -> Unit,
     onBack: () -> Unit,
 ) {
-    var messages by remember { mutableStateOf<List<app.ocphonelink.data.ChatMessage>?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var loading by remember { mutableStateOf(true) }
-    var tick by remember { mutableStateOf(0) }
-    var draft by remember { mutableStateOf("") }
-    var sending by remember { mutableStateOf(false) }
-    var queuedNote by remember { mutableStateOf(false) }
+    var messages by remember(session.id) { mutableStateOf<List<app.ocphonelink.data.ChatMessage>?>(null) }
+    var error by remember(session.id) { mutableStateOf<String?>(null) }
+    var loading by remember(session.id) { mutableStateOf(true) }
+    var tick by remember(session.id) { mutableStateOf(0) }
+    var draft by remember(session.id) { mutableStateOf("") }
+    var sending by remember(session.id) { mutableStateOf(false) }
+    var queuedNote by remember(session.id) { mutableStateOf(false) }
 
     LaunchedEffect(tick) {
         loading = true
@@ -766,6 +863,14 @@ private fun ColumnScope.SessionThread(
             }
         }.onFailure {
             error = SessionError.UNREACHABLE.nextAction
+        }
+    }
+
+    // Live transcript: re-fetch while this thread is visible and idle.
+    LaunchedEffect(session.id) {
+        while (true) {
+            delay(2500)
+            if (!loading && !sending) tick++
         }
     }
 
@@ -792,7 +897,7 @@ private fun ColumnScope.SessionThread(
         }
         if (queuedNote) {
             Spacer(Modifier.height(8.dp))
-            Text("Sent. The reply appears here as the PC works — tap Refresh to see it.")
+            Text("Sent. The reply appears here as the PC works.")
         }
         Spacer(Modifier.height(8.dp))
         Box(Modifier.weight(1f)) {
@@ -830,19 +935,21 @@ private fun ColumnScope.SessionThread(
             }
         }
         Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth()) {
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it },
-                label = { Text("Message OpenCode…") },
-                modifier = Modifier.weight(1f),
-                singleLine = false,
-            )
-            Spacer(Modifier.padding(horizontal = 4.dp))
-            Button(
-                onClick = { sending = true },
-                enabled = PromptRequest.isSendable(draft) && !sending && countdown <= 0,
-            ) { Text(if (sending) "Sending…" else "Send") }
+        Surface(color = BrandSurfaceVariant) {
+            Row(Modifier.fillMaxWidth().padding(12.dp)) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    label = { Text("Message OpenCode…") },
+                    modifier = Modifier.weight(1f),
+                    singleLine = false,
+                )
+                Spacer(Modifier.padding(horizontal = 4.dp))
+                Button(
+                    onClick = { sending = true },
+                    enabled = PromptRequest.isSendable(draft) && !sending && countdown <= 0,
+                ) { Text(if (sending) "Sending…" else "Send") }
+            }
         }
     }
 

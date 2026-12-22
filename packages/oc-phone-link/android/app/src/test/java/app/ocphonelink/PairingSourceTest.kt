@@ -68,6 +68,20 @@ class PairingSourceTest {
         )
     }
 
+    @Test fun skeletonUsesDrawerAdaptiveAndPolling() {
+        val ui = appUi()
+        assertTrue("drawer composable missing", ui.contains("SessionsDrawer("))
+        assertTrue("adaptive shell missing", ui.contains("BoxWithConstraints"))
+        assertTrue(
+            "device breakpoints missing (840 expanded / 720 cap / 320 drawer)",
+            ui.contains("840.dp") && ui.contains("720.dp") && ui.contains("320.dp"),
+        )
+        assertTrue(
+            "live polling loops missing (home 5s / thread 2.5s)",
+            ui.contains("delay(5000)") && ui.contains("delay(2500)"),
+        )
+    }
+
     @Test fun detectionGatesOnUpstreamOpenBeforeFound() {
         val ui = appUi()
         val fnAt = ui.indexOf("suspend fun tryPairingUrl")
