@@ -82,6 +82,16 @@ class PairingSourceTest {
         )
     }
 
+    @Test fun webHomeLoadsOfficialUiThroughBeacon() {
+        val ui = appUi()
+        assertTrue("paired home must be a WebView on the official UI", ui.contains("WebView"))
+        assertTrue("TLS fingerprint gate missing", ui.contains("onReceivedSslError"))
+        assertTrue(
+            "beacon key cookie missing",
+            ui.contains("ocpl_key=") && ui.contains("loadUrl("),
+        )
+    }
+
     @Test fun detectionGatesOnUpstreamOpenBeforeFound() {
         val ui = appUi()
         val fnAt = ui.indexOf("suspend fun tryPairingUrl")

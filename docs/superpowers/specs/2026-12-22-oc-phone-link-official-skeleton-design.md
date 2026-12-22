@@ -104,3 +104,7 @@ Discovery, verify and PIN keep today's logic and order, including the health gat
 - Exact spacing, corner radii and motion durations inside the official-style language.
 - Poll intervals within the stated bounds (home 5s, thread 2.5s) and backoff on repeated errors.
 - Whether the expanded drawer is permanent or overlay-with-scrim on medium widths, decided by the 840dp breakpoint above.
+
+## Addendum (owner correction, same day)
+
+The owner clarified that the pre-rebuild 2.4.0 app presented OpenCode's own native-looking UI, and that a Compose mirror still reads as a custom app. Paired home therefore pivots from the drawer/list screens to approach B-lite: a WebView shell that loads OpenCode's own web UI through the beacon proxy (fingerprint-checked TLS, device key sent as the `ocpl_key` cookie plus initial `x-ocpl-key` header), exactly the thin-client shape of the prior app. Native pairing screens stay for discovery, code comparison and PIN entry, and the built-in drawer list remains reachable as an in-app fallback when the web UI fails to load. No protocol change: the beacon already proxies page, API and upgrade traffic to the upstream OpenCode server.

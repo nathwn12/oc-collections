@@ -1,6 +1,13 @@
 package app.ocphonelink.ui
 
+import android.annotation.SuppressLint
+import android.net.http.SslError
 import android.net.wifi.WifiManager
+import android.webkit.CookieManager
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -48,6 +55,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.unit.dp
 import app.ocphonelink.data.BeaconClient
 import app.ocphonelink.data.BeaconError
@@ -69,6 +77,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.net.InetAddress
+import java.security.MessageDigest
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
@@ -168,9 +177,10 @@ fun OcPhoneLinkApp(store: PairingStore) {
     MaterialTheme(colorScheme = BrandDarkScheme) {
         Surface(color = BrandBackground, modifier = Modifier.fillMaxSize()) {
         if (stage == Stage.Paired) {
-            // Sessions home owns its own scroll/prompt layout; it must not
-            // nest a LazyColumn inside the pairing flow's verticalScroll.
-            SessionsHome(
+            // Paired home is OpenCode's own web UI loaded through the beacon
+            // proxy in a WebView (the pre-rebuild app's native look); the
+            // built-in sessions list remains as an in-app fallback.
+            WebViewHome(
                 store = store,
                 onPairingGone = {
                     store.clearPairing()
@@ -579,6 +589,97 @@ private fun PinScreen(
                 message = if (e.message?.contains("timeout") == true)
                     "The PC didn't answer in time. Check both devices are on the same Wi-Fi, then retry."
                 else "Couldn't reach the PC (${e.message ?: "network error"}). Check Wi-Fi, then retry."
+            }
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun WebViewHome(store: PairingStore, onPairingGone: () -> Unit) {
+    var showNativeList by remember { mutableStateOf(false) }
+    if (showNativeList) {
+        SessionsHome(store = store, onPairingGone = onPairingGone)
+        return
+    }
+    val proxyBase = remember { store.proxyBaseUrl.orEmpty() }
+    val pinned = remember { store.pinnedFingerprint.orEmpty() }
+    var loadFailed by remember { mutableStateOf(false) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    if (proxyBase.isEmpty()) {
+        Column(Modifier.fillMaxSize().padding(20.dp)) {
+            BrandHeader("OpenCode on your PC, from your phone.")
+            Spacer(Modifier.height(12.dp))
+            Text("No paired PC address is saved on this phone. Pair again to continue.", color = BrandOnDark)
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = onPairingGone) { Text("Re-discover / re-pair") }
+        }
+        return
+    }
+    Box(Modifier.fillMaxSize()) {
+        AndroidView(
+            factory = { ctx ->
+                val cookies = CookieManager.getInstance()
+                cookies.setAcceptCookie(true)
+                val key = store.deviceKey.orEmpty()
+                if (key.isNotEmpty()) cookies.setCookie(proxyBase, "ocpl_key=$key; Path=/")
+                WebView(ctx).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    webViewRef = this
+                    webViewClient = object : WebViewClient() {
+                        override fun onReceivedSslError(
+                            view: WebView,
+                            handler: android.webkit.SslErrorHandler,
+                            error: SslError,
+                        ) {
+                            val fp = error.certificate?.x509Certificate?.encoded?.let { der ->
+                                MessageDigest.getInstance("SHA-256").digest(der)
+                                    .joinToString("") { "%02x".format(it) }
+                            }.orEmpty()
+                            if (pinned.isNotEmpty() && fp.equals(pinned, ignoreCase = true)) {
+                                handler.proceed()
+                            } else {
+                                handler.cancel()
+                                loadFailed = true
+                            }
+                        }
+
+                        override fun onPageFinished(view: WebView, url: String?) {
+                            loadFailed = false
+                        }
+
+                        override fun onReceivedError(
+                            view: WebView,
+                            request: WebResourceRequest,
+                            error: WebResourceError,
+                        ) {
+                            if (request.isForMainFrame) loadFailed = true
+                        }
+                    }
+                    val headers = if (key.isNotEmpty()) mapOf("x-ocpl-key" to key) else emptyMap()
+                    loadUrl("$proxyBase/", headers)
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (loadFailed) {
+            Column(Modifier.fillMaxSize().padding(20.dp)) {
+                BrandHeader("OpenCode on your PC, from your phone.")
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "OpenCode on your PC didn't load. Check the PC is on with OpenCode open, on the same Wi-Fi, then retry.",
+                    color = BrandOnDark,
+                )
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = {
+                    loadFailed = false
+                    webViewRef?.reload()
+                }) { Text("Retry") }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = { showNativeList = true }) { Text("Use built-in list instead") }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = onPairingGone) { Text("Re-discover / re-pair") }
             }
         }
     }
