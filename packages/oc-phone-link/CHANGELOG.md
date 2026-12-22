@@ -9,6 +9,10 @@ are attributed to the app repository's own changelog
 
 ## [Unreleased]
 
+### Changed
+
+- Dev pin `@opencode/plugin` moves `2.6.3` -> `2.6.6`; peer `>=2.3.2 <3` unchanged. Keywords refreshed (vague `server` dropped). No beacon, wire or APK change; shipped sources had no prose comments to prune.
+
 ## [2.5.2] - 2026-12-18
 
 ### Changed
