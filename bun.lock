@@ -7,7 +7,7 @@
     },
     "packages/janua": {
       "name": "@nathwn12/janua",
-      "version": "0.6.8",
+      "version": "0.7.0",
       "bin": {
         "janua": "bin/janua.js",
       },
@@ -22,7 +22,7 @@
     },
     "packages/oc-bifrost": {
       "name": "@nathwn12/oc-bifrost",
-      "version": "1.7.11",
+      "version": "1.7.12",
       "devDependencies": {
         "@opencode/plugin": "2.6.6",
         "@types/node": "^26.6.12",
@@ -37,7 +37,7 @@
     },
     "packages/oc-discord-rpc": {
       "name": "oc-discord-rpc",
-      "version": "0.5.1",
+      "version": "0.5.2",
       "devDependencies": {
         "@opencode/plugin": "2.6.6",
       },
@@ -50,7 +50,7 @@
     },
     "packages/oc-flight-deck": {
       "name": "oc-flight-deck",
-      "version": "0.25.20",
+      "version": "0.25.21",
       "devDependencies": {
         "@opencode/plugin": "2.6.6",
         "@opentui/core": "^0.9.19",
@@ -75,14 +75,14 @@
     },
     "packages/oc-harness-setup": {
       "name": "oc-harness-setup",
-      "version": "1.1.7",
+      "version": "1.1.8",
       "bin": {
         "oc-harness-setup": "bin/cli.js",
       },
     },
     "packages/oc-phone-link": {
       "name": "oc-phone-link",
-      "version": "2.5.2",
+      "version": "2.5.3",
       "devDependencies": {
         "@opencode/plugin": "2.6.6",
       },
@@ -95,7 +95,7 @@
     },
     "packages/oc-plugin-view": {
       "name": "oc-plugin-view",
-      "version": "0.2.7",
+      "version": "0.2.8",
       "devDependencies": {
         "@opencode/plugin": "2.6.6",
         "@opentui/core": "^0.9.19",
@@ -117,7 +117,7 @@
     },
     "packages/oc-talk": {
       "name": "oc-talk",
-      "version": "0.8.3",
+      "version": "0.8.4",
       "devDependencies": {
         "@opencode/plugin": "2.6.6",
       },
@@ -130,7 +130,7 @@
     },
     "packages/oc-title": {
       "name": "oc-title",
-      "version": "0.5.1",
+      "version": "0.5.2",
       "devDependencies": {
         "@opencode/plugin": "2.6.6",
       },
@@ -143,7 +143,7 @@
     },
     "packages/rea-shim": {
       "name": "rea-shim",
-      "version": "0.5.7",
+      "version": "0.5.8",
       "bin": {
         "rea-shim": "bin/rea-shim.js",
       },

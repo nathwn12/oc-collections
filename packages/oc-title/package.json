@@ -1,6 +1,6 @@
 {
   "name": "oc-title",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Sets an OpenCode session title from the session's lifecycle, so the list reads as a board.",
   "keywords": [
     "opencode",

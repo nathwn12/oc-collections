@@ -1,6 +1,6 @@
 {
   "name": "oc-talk",
-  "version": "0.8.3",
+  "version": "0.8.4",
   "description": "Two-way cross-session messaging for OpenCode: send an addressed synthetic note to a live session and read the reply.",
   "keywords": [
     "opencode",

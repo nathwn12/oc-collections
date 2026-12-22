@@ -1,6 +1,6 @@
 {
   "name": "@nathwn12/oc-bifrost",
-  "version": "1.7.11",
+  "version": "1.7.12",
   "description": "Run V1-era OpenCode plugins on V2: supported hooks bridge, the rest refuse out loud.",
   "keywords": [
     "opencode",
