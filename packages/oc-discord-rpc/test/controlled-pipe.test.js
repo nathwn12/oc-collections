@@ -5,9 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { OP, encodeFrame, createDecoder, createClient } from '../src/ipc.mjs';
 
-// Feature proof over a REAL OS pipe transport with a controlled fake server.
-// The client is pointed at our private pipe via the injected `connect` seam,
-// so no real Discord client is ever contacted and no presence can change.
 test(
   'controlled pipe: handshake, SET_ACTIVITY and PING/PONG over a real pipe socket',
   { timeout: 20000 },
@@ -111,7 +108,6 @@ test(
         try {
           socket.destroy();
         } catch {
-          /* already gone */
         }
       }
       await new Promise((resolve) => server.close(() => resolve()));

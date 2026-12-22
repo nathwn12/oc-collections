@@ -1,10 +1,11 @@
 <p align="center"><img src="assets/icon.svg" width="120" alt="oc-discord-rpc icon" /></p>
 <h1 align="center">oc-discord-rpc</h1>
 <p align="center"><strong>Publishes a Discord Rich Presence card: app name, the model's human name and a clock from when OpenCode opened.</strong></p>
+
 <p align="center">
-  <a href="https://www.npmjs.com/package/oc-discord-rpc"><img src="https://img.shields.io/npm/v/oc-discord-rpc" alt="npm version"></a>
-  <img src="https://img.shields.io/badge/platform-windows--linux-2b3137" alt="Windows and Linux">
-  <a href="https://github.com/nathwn12/oc-collections/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT"></a>
+  <a href="https://www.npmjs.com/package/oc-discord-rpc"><img src="https://img.shields.io/npm/v/oc-discord-rpc" alt="npm version" /></a>
+  <img src="https://img.shields.io/badge/platform-windows--linux-2b3137" alt="Windows and Linux (macOS untested)" />
+  <a href="https://github.com/nathwn12/oc-collections/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT licence" /></a>
 </p>
 
 ## Install
@@ -15,7 +16,9 @@ Install with the official OpenCode command, then restart OpenCode:
 opencode plugin add oc-discord-rpc
 ```
 
-Or add the plugin to `~/.config/opencode/opencode.jsonc` yourself:
+### Wire it yourself
+
+Add the plugin to `~/.config/opencode/opencode.jsonc` yourself:
 
 ```json
 { "plugins": ["oc-discord-rpc"] }

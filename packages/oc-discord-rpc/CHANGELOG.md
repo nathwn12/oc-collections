@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Pruned prose comments (4 in `test/controlled-pipe.test.js`). Dev pin `@opencode/plugin` moves `2.6.3` -> `2.6.6` (exact); peer `>=2.3.2 <3` unchanged. Keywords refreshed (generic `plugin` dropped). No presence or IPC behaviour changed.
+
 ## [0.5.1] - 2026-12-18
 
 ### Changed

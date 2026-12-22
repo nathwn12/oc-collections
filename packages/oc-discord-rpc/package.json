@@ -10,8 +10,7 @@
     "ai-coding-agent",
     "discord",
     "rich-presence",
-    "discord-rpc",
-    "plugin"
+    "discord-rpc"
   ],
   "license": "MIT",
   "author": "nathwn12",
@@ -53,7 +52,7 @@
     "@opencode/plugin": ">=2.3.2 <3"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.6.3"
+    "@opencode/plugin": "2.6.6"
   },
   "peerDependenciesMeta": {
     "@opencode/plugin": {
