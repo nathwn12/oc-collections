@@ -4,17 +4,19 @@
 
 <p align="center">
   <a href="https://www.npmjs.com/package/oc-plugin-view"><img src="https://img.shields.io/npm/v/oc-plugin-view" alt="npm version" /></a>
-  <img src="https://img.shields.io/badge/platform-windows--linux-2b3137" alt="Windows and Linux" />
+  <img src="https://img.shields.io/badge/platform-any-2b3137" alt="Any platform the host runs on" />
   <a href="https://github.com/nathwn12/oc-collections/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT licence" /></a>
 </p>
 
 ## Install
 
+Install with the official OpenCode command, then restart OpenCode:
+
 ```sh
 opencode plugin add oc-plugin-view
 ```
 
-Restart OpenCode. List this package before any other sidebar TUI plugin to keep its Plugins section above other rows:
+List this package before any other sidebar TUI plugin to keep its Plugins section above other rows:
 
 ### Wire it yourself
 
@@ -36,7 +38,7 @@ Order comes from the position of the entry in the `plugins` array. There is no c
 
 - Node `^22.23.4 || ^24.22.1 || >=26.12.1`.
 - OpenCode V2 CLI and TUI, with @opencode/plugin >=2.3.2 <3.
-- `@opentui/core` and `@opentui/solid` 0.8.0 or newer.
+- `@opentui/core` >=0.8.0 and `@opentui/solid` >=0.8.0 (supplied by the host).
 - Bun >=1.4.0.
 - Any platform the host runs on.
 

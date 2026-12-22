@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Dev pins move `@opencode/plugin` `2.6.3` -> `2.6.6`, `@opentui/core` / `@opentui/solid` `^0.9.18` -> `^0.9.19`, `@types/bun` `^1.4.5` -> `^1.5.0` and `typescript` `^7.0.2` -> `^7.1.2`; peers unchanged and `solid-js` stays `1.9.21` (not the `2.0.6` major). Keywords refreshed (9). No sidebar behaviour changed; no prose comments were present.
+
 ## [0.2.7] - 2026-12-18
 
 ### Changed

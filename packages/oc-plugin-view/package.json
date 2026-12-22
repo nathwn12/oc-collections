@@ -15,12 +15,13 @@
   "keywords": [
     "opencode",
     "opencode-plugin",
-    "plugin",
+    "opencode-plugin-local",
+    "ai-agent",
+    "ai-coding-agent",
     "tui",
+    "opentui",
     "sidebar",
-    "typescript",
-    "tooling",
-    "server"
+    "typescript"
   ],
   "exports": {
     ".": {
@@ -63,12 +64,12 @@
     "@opencode/plugin": ">=2.3.2 <3"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.6.3",
-    "@opentui/core": "^0.9.18",
-    "@opentui/solid": "^0.9.18",
-    "@types/bun": "^1.4.5",
+    "@opencode/plugin": "2.6.6",
+    "@opentui/core": "^0.9.19",
+    "@opentui/solid": "^0.9.19",
+    "@types/bun": "^1.5.0",
     "solid-js": "1.9.21",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "peerDependenciesMeta": {
     "@opencode/plugin": {
