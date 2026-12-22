@@ -125,6 +125,14 @@ class BeaconClient(
         return Json.parsePairResult(res.body).hasPin
     }
 
+    /**
+     * True only when the beacon reports the OpenCode server itself up
+     * (GET /health upstream field). A beacon answering discovery while
+     * OpenCode is closed on the PC does not count as detected.
+     */
+    fun upstreamIsUp(agentBase: String): Boolean =
+        runCatching { Health.upstreamState(fetchHealth(agentBase)) }.getOrDefault("") == "up"
+
     /** GET /health — unauthenticated beacon health. */
     fun fetchHealth(agentBase: String): String {
         val req = Request.Builder().url(agentBase.trimEnd('/') + "/health").get().build()

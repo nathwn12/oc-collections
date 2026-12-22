@@ -221,6 +221,13 @@ object Pin {
     fun isValid(pin: String): Boolean = PATTERN.matches(pin)
 }
 
+object Health {
+    /** Beacon GET /health: {"ok":true,"agent":"...","upstream":"up"|"down","port":N}. */
+    private val UPSTREAM = Regex("\"upstream\"\\s*:\\s*\"([^\"]*)\"")
+
+    fun upstreamState(body: String): String = UPSTREAM.find(body)?.groupValues?.get(1) ?: ""
+}
+
 object PairRequest {
     /** POST body for /setup and /auth: {pin, device?, name?}; device/name capped at 128 chars. */
     fun body(pin: String, device: String, name: String): String {

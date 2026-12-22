@@ -208,6 +208,7 @@ private fun DiscoverScreen(store: PairingStore, onFound: (PairingInfo, String?) 
     var manualUrl by remember { mutableStateOf("") }
     var manualPending by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var sawClosedBeacon by remember { mutableStateOf(false) }
 
     fun addStep(line: String) { stepLines = stepLines + line }
 
@@ -227,6 +228,16 @@ private fun DiscoverScreen(store: PairingStore, onFound: (PairingInfo, String?) 
             addStep("✗ $label — certificate changed; refused (fingerprint mismatch).")
             return null
         }
+        // Detected means OpenCode itself is open on that PC, not merely
+        // that a beacon answered. /health probes the upstream server-side.
+        val upstreamUp = withContext(Dispatchers.IO) {
+            runCatching { client.upstreamIsUp(pairing.agentBase()) }.getOrDefault(false)
+        }
+        if (!upstreamUp) {
+            sawClosedBeacon = true
+            addStep("✗ $label — beacon answered, but OpenCode is not open on that PC yet. Skipped.")
+            return null
+        }
         addStep("✓ $label — ${pairing.info.name} (${pairing.info.agent})")
         onFound(pairing, null)
         return pairing
@@ -236,6 +247,7 @@ private fun DiscoverScreen(store: PairingStore, onFound: (PairingInfo, String?) 
         busy = true
         try {
             stepLines = emptyList()
+            sawClosedBeacon = false
             status = "Looking for your PC…"
 
             // (a) Last proven address replay
@@ -256,7 +268,7 @@ private fun DiscoverScreen(store: PairingStore, onFound: (PairingInfo, String?) 
             }
             if (probeJson != null) {
                 val info = Json.parseInfo(probeJson)
-                addStep("✓ PC answered: ${info.name}")
+                addStep("PC beacon answered the ping: ${info.name}")
                 val httpsPort = if (info.agentUrl.isNotEmpty()) {
                     runCatching { java.net.URL(info.agentUrl).port }.getOrDefault(PortBlock.DEFAULT_HTTPS_PORT)
                 } else PortBlock.DEFAULT_HTTPS_PORT
@@ -269,7 +281,7 @@ private fun DiscoverScreen(store: PairingStore, onFound: (PairingInfo, String?) 
                 }
                 if (listened != null) {
                     val info = Json.parseInfo(listened)
-                    addStep("✓ PC announced itself: ${info.name}")
+                    addStep("PC beacon announced itself: ${info.name}")
                     val host = info.hosts.firstOrNull() ?: "127.0.0.1"
                     tryPairingUrl("https://$host:${PortBlock.DEFAULT_HTTPS_PORT}/info?pair=1", "Announced PC")?.let { return }
                 }
@@ -289,8 +301,13 @@ private fun DiscoverScreen(store: PairingStore, onFound: (PairingInfo, String?) 
                 }
             }
 
-            status = "No beacon answered. Check both devices are on the same Wi-Fi (not guest/AP-isolated), " +
-                "accept the Windows firewall prompt for OpenCode, then Retry — or enter the pairing address from the PC panel."
+            status = if (sawClosedBeacon) {
+                "Found your PC beacon on the network, but OpenCode is not open on that PC yet. " +
+                    "Open OpenCode on the PC, then tap Retry discovery."
+            } else {
+                "No beacon answered. Check both devices are on the same Wi-Fi (not guest/AP-isolated), " +
+                    "accept the Windows firewall prompt for OpenCode, then Retry — or enter the pairing address from the PC panel."
+            }
         } finally {
             busy = false
         }
@@ -347,9 +364,16 @@ private fun DiscoverScreen(store: PairingStore, onFound: (PairingInfo, String?) 
     if (manualPending.isNotEmpty()) {
         val url = manualPending
         LaunchedEffect(url) {
+            // Cleared after the attempt for the same reason as the PIN
+            // pending state: clearing first cancels this very effect.
+            val reached = tryPairingUrl(url, "Manual address")
             manualPending = ""
-            tryPairingUrl(url, "Manual address") ?: run {
-                status = "Couldn't reach that address. Check the PC is on and the address matches the PC panel, then retry."
+            if (reached == null) {
+                status = if (sawClosedBeacon) {
+                    "That PC answered, but OpenCode is not open on it yet. Open OpenCode there, then try again."
+                } else {
+                    "Couldn't reach that address. Check the PC is on and the address matches the PC panel, then retry."
+                }
             }
         }
     }
@@ -485,7 +509,7 @@ private fun PinScreen(
         },
         enabled = countdown <= 0 && !busy && Pin.isValid(pin),
         modifier = Modifier.fillMaxWidth(),
-    ) { Text(if (setupMode) "Set this PIN and pair" else "Pair with this code") }
+    ) { Text(if (busy) "Pairing…" else if (setupMode) "Set this PIN and pair" else "Pair with this code") }
     Spacer(Modifier.height(8.dp))
     OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Back") }
         }
@@ -493,7 +517,6 @@ private fun PinScreen(
 
     pending?.let { (submittedPin, submittedSetup) ->
         LaunchedEffect(submittedPin, submittedSetup) {
-            pending = null
             val client = BeaconClient(
                 pinnedFingerprint = pairing.info.fingerprint.takeIf { Fingerprint.isValid(it) },
                 deviceKeyProvider = { store.deviceKey },
@@ -504,6 +527,10 @@ private fun PinScreen(
                     client.pair(submittedPin, store.deviceId, deviceName, pairing.agentBase(), submittedSetup)
                 }
             }
+            // Cleared only after the call returns: clearing it at effect
+            // start removed this LaunchedEffect from composition and
+            // cancelled the pair request before it could complete.
+            pending = null
             busy = false
             result.onSuccess { res ->
                 if (res.ok && !res.key.isNullOrEmpty()) {
