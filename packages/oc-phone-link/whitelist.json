@@ -1,9 +1,14 @@
 {
   "cert": {
-    "sha256": "1bab8740dc9c7364ac37016d778f39ad56894d0836a14ccf7b8cf82ffa089af6",
-    "md5": "c5db10035ac6a3d99302b64fa01232bf"
+    "sha256": "25cce64238d15173d5995622c4ff05fd6f252046b1f903704fc242dcd6e06c6c",
+    "md5": "3205f10a610e5733effd341f59900abe"
   },
   "releases": [
+    {
+      "version": "2.5.0",
+      "sha256": "379fcd227f7ebe72f2dd239780da6c2f8f238c42eeea7e08a630821b4fffae2e",
+      "md5": "818754f8cca95b81562dde0c26c110c0"
+    },
     {
       "version": "2.4.0",
       "sha256": "2550d7bea6b10966f52d9fa2b271a98cf2735c7f018e88b9a2c1c5120d3009ed",
