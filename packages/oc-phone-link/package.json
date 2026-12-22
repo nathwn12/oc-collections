@@ -33,6 +33,7 @@
   "files": [
     "index.js",
     "beacon.mjs",
+    "phone-link.example.jsonc",
     "whitelist.json",
     "README.md",
     "LICENSE",

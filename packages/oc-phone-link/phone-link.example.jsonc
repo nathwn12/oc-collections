@@ -1,0 +1,57 @@
+{
+  // oc-phone-link — example settings (copy the parts you need).
+  //
+  // The beacon reads ENVIRONMENT VARIABLES only; it does not read this file.
+  // Merge the "env" block below into your own OpenCode config
+  // (~/.config/opencode/opencode.jsonc) if your OpenCode version supports an
+  // "env" block, or set the same variables in the shell/profile that launches
+  // OpenCode. Keep your existing config — add these keys, do not replace it.
+  // With nothing set at all, every default below applies and pairing works.
+  //
+  // Also needed once, on the PC: `openssl` on PATH (the beacon uses it once
+  // to mint the pinned TLS certificate). See docs/GUIDE.md.
+
+  // Keep the plugin registered (you likely already have this line):
+  "plugins": ["oc-phone-link"],
+
+  "env": {
+    // OC_PHONE_LINK_PORT_BASE — first (UDP discovery) port of the fixed block.
+    // Unset (default): UDP 41337, HTTPS pairing 41338, panel 41339,
+    // phone proxy 41340, tunnel 41341. Set it only when a port is taken;
+    // it is the absolute new UDP port, not an offset (panel port = base + 2).
+    // "OC_PHONE_LINK_PORT_BASE": "41337",
+
+    // OC_PHONE_LINK_BIND_HOST — address the HTTPS/proxy listeners bind to.
+    // Default: "0.0.0.0" (all interfaces, so the phone on Wi-Fi can reach it).
+    "OC_PHONE_LINK_BIND_HOST": "0.0.0.0"
+
+    // OC_PHONE_LINK_DATA_DIR — where state, TLS material and agent.log live.
+    // Unset (default): %LOCALAPPDATA%\OCPhoneLink, or ./OCPhoneLink when
+    // LOCALAPPDATA is unset. Set only to move that folder.
+    // "OC_PHONE_LINK_DATA_DIR": "<absolute path to the folder>",
+
+    // OC_PHONE_LINK_NO_UDP — set exactly "1" to disable UDP discovery and
+    // pair by address instead (the panel then shows the manual pairing URL).
+    // Default: unset (UDP discovery on).
+    // "OC_PHONE_LINK_NO_UDP": "1",
+
+    // OC_PHONE_LINK_PASSWORD — upstream OpenCode password, only needed when
+    // your local OpenCode server itself requires one and the beacon cannot
+    // read it. Unset (default): the beacon asks `opencode service` itself.
+    // Never commit a real password. (OPENCODE_SERVER_PASSWORD is an alias.)
+    // "OC_PHONE_LINK_PASSWORD": "",
+
+    // OC_PHONE_LINK_UPSTREAM — upstream OpenCode port override.
+    // Unset (default): auto-detected, falling back to 28894.
+    // "OC_PHONE_LINK_UPSTREAM": "28894",
+
+    // OC_PHONE_LINK_TRANSPORT — set exactly "tunnel" to also start the
+    // loopback-only plain-HTTP listener on 41341 for a tunnel you provision.
+    // Default: unset (local Wi-Fi mode; no tunnel listener).
+    // "OC_PHONE_LINK_TRANSPORT": "tunnel",
+
+    // OC_PHONE_LINK_TEST — internal, used only by beacon.test.mjs.
+    // Do not set this in real use.
+    // "OC_PHONE_LINK_TEST": "1"
+  }
+}

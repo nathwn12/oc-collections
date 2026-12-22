@@ -1261,3 +1261,161 @@ describe("lifecycle teardown", { concurrency: false }, () => {
     assert.equal(globalThis[G], null, "the reloaded beacon is torn down by its own teardown");
   });
 });
+
+// Locks for the 2.6-line writer pass: shipped example config, panel
+// first-run/navigation surface, and identity of the cached LAN paths.
+describe("writer-pass locks: example config, panel first-run, cached paths", { concurrency: false }, () => {
+  const stripJsoncComments = (text) => {
+    let out = "";
+    let inStr = false;
+    for (let i = 0; i < text.length; i += 1) {
+      const c = text[i];
+      if (inStr) {
+        out += c;
+        if (c === "\\") { out += text[i + 1] || ""; i += 1; }
+        else if (c === '"') inStr = false;
+        continue;
+      }
+      if (c === '"') { inStr = true; out += c; continue; }
+      if (c === "/" && text[i + 1] === "/") {
+        while (i < text.length && text[i] !== "\n") i += 1;
+        out += "\n";
+        continue;
+      }
+      out += c;
+    }
+    return out;
+  };
+
+  test("example config parses, ships in package files, and covers every env var the code reads", () => {
+    const exampleText = readFileSync(new URL("./phone-link.example.jsonc", import.meta.url), "utf8");
+    const parsed = JSON.parse(stripJsoncComments(exampleText));
+    assert.deepEqual(parsed.plugins, ["oc-phone-link"]);
+    assert.ok(parsed.env && typeof parsed.env === "object", "an env block exists");
+
+    const codeText = ["./beacon.mjs", "./index.js"]
+      .map((p) => readFileSync(new URL(p, import.meta.url), "utf8")).join("\n");
+    const codeVars = [...new Set(codeText.match(/OC_PHONE_LINK_[A-Z_]+/g) || [])].sort();
+    assert.ok(codeVars.length >= 7, "env vars found in code: " + codeVars.join(", "));
+    for (const v of codeVars) {
+      assert.ok(exampleText.includes(v), "example documents " + v);
+    }
+    assert.ok(exampleText.includes("OPENCODE_SERVER_PASSWORD"), "the password alias is documented");
+    for (const k of Object.keys(parsed.env)) {
+      assert.ok(codeVars.includes(k), "active example key " + k + " is a real code var (no phantom keys)");
+    }
+    assert.equal(parsed.env.OC_PHONE_LINK_BIND_HOST, "0.0.0.0", "the one active example value matches the beacon default");
+
+    const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
+    assert.ok(pkg.files.includes("phone-link.example.jsonc"), "the example ships in the npm package");
+  });
+
+  test("panel first-run surface: checklist, nav anchors, short code, manual pair URL, Doctor without secrets", async () => {
+    assert.equal(__test.ensureCert(), true, "cert available so the short code renders");
+    const panel = await call(__test.handleLoopback, { url: "/", ip: "127.0.0.1", headers: ownerHeaders() });
+    assert.equal(panel.statusCode, 200);
+    const body = panel.body;
+    assert.match(body, /<html lang="en">/);
+    assert.match(body, /name="viewport"/);
+    for (const a of ["setup", "pin", "pairing", "devices", "doctor"]) {
+      assert.ok(body.includes('href="#' + a + '"'), "nav anchor #" + a);
+      assert.ok(body.includes('id="' + a + '"'), "section #" + a);
+    }
+    assert.match(body, /Setup — do these in order/);
+    assert.match(body, /Compare the short code/);
+    assert.match(body, /Pair the phone:/);
+    assert.match(body, /PIN set \(4 digits\)/);
+    assert.match(body, /Short code \(compare with the phone\)/);
+    assert.match(body, /\b[0-9a-f]{4}(?: [0-9a-f]{4}){3}\b/, "a grouped 16-hex short code is shown");
+    assert.match(body, /full fp:/);
+    assert.ok(body.includes(":" + HTTPS_PORT + "/info?pair=1"), "the manual pairing URL carries the HTTPS port");
+    assert.match(body, /Upstream password:/);
+    assert.doesNotMatch(body, /OpenCode ready/, "status no longer claims OpenCode readiness from the password alone");
+    assert.match(body, /Doctor — if something is not working/);
+    assert.ok(body.includes(":" + __test.constants.UDP_PORT), "Doctor lists the UDP port");
+    assert.ok(body.includes(":" + __test.constants.HTTPS_PORT), "Doctor lists the HTTPS port");
+    assert.ok(body.includes(":" + __test.constants.PROXY_PORT), "Doctor lists the proxy port");
+    assert.ok(body.includes(__test.paths.data), "Doctor names the data folder");
+    assert.ok(body.includes(__test.paths.log), "Doctor names the log file");
+    assert.ok(!body.includes(process.env.OC_PHONE_LINK_PASSWORD), "Doctor never shows the upstream password");
+    assert.ok(!body.includes(__test.getState().owner), "the panel never shows the owner token");
+    assert.ok(!body.includes(KEY), "the panel never shows a device key");
+    assert.ok(!body.includes(__test.getState().pin.hash), "the panel never shows the PIN hash");
+    assert.ok(!body.includes(__test.getState().pin.salt), "the panel never shows the PIN salt");
+    assert.ok(body.includes('data-revoke-key="'), "per-key revoke button exists");
+    assert.ok(body.includes('data-name="'), "per-key revoke carries the device name for its confirm");
+    assert.match(body, /confirm\(/, "destructive actions confirm");
+    assert.match(body, /must pair again/);
+    assert.match(body, /releases\/tag\/oc-phone-link-latest/, "footer links the app download");
+    assert.match(body, /docs\/GUIDE\.md/, "footer links the guide");
+    assert.ok(body.includes("Exactly 4 digits, please."), "plain-language error dictionary is served");
+    assert.ok(body.includes("Too many tries. Wait a moment, then try again."), "throttle copy is served");
+  });
+
+  test("panel empty states name the next action; the PIN input disappears once a PIN exists", async () => {
+    const st = __test.freshState();
+    st.keys = [];
+    __test.setState(st);
+    const first = await call(__test.handleLoopback, { url: "/", ip: "127.0.0.1", headers: ownerHeaders() });
+    assert.equal(first.statusCode, 200);
+    assert.match(first.body, /No PIN yet/);
+    assert.match(first.body, /<input id="pin"/, "the PIN field is offered on first run");
+    assert.match(first.body, /No phone paired yet\. Next:/);
+    assert.match(first.body, /same Wi-Fi/);
+
+    await seed();
+    const set = await call(__test.handleLoopback, { url: "/", ip: "127.0.0.1", headers: ownerHeaders() });
+    assert.equal(set.statusCode, 200);
+    assert.doesNotMatch(set.body, /<input id="pin"/, "no PIN field once a PIN is set");
+    assert.match(set.body, /phones? paired — later launches reuse the key/);
+  });
+
+  test("loopback first-run denials are human text with the log path and no token leak", async () => {
+    const owner = __test.getState().owner;
+    const bare = await call(__test.handleLoopback, { url: "/", ip: "127.0.0.1" });
+    assert.equal(bare.statusCode, 403);
+    assert.match(bare.body, /Open the panel link printed when OpenCode started/);
+    assert.ok(bare.body.includes(__test.paths.log), "the denial names the log file");
+    assert.ok(!bare.body.includes(owner), "the denial never leaks the owner token");
+
+    const badTok = await call(__test.handleLoopback,
+      { url: "/?owner=" + "0".repeat(32), ip: "127.0.0.1" });
+    assert.equal(badTok.statusCode, 403);
+    assert.match(badTok.body, /not valid/);
+    assert.match(badTok.body, /127\.0\.0\.1:\d+\/\?owner=/, "the denial shows the panel link shape");
+
+    const missing = await call(__test.handleLoopback,
+      { url: "/nope", ip: "127.0.0.1", headers: ownerHeaders() });
+    assert.equal(missing.statusCode, 404);
+    assert.match(missing.body, /Nothing here\. The panel is at http:\/\/127\.0\.0\.1:\d+\//);
+
+    const remote = await call(__test.handleLoopback,
+      { url: "/", ip: "192.168.1.50", headers: ownerHeaders() });
+    assert.equal(remote.statusCode, 403);
+    assert.match(remote.body, /only available on this PC/);
+  });
+
+  test("cached LAN paths stay identical: pair=1 twice, payload twice (minus ts), hosts match discovery", async () => {
+    const withoutTs = (j) => { const { ts, ...rest } = j; return rest; };
+    const a = await call(__test.handleAgent, { url: "/info?pair=1", ip: "198.51.100.30" });
+    const b = await call(__test.handleAgent, { url: "/info?pair=1", ip: "198.51.100.30" });
+    assert.equal(a.statusCode, 200, a.body);
+    assert.equal(b.statusCode, 200, b.body);
+    const ja = JSON.parse(a.body);
+    const jb = JSON.parse(b.body);
+    assert.deepEqual(withoutTs(ja), withoutTs(jb), "repeated pair=1 answers are identical apart from ts");
+    assert.deepEqual(ja.hosts, __test.discoveryAddresses(), "pair=1 hosts are the discovery addresses");
+    const expectUrls = (port, fallback) => ja.hosts.length
+      ? ja.hosts.map((h) => "https://" + h + ":" + port) : [fallback];
+    assert.deepEqual(ja.urls, expectUrls(ja.proxyPort, "https://127.0.0.1:" + ja.proxyPort),
+      "proxy URLs derive from the same address list (loopback fallback when none)");
+    assert.deepEqual(ja.agentUrls, expectUrls(ja.httpsPort, "https://127.0.0.1:" + ja.httpsPort),
+      "agent URLs derive from the same address list (loopback fallback when none)");
+
+    const p1 = JSON.parse(__test.payload().toString());
+    const p2 = JSON.parse(__test.payload().toString());
+    assert.deepEqual(withoutTs(p1), withoutTs(p2), "repeated discovery payloads are identical apart from ts");
+    assert.deepEqual(p1.hosts, __test.discoveryAddresses(), "payload hosts are the discovery addresses");
+    assert.deepEqual(__test.discoveryAddresses(), __test.discoveryAddresses());
+  });
+});

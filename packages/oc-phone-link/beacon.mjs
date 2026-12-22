@@ -551,7 +551,12 @@ function revoke(hash) {
   return { ok: true, revoked: revoked, keys: state.keys.length, saved: true };
 }
 
-function lanAddresses() {
+const LAN_CACHE_TTL_MS = 3000;
+let lanCache = { at: 0, addrs: null };
+
+function lanAddresses(forceFresh) {
+  const t = Date.now();
+  if (!forceFresh && lanCache.addrs && t - lanCache.at < LAN_CACHE_TTL_MS) return lanCache.addrs;
   const out = [];
   for (const [name, list] of Object.entries(networkInterfaces())) {
     for (const a of list || []) {
@@ -561,6 +566,7 @@ function lanAddresses() {
     }
   }
   out.sort((x, y) => (x.address.startsWith("192.168.") ? -1 : 0) - (y.address.startsWith("192.168.") ? -1 : 0));
+  lanCache = { at: t, addrs: out };
   return out;
 }
 
@@ -597,7 +603,7 @@ function ensureCert() {
   const certPath = join(TLS_DIR, "cert.pem");
   const keyPath = join(TLS_DIR, "key.pem");
   const sanPath = join(TLS_DIR, "san.json");
-  const ips = Array.from(new Set(["127.0.0.1"].concat(lanAddresses().map((a) => a.address)))).sort();
+  const ips = Array.from(new Set(["127.0.0.1"].concat(lanAddresses(true).map((a) => a.address)))).sort();
   let current = null;
   try {
     current = JSON.parse(readFileSync(sanPath, "utf8"));
@@ -623,10 +629,11 @@ function ensureCert() {
     try { writeFileSync(sanPath, JSON.stringify({ ips: ips }, null, 2)); }
     catch (e) { log("tls: san set not persisted", e.message); return false; }
   }
+  const certPem = readFileSync(certPath, "utf8");
   tls = {
-    cert: readFileSync(certPath, "utf8"),
+    cert: certPem,
     key: readFileSync(keyPath, "utf8"),
-    fingerprint: fingerprintOf(readFileSync(certPath, "utf8")),
+    fingerprint: fingerprintOf(certPem),
     ips: ips,
   };
   return true;
@@ -744,9 +751,9 @@ async function resolvePort() {
   return portFlight;
 }
 
-function infoFields(resolvedPort) {
-  const addrs = lanAddresses();
-  const primary = addrs[0] ? addrs[0].address : "127.0.0.1";
+function infoFields(resolvedPort, addrs) {
+  const list = addrs || lanAddresses();
+  const primary = list[0] ? list[0].address : "127.0.0.1";
   return {
     v: 2,
     app: APP_ID,
@@ -755,7 +762,7 @@ function infoFields(resolvedPort) {
     url: "https://" + primary + ":" + PROXY_PORT,
     agentUrl: "https://" + primary + ":" + HTTPS_PORT,
     port: resolvedPort,
-    hosts: addrs.map((a) => a.address),
+    hosts: list.map((a) => a.address),
     fingerprint: tls.fingerprint,
     ts: Date.now(),
   };
@@ -763,7 +770,7 @@ function infoFields(resolvedPort) {
 
 function publicInfo() { return infoFields(cachedPort()); }
 
-async function publicInfoAsync() { return infoFields(await resolvePort()); }
+async function publicInfoAsync(addrs) { return infoFields(await resolvePort(), addrs); }
 
 async function privateInfoAsync() { return { ...(await publicInfoAsync()), devices: state.keys.length }; }
 
@@ -772,7 +779,7 @@ async function pairingInfoAsync() {
   const proxyUrls = addrs.map((a) => "https://" + a.address + ":" + PROXY_PORT);
   const agentUrls = addrs.map((a) => "https://" + a.address + ":" + HTTPS_PORT);
   return {
-    ...(await publicInfoAsync()),
+    ...(await publicInfoAsync(addrs)),
     urls: proxyUrls.length ? proxyUrls : ["https://127.0.0.1:" + PROXY_PORT],
     agentUrls: agentUrls.length ? agentUrls : ["https://127.0.0.1:" + HTTPS_PORT],
     httpsPort: HTTPS_PORT,
@@ -861,9 +868,21 @@ async function loopPage() {
   const [pw, resolvedPort] = await Promise.all([resolvePassword(), resolvePort()]);
   const ready = pw !== "";
   const hasPin = !!(state.pin && state.pin.hash);
+  const deviceCount = (state.keys || []).length;
+  const addrs = lanAddresses();
+  const pairUrls = (addrs.length ? addrs : [{ address: "127.0.0.1" }])
+    .map((a) => "https://" + a.address + ":" + HTTPS_PORT + "/info?pair=1");
+  const tunnel = process.env.OC_PHONE_LINK_TRANSPORT === "tunnel";
+  const checklist =
+    '<li>' + (hasPin ? "\u2713" : "\u25cb") + ' <strong>Set a four-digit PIN</strong> below' +
+      (hasPin ? ' \u2014 done. Enter it once on the phone.' : ' (or skip: let the phone set the first PIN on the same Wi-Fi).') + '</li>' +
+    '<li>\u25cb <strong>Compare the short code</strong> in Pairing with the phone <em>before</em> typing the PIN there.</li>' +
+    '<li>' + (deviceCount ? "\u2713" : "\u25cb") + ' <strong>Pair the phone:</strong> ' +
+      (deviceCount ? deviceCount + (deviceCount === 1 ? " phone" : " phones") + " paired \u2014 later launches reuse the key, nothing to type."
+        : "none paired yet. Open the app, match the short code, then enter the PIN once.") + '</li>';
   const pinBlock = hasPin
     ? '<p class="dim">PIN set (' + (Number.isInteger(state.pin.len) ? state.pin.len : 4) + ' digits). Enter it once on the phone.</p>'
-    : '<p class="dim">No PIN yet. Set one here, then enter the same PIN on the phone.</p>\n' +
+    : '<p class="dim">No PIN yet \u2014 this is step 1. Set one here, compare the short code in Pairing, then enter the same PIN on the phone. Or skip this and let the phone set the first PIN on the same private Wi-Fi.</p>\n' +
       '<p><input id="pin" type="password" inputmode="numeric" autocomplete="new-password" placeholder="4 digits" size="18">' +
       '<button data-set-pin="1">Set PIN</button></p>';
   const claim = state.pinClaim;
@@ -875,14 +894,30 @@ async function loopPage() {
     "<tr><td>" + esc(k.name || "\u2014") + "</td><td>" + esc(k.device || "\u2014") + "</td>" +
     "<td>" + esc(stamp(k.issued)) + "</td><td>" + esc(stamp(k.lastUsed)) + "</td>" +
     "<td>" + esc(k.lastIp || "\u2014") + "</td>" +
-    '<td><button class="danger" data-revoke-key="' + esc(k.h) + '">Revoke</button></td></tr>').join("") ||
-    '<tr><td colspan="6" class="dim">none</td></tr>';
-  return '<!doctype html><meta charset="utf-8"><title>oc-phone-link</title>\n' +
+    '<td><button class="danger" data-revoke-key="' + esc(k.h) + '" data-name="' +
+      esc(k.name || k.device || "this phone") + '">Revoke</button></td></tr>').join("");
+  const devicesBlock = deviceCount
+    ? '<table><tr><th>Name</th><th>Device</th><th>Issued</th><th>Last used</th><th>Last IP</th><th></th></tr>' + keyRows + '</table>'
+    : '<p class="dim">No phone paired yet. Next: install the app (link below), open it on the same Wi-Fi, ' +
+      'compare the short code in Pairing, then enter the PIN once on the phone.</p>';
+  const pairBlock = pairUrls.map((u) => '<p class="mono">' + esc(u) + '</p>').join("");
+  const doctor =
+    '<p>Panel (this page, this PC only): <span class="mono">http://127.0.0.1:' + LOOPBACK_PORT + '/</span><br>' +
+    'Phone discovery UDP :' + UDP_PORT + ' \u00b7 HTTPS pairing :' + HTTPS_PORT + ' \u00b7 Phone proxy :' + PROXY_PORT +
+    (tunnel ? ' \u00b7 Tunnel :' + EXPOSED_PORT : '') + '<br>' +
+    'Bind host: <span class="mono">' + esc(BIND_HOST) + '</span> \u00b7 UDP discovery: ' + (NO_UDP ? "off (pair by address below)" : "on") +
+    ' \u00b7 Transport: ' + (tunnel ? "tunnel" : "local Wi-Fi (default)") + '<br>' +
+    'Upstream OpenCode port: :' + resolvedPort + ' \u00b7 Data folder: <span class="mono">' + esc(DATA_DIR) + '</span><br>' +
+    'Log file: <span class="mono">' + esc(LOG) + '</span></p>';
+  return '<!doctype html>\n<html lang="en"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1"><title>oc-phone-link panel</title></head>\n' +
     '<style>\n' +
     '  :root{color-scheme:dark}\n' +
     '  body{margin:0;background:#04060c;color:#eaf4ff;font:15px/1.5 ui-sans-serif,system-ui,sans-serif}\n' +
     '  main{max-width:760px;margin:0 auto;padding:32px 20px 64px}\n' +
     '  h1{font-size:22px;margin:0 0 4px} h2{font-size:14px;letter-spacing:.18em;text-transform:uppercase;color:#7c8fa6;margin:28px 0 8px}\n' +
+    '  nav{display:flex;gap:14px;flex-wrap:wrap;margin:14px 0 4px} nav a{color:#7fe3ff}\n' +
+    '  ol.steps{margin:0;padding-left:22px} ol.steps li{margin:6px 0}\n' +
     '  table{width:100%;border-collapse:collapse;font-size:14px}\n' +
     '  td,th{border:1px solid #14202e;padding:6px 10px;text-align:left}\n' +
     '  .dim{color:#7c8fa6} .ok{color:#7dffc4} .bad{color:#ff9d9d}\n' +
@@ -890,39 +925,57 @@ async function loopPage() {
     '  input{background:#0b111a;border:1px solid #14202e;color:#eaf4ff;border-radius:10px;padding:6px 10px;font-size:15px}\n' +
     '  button{background:#7fe3ff;border:0;border-radius:10px;padding:6px 14px;font-size:14px;cursor:pointer}\n' +
     '  button.danger{background:#3a1418;color:#ffb3b3}\n' +
-    '</style>\n<main>\n  <h1>oc-phone-link</h1>\n' +
-    '  <div class="dim">beacon ' + esc(VERSION) + ' \u00b7 OpenCode ' +
-    '<span class="' + (ready ? "ok" : "bad") + '">' + (ready ? "ready (:" + resolvedPort + ")" : "not ready") + '</span></div>\n' +
-    '  <h2>PIN</h2>\n  ' + pinBlock + claimLine + '\n' +
-    '  <h2>Devices</h2>\n' +
-    '  <table><tr><th>Name</th><th>Device</th><th>Issued</th><th>Last used</th><th>Last IP</th><th></th></tr>' +
-    keyRows + '</table>\n' +
+    '</style></head><body><main>\n  <h1>oc-phone-link</h1>\n' +
+    '  <div class="dim">Beacon ' + esc(VERSION) + ' on this PC \u00b7 Upstream password: ' +
+    '<span class="' + (ready ? "ok" : "bad") + '">' + (ready ? "found" : "not found yet") + '</span>' +
+    ' (OpenCode port :' + resolvedPort + ')</div>\n' +
+    '  <nav><a href="#setup">Setup</a><a href="#pin">PIN</a><a href="#pairing">Pairing</a>' +
+    '<a href="#devices">Devices</a><a href="#doctor">Doctor</a></nav>\n' +
+    '  <h2 id="setup">Setup \u2014 do these in order</h2>\n  <ol class="steps">' + checklist + '</ol>\n' +
+    '  <h2 id="pin">PIN</h2>\n  ' + pinBlock + claimLine + '\n' +
+    '  <h2 id="pairing">Pairing \u2014 compare first, then type the PIN on the phone</h2>\n' +
+    '  <p>Short code (compare with the phone): <strong class="mono">' + esc(shortFingerprint(tls.fingerprint)) + '</strong>' +
+    ' \u00b7 This PC: <span class="mono">' + esc(hostname()) + '</span></p>\n' +
+    '  <p class="mono">full fp:' + esc(tls.fingerprint) + '</p>\n' +
+    '  <p class="dim">If the phone cannot find this PC (same Wi-Fi? firewall prompt accepted?), enter this ' +
+    'pairing address in the app instead of discovery:</p>\n' + pairBlock +
+    '  <p class="dim">App: version 2.4.0 pairs with four digits. Older eight-digit apps (1.4.1, 2.2.0) cannot pair \u2014 ' +
+    'install the current app from Releases (link below).</p>\n' +
+    '  <h2 id="devices">Devices</h2>\n  ' + devicesBlock + '\n' +
+    '  <h2>Manage</h2>\n' +
+    '  <p class="dim">Revoke all drops every phone key; the PIN and owner token stay, phones must pair again. ' +
+    'Reset PIN forgets the PIN and every key, but keeps the owner token.</p>\n' +
     '  <p><button class="danger" data-revoke-all="1">Revoke all</button> <button data-reset-pin="1">Reset PIN</button></p>\n' +
-    '  <p class="dim">Revoke all drops every phone key; the PIN and owner token stay. Reset PIN forgets the PIN and every key, but keeps the owner token.</p>\n' +
-    '  <h2>Verify</h2>\n' +
-    '  <p class="mono">OC-PHONE-LINK/1 fp:' + esc(tls.fingerprint) + ' short:' + esc(shortFingerprint(tls.fingerprint)) +
-    ' host:' + esc(hostname()) + '</p>\n' +
-    '  <p class="dim">Compare the short form with the one your phone shows before entering the PIN.</p>\n' +
+    '  <h2 id="doctor">Doctor \u2014 if something is not working</h2>\n  ' + doctor + '\n' +
+    '  <p class="dim">Still stuck? Note the log line around the time it failed, then check the ' +
+    '<a href="https://github.com/nathwn12/oc-collections/blob/main/packages/oc-phone-link/docs/GUIDE.md">guide troubleshooting</a>.</p>\n' +
+    '  <p><a href="https://github.com/nathwn12/oc-collections/releases/tag/oc-phone-link-latest">Download the Android app (Releases)</a></p>\n' +
     '</main>\n<script>\n' +
+    '  const ERRORS = {\n' +
+    '    "save-failed": "The PC could not write its state file. Nothing was changed; check the log file in Doctor below.",\n' +
+    '    "pin-invalid": "Exactly 4 digits, please.",\n' +
+    '    "pin-exists": "A PIN is already set. Use Reset PIN in Manage only if you meant to replace it.",\n' +
+    '    "throttled": "Too many tries. Wait a moment, then try again.",\n' +
+    '    "owner-only": "This page needs the panel link printed when OpenCode started. Reopen that exact link (your sign-in may have cleared)."\n' +
+    '  };\n' +
     '  const post = (path, body) => fetch(path, { method: "POST",\n' +
     '    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) })\n' +
     '    .then(async (r) => {\n' +
     '      if (!r.ok) {\n' +
-    '        let msg = "The PC could not complete that action.";\n' +
+    '        let msg = "The PC could not complete that action. See Doctor below.";\n' +
     '        try {\n' +
     '          const j = await r.json();\n' +
-    '          if (j.error === "save-failed") {\n' +
-    '            msg = "The PC could not write its state file. Nothing was changed; check agent.log.";\n' +
-    '          } else if (j.error) msg = j.error;\n' +
+    '          if (j.error && ERRORS[j.error]) msg = ERRORS[j.error];\n' +
+    '          if (j.retryAfter) msg += " Try again in " + j.retryAfter + "s.";\n' +
     '        } catch {}\n' +
     '        alert(msg);\n' +
     '        return;\n' +
     '      }\n' +
     '      location.reload();\n' +
     '    })\n' +
-    '    .catch(() => alert("The PC did not answer."));\n' +
+    '    .catch(() => alert("The PC did not answer. Is OpenCode still running?"));\n' +
     '  document.querySelectorAll("[data-revoke-key]").forEach((b) =>\n' +
-    '    b.onclick = () => post("/revoke", { key: b.dataset.revokeKey }));\n' +
+    '    b.onclick = () => { if (confirm("Revoke " + (b.dataset.name || "this phone") + "? It must pair again.")) post("/revoke", { key: b.dataset.revokeKey }); });\n' +
     '  document.querySelectorAll("[data-reset-pin]").forEach((b) =>\n' +
     '    b.onclick = () => { if (confirm("Forget the PIN and every device key?")) post("/reset", {}); });\n' +
     '  document.querySelectorAll("[data-set-pin]").forEach((b) =>\n' +
@@ -933,8 +986,8 @@ async function loopPage() {
     '      if (confirm("Set this PIN? The phone enters it once.")) post("/setup", { pin });\n' +
     '    });\n' +
     '  document.querySelectorAll("[data-revoke-all]").forEach((b) =>\n' +
-    '    b.onclick = () => { if (confirm("Forget every device?")) post("/revoke", {}); });\n' +
-    '</script>';
+    '    b.onclick = () => { if (confirm("Forget every device? Every phone must pair again.")) post("/revoke", {}); });\n' +
+    '</script></body></html>';
 }
 
 function stripBeaconParams(path) {
@@ -1324,10 +1377,10 @@ async function handleAgent(req, res, opts) {
 async function handleLoopback(req, res) {
   try {
     const url = new URL(req.url || "/", "http://127.0.0.1");
-    if (!isLocal(req)) { if (req.resume) req.resume(); res.writeHead(403); res.end(); return; }
+    if (!isLocal(req)) { if (req.resume) req.resume(); res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" }); res.end("The panel is only available on this PC.\n"); return; }
     if (url.pathname === "/" && req.method === "GET" && url.searchParams.has("owner")) {
       const token = url.searchParams.get("owner") || "";
-      if (!hexEq(token, state.owner)) { res.writeHead(403); res.end(); return; }
+      if (!hexEq(token, state.owner)) { res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" }); res.end("That panel link is not valid. Open the http://127.0.0.1:" + LOOPBACK_PORT + "/?owner=... link printed when OpenCode started.\n"); return; }
       const headers = {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store",
@@ -1341,6 +1394,16 @@ async function handleLoopback(req, res) {
     }
     if (!ownerToken(req)) {
       if (req.resume) req.resume();
+      if (url.pathname === "/" && req.method === "GET") {
+        res.writeHead(403, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+        res.end("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">" +
+          "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>oc-phone-link panel</title></head><body>" +
+          "<h1>oc-phone-link panel</h1><p>Open the panel link printed when OpenCode started \u2014 it looks like " +
+          "<span class=\"mono\">http://127.0.0.1:" + LOOPBACK_PORT + "/?owner=\u2026</span>. " +
+          "If your browser cleared cookies, open that exact link again.</p>" +
+          "<p>Log file: <span class=\"mono\">" + esc(LOG) + "</span></p></body></html>");
+        return;
+      }
       res.writeHead(403, { "Content-Type": "application/json" });
       res.end('{"ok":false,"error":"owner-only"}');
       return;
@@ -1418,8 +1481,8 @@ async function handleLoopback(req, res) {
       res.end(await loopPage());
       return;
     }
-    res.writeHead(404);
-    res.end("nope");
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Nothing here. The panel is at http://127.0.0.1:" + LOOPBACK_PORT + "/ (open the panel link printed when OpenCode started).\n");
   } catch (e) {
     log("loopback error", e.message);
     try { if (!res.headersSent) { res.writeHead(500); res.end(); } else res.end(); } catch {}
