@@ -92,6 +92,15 @@ class PairingSourceTest {
         )
     }
 
+    @Test fun webHomeLoadLifecycleHardening() {
+        val ui = appUi()
+        assertTrue("load errors must stick until a new load starts", ui.contains("onPageStarted"))
+        assertTrue("system-bar insets missing", ui.contains("windowInsetsPadding"))
+        assertTrue("mic/cam permission bridge missing", ui.contains("onPermissionRequest"))
+        assertTrue("shared fingerprint helper missing", ui.contains("Fingerprint.sha256Hex"))
+        assertTrue("WebView destroy on dispose missing", ui.contains("DisposableEffect"))
+    }
+
     @Test fun detectionGatesOnUpstreamOpenBeforeFound() {
         val ui = appUi()
         val fnAt = ui.indexOf("suspend fun tryPairingUrl")

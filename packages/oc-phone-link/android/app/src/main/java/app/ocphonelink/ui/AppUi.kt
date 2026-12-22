@@ -1,9 +1,13 @@
 package app.ocphonelink.ui
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.content.pm.PackageManager
 import android.net.http.SslError
 import android.net.wifi.WifiManager
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -11,11 +15,16 @@ import android.webkit.WebViewClient
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +67,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import app.ocphonelink.data.BeaconClient
 import app.ocphonelink.data.BeaconError
 import app.ocphonelink.data.Fingerprint
@@ -77,7 +88,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.net.InetAddress
-import java.security.MessageDigest
+import java.net.URI
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
@@ -606,6 +617,19 @@ private fun WebViewHome(store: PairingStore, onPairingGone: () -> Unit) {
     val pinned = remember { store.pinnedFingerprint.orEmpty() }
     var loadFailed by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var pendingMicRequest by remember { mutableStateOf<PermissionRequest?>(null) }
+    val micLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val req = pendingMicRequest
+        pendingMicRequest = null
+        if (req != null) {
+            if (grants.values.isNotEmpty() && grants.values.all { it }) req.grant(req.resources) else req.deny()
+        }
+    }
+    DisposableEffect(webViewRef) {
+        onDispose { webViewRef?.destroy() }
+    }
     if (proxyBase.isEmpty()) {
         Column(Modifier.fillMaxSize().padding(20.dp)) {
             BrandHeader("OpenCode on your PC, from your phone.")
@@ -616,7 +640,7 @@ private fun WebViewHome(store: PairingStore, onPairingGone: () -> Unit) {
         }
         return
     }
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)) {
         AndroidView(
             factory = { ctx ->
                 val cookies = CookieManager.getInstance()
@@ -627,6 +651,31 @@ private fun WebViewHome(store: PairingStore, onPairingGone: () -> Unit) {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     webViewRef = this
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onPermissionRequest(request: PermissionRequest) {
+                            val proxyHost = runCatching { URI(proxyBase).host }.getOrNull()
+                            if (proxyHost.isNullOrEmpty() || request.origin?.host != proxyHost) {
+                                request.deny()
+                                return
+                            }
+                            val wanted = mutableListOf<String>()
+                            if (PermissionRequest.RESOURCE_AUDIO_CAPTURE in request.resources) {
+                                wanted += Manifest.permission.RECORD_AUDIO
+                            }
+                            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE in request.resources) {
+                                wanted += Manifest.permission.CAMERA
+                            }
+                            val missing = wanted.filter {
+                                ContextCompat.checkSelfPermission(ctx, it) != PackageManager.PERMISSION_GRANTED
+                            }
+                            if (missing.isEmpty()) {
+                                request.grant(request.resources)
+                            } else {
+                                pendingMicRequest = request
+                                micLauncher.launch(missing.toTypedArray())
+                            }
+                        }
+                    }
                     webViewClient = object : WebViewClient() {
                         override fun onReceivedSslError(
                             view: WebView,
@@ -634,8 +683,7 @@ private fun WebViewHome(store: PairingStore, onPairingGone: () -> Unit) {
                             error: SslError,
                         ) {
                             val fp = error.certificate?.x509Certificate?.encoded?.let { der ->
-                                MessageDigest.getInstance("SHA-256").digest(der)
-                                    .joinToString("") { "%02x".format(it) }
+                                Fingerprint.sha256Hex(der)
                             }.orEmpty()
                             if (pinned.isNotEmpty() && fp.equals(pinned, ignoreCase = true)) {
                                 handler.proceed()
@@ -645,7 +693,7 @@ private fun WebViewHome(store: PairingStore, onPairingGone: () -> Unit) {
                             }
                         }
 
-                        override fun onPageFinished(view: WebView, url: String?) {
+                        override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                             loadFailed = false
                         }
 
