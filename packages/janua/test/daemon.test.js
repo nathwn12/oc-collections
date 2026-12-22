@@ -177,8 +177,6 @@ test('a stale socket is detected and cleaned', async (t) => {
   const { endpoint } = testEndpoint(t);
 
   if (process.platform === 'win32') {
-    // A named pipe has no file to go stale: occupy the name, free it, and
-    // prove the daemon binds the same name cleanly afterwards.
     const dummy = createServer(() => {});
     await new Promise((resolve, reject) => {
       dummy.once('error', reject);

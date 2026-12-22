@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Pruned prose comments (6 in `lib/gateway.js`, plus test and fixture comments; shebangs kept) with no code change. `@modelcontextprotocol/server` and `@modelcontextprotocol/client` move `^2.5.0` -> `^2.6.0`; `zod` stays `^4.6.7` (already latest) and `@lydell/node-pty` stays `^1.1.0` (stable max; the `1.2.0-beta.19` beta tag is held). Keywords refreshed (`model-context-protocol` and `cli` added). No PTY, gateway or daemon behaviour changed.
+
 - Gateway slice: `mcp_start` mounts any stdio MCP server at runtime (command, args and env, no config edit) under a name and namespaces its tools as `<server>/<tool>`, so same-named tools on different servers never overwrite each other; `mcp_list` shows mounted servers and their tools, `mcp_call` forwards calls with schema and result passthrough, and `mcp_stop` terminates the child and removes the mount. Mount names are unique among live servers (`name_taken`), unknown mounts and tools are `mcp_server_not_found` and `mcp_tool_not_found`, a crashed child is `mcp_server_exited`, and protocol failures are `mcp_call_failed` or `mcp_start_failed`.
 
 - Daemon slice: `janua serve` owns sessions on a local socket (a Windows named pipe, a Unix domain socket elsewhere) and `janua list`, `janua attach <name>` and `janua stop` are clients of it, so a session survives a client restart and several clients can read one session. A stale socket is cleaned on start, a second daemon on a live endpoint is refused (`daemon_already_running`), a missing daemon is `daemon_not_running`, and a protocol-version mismatch is `version_skew`.

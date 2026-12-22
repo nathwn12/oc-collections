@@ -1,7 +1,3 @@
-// Fake stdio MCP server for the gateway tests. Speaks newline-delimited
-// JSON-RPC 2.0 with no dependencies, so the tests prove the gateway speaks
-// the wire protocol instead of a shared SDK. Identity comes from
-// FAKE_MCP_NAME, then argv[2], then "fake".
 const identity = process.env.FAKE_MCP_NAME || process.argv[2] || 'fake';
 
 const TOOLS = [

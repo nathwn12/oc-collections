@@ -40,17 +40,19 @@
     "ai-coding-agent",
     "mcp",
     "mcp-server",
+    "model-context-protocol",
     "pty",
     "terminal",
-    "interactive-terminal"
+    "interactive-terminal",
+    "cli"
   ],
   "dependencies": {
     "@lydell/node-pty": "^1.1.0",
-    "@modelcontextprotocol/server": "^2.5.0",
+    "@modelcontextprotocol/server": "^2.6.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "^2.5.0"
+    "@modelcontextprotocol/client": "^2.6.0"
   },
   "publishConfig": {
     "access": "public"

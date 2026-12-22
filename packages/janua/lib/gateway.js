@@ -13,9 +13,6 @@ import { mergeEnv, resolveName, resolveSpawn } from './sessions.js';
 const require = createRequire(import.meta.url);
 const { version: PACKAGE_VERSION } = require('../package.json');
 
-// Gateway children are stdio JSON-RPC processes, not PTY sessions, so the
-// daemon's session seam does not own them. This module owns their lifecycle
-// and stops every mounted child when the MCP server exits (killAll).
 
 export const GATEWAY_PROTOCOL_VERSION = '2025-06-18';
 export const DEFAULT_START_TIMEOUT_MS = 15000;
@@ -91,9 +88,6 @@ function wait(ms) {
   });
 }
 
-// One mounted child: a newline-delimited JSON-RPC client over the child's
-// stdio pipes. Responses are matched by id; notifications are ignored and
-// server-initiated requests get a minimal answer (ping) or a refusal.
 class McpChildClient {
   #child;
   #name;
