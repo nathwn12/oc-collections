@@ -1,6 +1,7 @@
 <p align="center"><img src="assets/icon.svg" width="120" alt="oc-harness-setup icon" /></p>
 <h1 align="center">oc-harness-setup</h1>
 <p align="center"><strong>A consent-first OpenCode starter for Windows with skills and a doctor gate in one command.</strong></p>
+
 <p align="center">
   <a href="https://www.npmjs.com/package/oc-harness-setup"><img src="https://img.shields.io/npm/v/oc-harness-setup" alt="npm version" /></a>
   <img src="https://img.shields.io/badge/platform-windows-2b3137" alt="Windows" />
@@ -9,15 +10,17 @@
 
 ## Install
 
+Install the starter with the official command, then restart OpenCode:
+
 ```bash
 npx --yes oc-harness-setup setup
 ```
 
-Setup checks your host, finds your config dir, collects the files and prints a plan before it writes anything. It waits for your `y` at the plan, then backs up the whole config tree to a sibling folder, merges your config, runs the doctor and prints a summary. `--dry-run` changes nothing at all.
+Setup checks your host, finds your config dir, collects the files and prints a plan before it writes anything. It waits for your `y` at the plan, then backs up the whole config tree to a sibling folder, merges your config, runs the doctor and prints a summary. `--dry-run` changes nothing at all. Restart OpenCode afterwards to pick up the starter.
 
 ## Use it
 
-Run `setup` to install the starter, then answer `y` at the plan. The pack puts ten agents on one routing table, seven skills behind seven commands, five playbooks behind `/playbook`, and twelve on-demand references loaded one at a time from an index. Every agent gets a trigger, an owned path set and a check, so a verdict never comes from the author. Each run ends on the doctor gate: a 19-law check names the failing law and its fix. Each written path is journaled with a SHA-256 hash. `setup --uninstall` previews first, then restores journaled originals, removes journaled files, and keeps unjournaled files.
+Run `setup` to install the starter, then answer `y` at the plan. The pack puts ten agents on one routing table, seven skills behind seven commands, five playbooks behind `/playbook`, and twelve on-demand references loaded one at a time from an index. Every agent gets a trigger, an owned path set and a check, so a verdict never comes from the author. Each run ends on the doctor gate: a 19-law check names the failing law and its fix. Each written path is journaled with a SHA-256 hash. `setup --uninstall` previews first, then restores journaled originals, removes journaled files, and keeps unjournaled files. A 2.0/2.1 host warns before installing; a 1.x host is refused before anything is written.
 
 - `/playbook` matches a task to one of five procedures and copies its steps into the todo before work starts.
 - `evolve` turns a repeated workflow into a skill, command, agent or playbook.
@@ -48,8 +51,8 @@ The [guide](https://github.com/nathwn12/oc-collections/blob/main/packages/oc-har
 
 ## Requirements
 
-- Node 22 or newer.
-- OpenCode 2.2.0 or newer. A 2.0/2.1 host warns before installing; a 1.x host is refused before anything is written.
+- Node `^22.23.4 || ^24.22.1 || >=26.12.1` (the manifest `engines` range).
+- OpenCode 2.2.0 or newer.
 - Windows (10/11 recommended).
 
 ## Status

@@ -1,17 +1,6 @@
 {
-  // oc-harness-setup base config: a general OpenCode starter. The
-  // orchestrator dispatches, workers own artifacts, state/ is the ledger,
-  // and the doctor grades 18 derived laws. Stable runtime policy lives here;
-  // behavior lives beside it in agents/, commands/, skills/, and reference/
-  // for smaller, hot-reloadable artifacts. Skill loading is fail-closed to
-  // the 7 local IDs.
-  //
-  // This is the oc-harness-setup base config; the installer preserves your
-  // model/providers/mcp/plugins.
   "$schema": "https://opencode.ai/config.json",
   "default_agent": "orchestrator",
-  // Formatting OFF (measured 2026-10-14): an object value ENABLES every built-in
-  // (off by default); a formatter silently rewrites bytes after write/edit/patch, so `cargo fmt` / `ruff format` stay manual.
   "formatter": false,
   "compaction": {
     "auto": true,
@@ -83,15 +72,11 @@
       "resource": "~/.config/opencode/*",
       "effect": "allow"
     },
-    // Policy edits require approval; scoped writer agents may override this
-    // only for their owned artifacts in their own frontmatter.
     {
       "action": "edit",
       "resource": "*.config/opencode/*",
       "effect": "ask"
     },
-    // Shell runs unattended by default. Destructive and irreversible commands
-    // ask while you are present; the hard denies further down survive --auto.
     {
       "action": "shell",
       "resource": "*",
@@ -207,8 +192,6 @@
       "resource": "*EncodedCommand*",
       "effect": "ask"
     },
-    // Guardrail: shell file-writing is the documented bypass of the edit model
-    // (it corrupted an artifact once). Make it visible instead of silent.
     {
       "action": "shell",
       "resource": "*Set-Content*",
@@ -234,8 +217,6 @@
       "resource": "*ocdbc*vacuum*",
       "effect": "ask"
     },
-    // Hard stops. `ask` is auto-approved under --auto, so `deny` is the only
-    // gate that holds while you are away. Keep this set minimal and last.
     {
       "action": "shell",
       "resource": "*Format-Volume*",
@@ -246,8 +227,6 @@
       "resource": "*Clear-Disk*",
       "effect": "deny"
     },
-    // Credential-bearing paths: never read, edit, list, or shell. cli.json is a
-    // legitimate config file, so it asks rather than denying.
     {
       "action": "external_directory",
       "resource": "*secrets*",
@@ -328,7 +307,6 @@
       "resource": "*cli.json*",
       "effect": "ask"
     },
-    // No external or compatibility-sourced skill may load in OpenCode.
     {
       "action": "skill",
       "resource": "*",
@@ -370,10 +348,6 @@
       "effect": "allow"
     }
   ],
-  // Hard tool.use denies in the current V2 shape (action "tool.use",
-  // resource "<tool>:<glob>"). The installer owns this block outright
-  // (INSTALL_OWNED) so it always wins the merge — an adopter config can
-  // never soften it.
   "policies": [
     {
       "action": "tool.use",

@@ -142,8 +142,6 @@ test('secret-guard self-test passes only on the actual guard refusal', { skip: W
     `the intact guard passes the self-test:\n${intact.out}`
   );
 
-  // Guard bypassed: the probe path does not exist, so falling through to the
-  // read throws an ordinary ENOENT. That must never count as a guard refusal.
   const bypassed = runVariant('bypassed', replaceGuardThrow('/* guard bypassed by regression test */'));
   assert.equal(bypassed.status, 1, `a bypassed guard must fail the run even when every law passes:\n${bypassed.out}`);
   assert.ok(
@@ -152,7 +150,6 @@ test('secret-guard self-test passes only on the actual guard refusal', { skip: W
   );
   assert.ok(!bypassed.out.includes('(self-test passed)'), `a bypassed guard must not report a pass:\n${bypassed.out}`);
 
-  // Any other ordinary error from the probe must fail the same way.
   const generic = runVariant('generic', replaceGuardThrow("throw new Error('ordinary read failure');"));
   assert.equal(generic.status, 1, `a generic probe error must fail the run:\n${generic.out}`);
   assert.ok(

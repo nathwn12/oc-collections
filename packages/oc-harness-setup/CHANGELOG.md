@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Pruned prose comments (26 in `opencode.jsonc`, 3 in `scripts/harness-doctor.mjs` and 3 in `test/doctor-v2.test.js`); shipped config values unchanged. No dependencies to move (zero-dependency by design). Keywords corrected: false `typescript` and vague `tooling` dropped, `cli` and `ai-coding-agent` added. No setup, journal or doctor behaviour changed.
+
 ## [1.1.7] - 2026-12-17
 
 ### Fixed
