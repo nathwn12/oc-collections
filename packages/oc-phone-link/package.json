@@ -19,6 +19,9 @@
     "node": "^22.23.4 || ^24.22.1 || >=26.12.1"
   },
   "type": "module",
+  "bin": {
+    "oc-phone-link": "./cli.mjs"
+  },
   "main": "./index.js",
   "exports": {
     ".": "./index.js"
@@ -33,6 +36,7 @@
   "files": [
     "index.js",
     "beacon.mjs",
+    "cli.mjs",
     "phone-link.example.jsonc",
     "whitelist.json",
     "README.md",
@@ -42,7 +46,7 @@
     "assets"
   ],
   "scripts": {
-    "check": "node --check index.js && node --check beacon.mjs && node --test beacon.test.mjs",
+    "check": "node --check index.js && node --check beacon.mjs && node --check cli.mjs && node --test beacon.test.mjs cli.test.mjs",
     "test": "node --test beacon.test.mjs",
     "prepublishOnly": "node ../../scripts/check-version-cell.mjs . && bun run check"
   },

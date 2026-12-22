@@ -8,6 +8,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSy
 import { join } from "node:path";
 import { pbkdf2 as cryptoPbkdf2, randomBytes, createHash, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { Readable } from "node:stream";
 
 const VERSION = (() => {
   try {
@@ -847,16 +848,46 @@ function readBody(req) {
   return new Promise((resolve) => {
     let raw = "";
     let done = false;
-    const finish = (value) => { if (done) return; done = true; resolve(value); };
-    req.on("data", (c) => {
+    const parse = () => { try { return JSON.parse(raw || "{}"); } catch { return {}; } };
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    // Hard settle: some runtimes never emit end/close for a request whose
+    // body they buffered before the handler ran (the live Bun POST /auth
+    // hang: curl and phone both timed out, no auth line ever logged).
+    // Resolve with whatever arrived instead of hanging the handler forever.
+    const timer = setTimeout(() => {
+      try { req.destroy?.(); } catch {}
+      finish(parse());
+    }, AUTH_BODY_TIMEOUT_MS);
+    timer.unref?.();
+    const onData = (c) => {
       raw += c;
-      if (raw.length > BODY_CAP) { finish({}); req.destroy(); }
-    });
-    req.on("end", () => {
-      try { finish(JSON.parse(raw || "{}")); }
-      catch { finish({}); }
-    });
-    req.on("close", () => finish({}));
+      if (raw.length > BODY_CAP) { try { req.destroy?.(); } catch {} finish({}); }
+    };
+    // Real Node/Bun requests are Readable streams: async iteration drains
+    // buffered bodies even when end already fired. Test mocks are bare
+    // EventEmitters (no async iterator) and keep the listener path.
+    if (req instanceof Readable && typeof req[Symbol.asyncIterator] === "function") {
+      (async () => {
+        try {
+          for await (const c of req) {
+            onData(c);
+            if (done) return;
+          }
+          finish(parse());
+        } catch { finish(parse()); }
+      })();
+      return;
+    }
+    if (req.readableEnded || req.complete) { finish(parse()); return; }
+    req.on("data", onData);
+    req.on("end", () => finish(parse()));
+    req.on("close", () => finish(parse()));
+    req.on("error", () => finish(parse()));
   });
 }
 
@@ -1304,9 +1335,11 @@ async function handleAgent(req, res, opts) {
         req.destroy();
       }, AUTH_BODY_TIMEOUT_MS);
       if (timer.unref) timer.unref();
-      req.once("close", release);
+      // No req close listener here: Bun emits request close as soon as the
+      // body stream ends, which used to mark the handler released and make
+      // it return silently with no response (live POST /auth hang). Every
+      // path below releases explicitly; readBody settles on its own timer.
       const b = await readBody(req);
-      if (released) return;
       const pin = String(b.pin || "");
       if (!pinPattern.test(pin)) {
         release();

@@ -476,6 +476,31 @@ describe("seam unit tests", { concurrency: false }, () => {
     assert.equal(after.statusCode, 200, "the original key still works after a new PIN was set");
   });
 
+  test("POST /auth responds even when request close beats the handler (Bun)", async () => {
+    // Bun emits request close as soon as the body stream ends, before the
+    // handler continuation runs. The handler must still answer: wrong PIN
+    // gets 401, correct PIN gets 200 + key, never a silent hang.
+    async function authCloseEarly(pin) {
+      const q = mockReq({ url: "/auth", method: "POST", ip: "192.168.1.60" });
+      const s = mockRes();
+      const pending = __test.handleAgent(q, s);
+      q.emit("data", JSON.stringify({ pin }));
+      q.emit("close");
+      q.emit("end");
+      const settled = await Promise.race([
+        Promise.resolve(pending).then(() => "done"),
+        new Promise((r) => setTimeout(() => r("timeout"), 3000)),
+      ]);
+      assert.equal(settled, "done", "handler must settle, not hang silently");
+      return s;
+    }
+    const wrong = await authCloseEarly("0000");
+    assert.equal(wrong.statusCode, 401, String(wrong.body));
+    const right = await authCloseEarly(PIN);
+    assert.equal(right.statusCode, 200, String(right.body));
+    assert.match(JSON.parse(right.body).key, /^[0-9a-f]{48}$/);
+  });
+
   test("a mismatched state version still clears everything fail-closed", async () => {
     const salt = "aa".repeat(16);
     const future = {

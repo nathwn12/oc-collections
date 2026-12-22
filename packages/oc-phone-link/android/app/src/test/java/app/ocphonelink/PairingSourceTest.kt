@@ -60,6 +60,14 @@ class PairingSourceTest {
         assertEquals("", Health.upstreamState("not json"))
     }
 
+    @Test fun sweepReturnsFirstHitByCompletionWithinDeadline() {
+        val ui = appUi()
+        assertTrue(
+            "sweep must take results by completion, not in submit order",
+            ui.contains("ExecutorCompletionService") && ui.contains(".poll("),
+        )
+    }
+
     @Test fun detectionGatesOnUpstreamOpenBeforeFound() {
         val ui = appUi()
         val fnAt = ui.indexOf("suspend fun tryPairingUrl")

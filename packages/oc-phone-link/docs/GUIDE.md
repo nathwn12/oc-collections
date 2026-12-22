@@ -67,6 +67,17 @@ The test file covers PIN derivation, key revoke and rotation, discovery and the 
   Each listener accepts at most 512 connections (the all-interfaces bind is by design for LAN phones), upstream port and password lookup runs as an async single-flight resolution with 30s negative caching so unauthenticated pairing hits cannot freeze the beacon, and the Android app source lives in this repo at `packages/oc-phone-link/android` with its own app versioning independent of this npm beacon.
 - **Local only**: no telemetry, no cloud relay, no analytics.
 
+## PIN persistence and reset (manual only)
+
+The PIN is set once and saved hashed in the beacon state file. It survives beacon restarts, OpenCode restarts and plugin updates at the same state version; nothing clears it automatically. On the phone, the device key saved at pairing likewise survives app updates installed in place (same package, same signing cert). A clean install of the app (uninstall, then install the same APK again) starts unpaired by design — enter the same PIN once and it pairs again, minting a fresh device key.
+
+Reset is manual only, by the PC owner or an agent acting for them, in either of two ways:
+
+- The panel's Reset button (owner token required), or
+- The command `oc-phone-link reset` on the PC (from the installed plugin's `bin`; `oc-phone-link status` shows whether a PIN is saved and how many devices are paired). Until a publish carrying the command rolls out, an agent can run the same reset directly against the local state.
+
+Reset backs up `state.json` to `state.json.bak-<timestamp>` first, clears the PIN and every device key, and keeps the owner token, so the panel link stays valid. Phones must then pair once more with the new PIN. There is no automatic or remote reset.
+
 ## Configuration
 
 The beacon reads the environment variables below, plus `LOCALAPPDATA` (or the process working directory when that is unset) as the parent of its default data directory; it reads nothing else from the environment and no config file. A copyable example with safe defaults is `phone-link.example.jsonc` in this package (also in the npm tarball): merge its `env` block into your OpenCode config, or set the same variables where OpenCode is launched. With nothing set, pairing works on the defaults. The panel's Doctor section always shows the effective ports, bind host, UDP and transport state, data folder and log path (never a password, key or owner token), so you can confirm what actually took effect.

@@ -63,6 +63,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.net.InetAddress
 import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -390,22 +391,29 @@ private fun localSubnetPrefix(context: android.content.Context): String? {
 private fun sweepSubnet(prefix: String, httpsPort: Int): String? {
     val pool = Executors.newFixedThreadPool(32)
     try {
-        val tasks = (1..254).map { i ->
-            Callable {
+        // Take results by completion, not submit order: the PC can be any
+        // host number, and waiting in order on dead hosts ahead of it made
+        // discovery sit silent for up to a minute. Hard 10s ceiling total.
+        val completion = ExecutorCompletionService<String>(pool)
+        val futures = (1..254).map { i ->
+            completion.submit(Callable {
                 val host = "$prefix.$i"
                 val client = BeaconClient(null, { null }, {})
-                runCatching {
-                    client.fetchPairingInfo("https://$host:$httpsPort/info?pair=1")
-                    "https://$host:$httpsPort/info?pair=1"
-                }.getOrNull()
-            }
+                client.fetchPairingInfo("https://$host:$httpsPort/info?pair=1")
+                "https://$host:$httpsPort/info?pair=1"
+            })
         }
-        val futures = tasks.map { pool.submit(it) }
-        for (f in futures) {
-            val r = runCatching { f.get(6, TimeUnit.SECONDS) }.getOrNull()
-            if (r != null) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        var remaining = futures.size
+        while (remaining > 0) {
+            val left = deadline - System.nanoTime()
+            if (left <= 0) break
+            val done = completion.poll(left, TimeUnit.NANOSECONDS) ?: break
+            remaining--
+            val url = runCatching { done.get() }.getOrNull()
+            if (url != null) {
                 futures.forEach { it.cancel(true) }
-                return r
+                return url
             }
         }
         return null
