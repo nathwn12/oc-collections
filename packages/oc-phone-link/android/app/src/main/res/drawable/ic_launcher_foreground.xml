@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Launcher glyph traced from packages/oc-phone-link/assets/icon.svg
+  (#EEF3F6 panels, #4DD4E8 accent, #0B0F14 connector), scaled to 66%
+  around the centre so it stays inside the adaptive-icon safe zone.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <group
+        android:pivotX="256"
+        android:pivotY="256"
+        android:scaleX="0.66"
+        android:scaleY="0.66">
+        <path
+            android:fillColor="#EEF3F6"
+            android:pathData="M92,128 H268 A28,28 0 0 1 296,156 V276 A28,28 0 0 1 268,304 H92 A28,28 0 0 1 64,276 V156 A28,28 0 0 1 92,128 Z" />
+        <path
+            android:fillColor="#EEF3F6"
+            android:pathData="M96,328 H264 A8,8 0 0 1 272,336 A8,8 0 0 1 264,344 H96 A8,8 0 0 1 88,336 A8,8 0 0 1 96,328 Z" />
+        <path
+            android:fillColor="#4DD4E8"
+            android:pathData="M324,160 H396 A28,28 0 0 1 424,188 V372 A28,28 0 0 1 396,400 H324 A28,28 0 0 1 296,372 V188 A28,28 0 0 1 324,160 Z" />
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M296,256 H350"
+            android:strokeColor="#0B0F14"
+            android:strokeWidth="16"
+            android:strokeLineCap="round" />
+        <path
+            android:fillColor="#4DD4E8"
+            android:pathData="M152,216 A28,28 0 1 1 208,216 A28,28 0 1 1 152,216 Z" />
+    </group>
+</vector>

@@ -45,3 +45,10 @@ signing. Unit tests do not need signing material.
 - `app/src/main/java/app/ocphonelink/data/PairingStore.kt` — Android-Keystore-encrypted pairing storage.
 - `app/src/main/java/app/ocphonelink/ui/AppUi.kt` — single-activity Compose flow: Discover → Verify
   (short-code compare) → PIN entry (lockout countdown) → Paired.
+- `app/src/main/res/drawable/ic_launcher_background.xml` /
+  `ic_launcher_foreground.xml` + `res/mipmap-anydpi-v26/` — adaptive launcher
+  icon traced from `../../assets/icon.svg`; `res/values/themes.xml` is the
+  matching dark window theme (`#0B0F14`). `BrandingTest` guards the icon,
+  label, theme and Compose brand scheme so a bare rebuild cannot regress.
+  The app is a thin client: OpenCode runs on the PC and the phone renders
+  the beacon-proxied session API locally (see `data/Sessions.kt`).

@@ -1,6 +1,7 @@
 package app.ocphonelink.ui
 
 import android.net.wifi.WifiManager
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,14 +14,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,6 +34,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -55,6 +66,87 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
+// Brand palette from assets/icon.svg. Contrast on the dark ground:
+// #EEF3F6 17.2:1, #4DD4E8 10.9:1, #9FB3C8 8.9:1 (all AA on #0B0F14).
+// Never put #4DD4E8 text on a light surface: it is 1.6:1 there.
+private val BrandBackground = Color(0xFF0B0F14)
+private val BrandSurface = Color(0xFF141B22)
+private val BrandSurfaceVariant = Color(0xFF1C242E)
+private val BrandCyan = Color(0xFF4DD4E8)
+private val BrandOnDark = Color(0xFFEEF3F6)
+private val BrandMuted = Color(0xFF9FB3C8)
+
+private val BrandDarkScheme = darkColorScheme(
+    primary = BrandCyan,
+    onPrimary = BrandBackground,
+    secondary = BrandOnDark,
+    onSecondary = BrandBackground,
+    tertiary = BrandCyan,
+    onTertiary = BrandBackground,
+    background = BrandBackground,
+    onBackground = BrandOnDark,
+    surface = BrandSurface,
+    onSurface = BrandOnDark,
+    surfaceVariant = BrandSurfaceVariant,
+    onSurfaceVariant = BrandMuted,
+    outline = BrandMuted,
+    error = Color(0xFFFF8A80),
+    onError = BrandBackground,
+)
+
+@Composable
+private fun BrandMark() {
+    Canvas(Modifier.size(56.dp)) {
+        val k = size.minDimension / 512f * 0.82f
+        val ox = (size.width - 512f * k) / 2f
+        val oy = (size.height - 512f * k) / 2f
+        fun px(v: Float) = ox + v * k
+        fun py(v: Float) = oy + v * k
+        drawRoundRect(
+            color = BrandSurfaceVariant,
+            cornerRadius = CornerRadius(size.minDimension * 0.22f),
+        )
+        drawRoundRect(
+            color = BrandOnDark,
+            topLeft = Offset(px(64f), py(128f)),
+            size = Size(232f * k, 176f * k),
+            cornerRadius = CornerRadius(28f * k),
+        )
+        drawRoundRect(
+            color = BrandOnDark,
+            topLeft = Offset(px(88f), py(328f)),
+            size = Size(184f * k, 16f * k),
+            cornerRadius = CornerRadius(8f * k),
+        )
+        drawRoundRect(
+            color = BrandCyan,
+            topLeft = Offset(px(296f), py(160f)),
+            size = Size(128f * k, 240f * k),
+            cornerRadius = CornerRadius(28f * k),
+        )
+        drawLine(
+            color = BrandBackground,
+            start = Offset(px(296f), py(256f)),
+            end = Offset(px(350f), py(256f)),
+            strokeWidth = 16f * k,
+            cap = StrokeCap.Round,
+        )
+        drawCircle(color = BrandCyan, radius = 28f * k, center = Offset(px(180f), py(216f)))
+    }
+}
+
+@Composable
+private fun BrandHeader(subtitle: String) {
+    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        BrandMark()
+        Spacer(Modifier.padding(horizontal = 6.dp))
+        Column {
+            Text("OpenCode Link", style = MaterialTheme.typography.headlineSmall, color = BrandOnDark)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = BrandMuted)
+        }
+    }
+}
+
 sealed interface Stage {
     data object Discover : Stage
     data class Verify(val pairing: PairingInfo, val peerHost: String?) : Stage
@@ -65,7 +157,8 @@ sealed interface Stage {
 @Composable
 fun OcPhoneLinkApp(store: PairingStore) {
     var stage by remember { mutableStateOf<Stage>(if (store.isPaired) Stage.Paired else Stage.Discover) }
-    MaterialTheme {
+    MaterialTheme(colorScheme = BrandDarkScheme) {
+        Surface(color = BrandBackground, modifier = Modifier.fillMaxSize()) {
         if (stage == Stage.Paired) {
             // Sessions home owns its own scroll/prompt layout; it must not
             // nest a LazyColumn inside the pairing flow's verticalScroll.
@@ -80,8 +173,7 @@ fun OcPhoneLinkApp(store: PairingStore) {
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)
             ) {
-                Text("OpenCode Link", style = MaterialTheme.typography.headlineMedium)
-                Text("Pair this phone with the OpenCode beacon on your PC.")
+                BrandHeader("Pair this phone with the OpenCode beacon on your PC.")
                 Spacer(Modifier.height(16.dp))
                 when (val s = stage) {
                     Stage.Discover -> DiscoverScreen(
@@ -103,6 +195,7 @@ fun OcPhoneLinkApp(store: PairingStore) {
                     Stage.Paired -> Unit // handled above
                 }
             }
+        }
         }
     }
 }
@@ -205,8 +298,18 @@ private fun DiscoverScreen(store: PairingStore, onFound: (PairingInfo, String?) 
 
     LaunchedEffect(Unit) { if (!busy) runDiscovery() }
 
-    Text("Looking for your PC…", style = MaterialTheme.typography.titleMedium)
-    stepLines.forEach { Text(it, Modifier.padding(top = 4.dp)) }
+    Text("Looking for your PC…", style = MaterialTheme.typography.titleMedium, color = BrandOnDark)
+    if (stepLines.isNotEmpty()) {
+        Spacer(Modifier.height(8.dp))
+        Card(
+            colors = CardDefaults.cardColors(containerColor = BrandSurface),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(12.dp)) {
+                stepLines.forEach { Text(it, Modifier.padding(top = 4.dp), color = BrandOnDark) }
+            }
+        }
+    }
     if (status.isNotEmpty()) {
         Spacer(Modifier.height(12.dp))
         Text(status)
@@ -290,13 +393,15 @@ private fun sweepSubnet(prefix: String, httpsPort: Int): String? {
 @Composable
 private fun VerifyScreen(pairing: PairingInfo, onContinue: () -> Unit, onBack: () -> Unit) {
     val info = pairing.info
-    Text("Confirm this is your PC", style = MaterialTheme.typography.titleMedium)
+    Card(colors = CardDefaults.cardColors(containerColor = BrandSurface), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+    Text("Confirm this is your PC", style = MaterialTheme.typography.titleMedium, color = BrandOnDark)
     Spacer(Modifier.height(8.dp))
     Text("PC name: ${info.name}")
     Text("Beacon version: ${info.agent}")
     Spacer(Modifier.height(12.dp))
     Text("Short code on this phone:")
-    Text(Fingerprint.shortCode(info.fingerprint), style = MaterialTheme.typography.titleLarge)
+    Text(Fingerprint.shortCode(info.fingerprint), style = MaterialTheme.typography.titleLarge, color = BrandCyan)
     Spacer(Modifier.height(8.dp))
     Text(
         "Compare it with the short code in the PC panel's Pairing section. " +
@@ -307,7 +412,9 @@ private fun VerifyScreen(pairing: PairingInfo, onContinue: () -> Unit, onBack: (
     Spacer(Modifier.height(8.dp))
     OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Not my PC — search again") }
     Spacer(Modifier.height(12.dp))
-    Text("Full fingerprint: ${info.fingerprint}", style = MaterialTheme.typography.bodySmall)
+    Text("Full fingerprint: ${info.fingerprint}", style = MaterialTheme.typography.bodySmall, color = BrandMuted)
+        }
+    }
 }
 
 @Composable
@@ -334,7 +441,9 @@ private fun PinScreen(
         }
     }
 
-    Text("Enter the 4-digit code", style = MaterialTheme.typography.titleMedium)
+    Card(colors = CardDefaults.cardColors(containerColor = BrandSurface), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+    Text("Enter the 4-digit code", style = MaterialTheme.typography.titleMedium, color = BrandOnDark)
     Spacer(Modifier.height(4.dp))
     Text(
         "Needs app 2.5.0+ with a 4-digit PIN. Apps 2.2.0 and older expect 8 digits and cannot pair with this beacon.",
@@ -379,6 +488,8 @@ private fun PinScreen(
     ) { Text(if (setupMode) "Set this PIN and pair" else "Pair with this code") }
     Spacer(Modifier.height(8.dp))
     OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Back") }
+        }
+    }
 
     pending?.let { (submittedPin, submittedSetup) ->
         LaunchedEffect(submittedPin, submittedSetup) {
@@ -495,12 +606,14 @@ private fun SessionsHome(store: PairingStore, onPairingGone: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize().padding(20.dp)) {
-        Text("OpenCode Link", style = MaterialTheme.typography.headlineMedium)
+        BrandHeader("OpenCode on your PC, from your phone.")
         val open = openSession
         if (open == null) {
+            Spacer(Modifier.height(4.dp))
             Text(
                 "PC: ${store.pcName ?: "unknown"}",
                 style = MaterialTheme.typography.bodySmall,
+                color = BrandMuted,
             )
         }
         Spacer(Modifier.height(8.dp))
@@ -550,19 +663,22 @@ private fun SessionsHome(store: PairingStore, onPairingGone: () -> Unit) {
                 )
                 sessions != null -> LazyColumn(Modifier.weight(1f)) {
                     items(sessions!!, key = { it.id }) { s ->
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { openSession = s }
-                                .padding(vertical = 10.dp)
+                        Card(
+                            onClick = { openSession = s },
+                            colors = CardDefaults.cardColors(containerColor = BrandSurface),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
                         ) {
-                            Text(
-                                s.title.ifBlank { "(untitled session)" },
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                            val whenText = formatWhen(s.updated)
-                            if (whenText.isNotEmpty()) {
-                                Text(whenText, style = MaterialTheme.typography.bodySmall)
+                            Column(Modifier.padding(14.dp)) {
+                                Text(
+                                    s.title.ifBlank { "(untitled session)" },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = BrandOnDark,
+                                )
+                                val whenText = formatWhen(s.updated)
+                                if (whenText.isNotEmpty()) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(whenText, style = MaterialTheme.typography.bodySmall, color = BrandMuted)
+                                }
                             }
                         }
                     }
@@ -652,17 +768,26 @@ private fun ColumnScope.SessionThread(
                 messages != null -> LazyColumn(Modifier.fillMaxSize()) {
                     items(messages!!, key = { it.id.ifEmpty { it.hashCode().toString() } }) { m ->
                         if (m.role != ChatRole.OTHER || m.text.isNotBlank()) {
-                            Column(Modifier.padding(vertical = 6.dp)) {
-                                Text(
-                                    when (m.role) {
-                                        ChatRole.USER -> "You"
-                                        ChatRole.ASSISTANT -> "OpenCode"
-                                        ChatRole.SYSTEM -> "System"
-                                        ChatRole.OTHER -> "Message"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                )
-                                if (m.text.isNotBlank()) Text(m.text)
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = BrandSurface),
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            ) {
+                                Column(Modifier.padding(12.dp)) {
+                                    Text(
+                                        when (m.role) {
+                                            ChatRole.USER -> "You"
+                                            ChatRole.ASSISTANT -> "OpenCode"
+                                            ChatRole.SYSTEM -> "System"
+                                            ChatRole.OTHER -> "Message"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (m.role == ChatRole.USER) BrandCyan else BrandMuted,
+                                    )
+                                    if (m.text.isNotBlank()) {
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(m.text, color = BrandOnDark)
+                                    }
+                                }
                             }
                         }
                     }

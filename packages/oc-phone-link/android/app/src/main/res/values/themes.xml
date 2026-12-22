@@ -1,4 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Branded dark window from assets/icon.svg (#0B0F14 ground): the first
+     frame and system bars match the Compose dark scheme, never a bare
+     light Material window. -->
 <resources>
-    <style name="Theme.OcPhoneLink" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.OcPhoneLink" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0B0F14</item>
+        <item name="android:statusBarColor">#0B0F14</item>
+        <item name="android:navigationBarColor">#0B0F14</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
 </resources>
