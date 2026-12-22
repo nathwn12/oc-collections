@@ -82,7 +82,7 @@
     },
     "packages/oc-phone-link": {
       "name": "oc-phone-link",
-      "version": "2.5.3",
+      "version": "2.6.0",
       "devDependencies": {
         "@opencode/plugin": "2.6.6",
       },
