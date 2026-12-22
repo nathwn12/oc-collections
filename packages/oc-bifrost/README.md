@@ -1,6 +1,7 @@
 <p align="center"><img src="assets/icon.svg" width="120" alt="oc-bifrost icon" /></p>
 <h1 align="center">oc-bifrost</h1>
 <p align="center"><strong>Run V1-era OpenCode plugins on V2: supported hooks bridge, the rest refuse out loud.</strong></p>
+
 <p align="center">
   <a href="https://www.npmjs.com/package/@nathwn12/oc-bifrost"><img src="https://img.shields.io/npm/v/@nathwn12%2Foc-bifrost" alt="npm version" /></a>
   <img src="https://img.shields.io/badge/platform-windows-2b3137" alt="Windows (CI verified)" />
@@ -15,7 +16,9 @@ Install with the official OpenCode command, then restart OpenCode:
 opencode plugin add @nathwn12/oc-bifrost
 ```
 
-Or add the bridge entry to `~/.config/opencode/opencode.jsonc` yourself — OpenCode fetches the package from npm at load time, so there is no separate npm install step:
+### Wire it yourself
+
+Add the bridge entry to `~/.config/opencode/opencode.jsonc` yourself — OpenCode fetches the package from npm at load time, so there is no separate npm install step:
 
 ```jsonc
 {

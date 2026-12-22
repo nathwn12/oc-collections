@@ -1,13 +1,3 @@
-/**
- * Compile-time contract assertions. Never executed: `test/v1-contract.test.js`
- * runs `tsc -p test/types/tsconfig.json` and requires exit 0.
- *
- * Every `@ts-expect-error` below is a NEGATIVE assertion. If the contract ever
- * loosens enough to admit the value, the directive becomes unused (TS2578) and
- * the check goes red - that is the regression alarm. The positive controls at
- * the bottom keep the file honest: a well-formed definition must still compile
- * with no directive.
- */
 import type { V1ChatParamsOutput, V1ToolDefinition } from "../../src/v1-contract.js"
 
 // @ts-expect-error - execute is required

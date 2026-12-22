@@ -7,17 +7,6 @@ import { fileURLToPath } from "node:url"
 import { registerV1Hooks, V1ToolDefinitionError } from "../dist/hooks.js"
 import { createReporter } from "../dist/report.js"
 
-/**
- * The V1 tool/`chat.params` contract, held at the two places it can leak:
- *
- *   1. runtime - a definition the bridge cannot honour must be refused by name,
- *      never registered as a tool that answers with empty content;
- *   2. compile time - the vendored types must reject the same shapes, proven by
- *      `@ts-expect-error` assertions in `types/v1-contract.assert.ts`.
- *
- * Both are exercised because a JS plugin (or a cast) bypasses types, and a type
- * check alone never runs the bridge.
- */
 
 function fakeContext() {
   const transforms = []
@@ -150,7 +139,6 @@ test("contract: a wrong-typed generation setting never reaches the model request
 })
 
 test("contract: the vendored V1 types reject an unexecutable tool and a non-numeric setting", () => {
-  // The compile-time half: `types/v1-contract.assert.ts` carries @ts-expect-error
   const config = fileURLToPath(new URL("./types/tsconfig.json", import.meta.url))
   const tsEntry = createRequire(import.meta.url).resolve("typescript")
   const tsBin = path.join(path.dirname(path.dirname(tsEntry)), "bin", "tsc")
