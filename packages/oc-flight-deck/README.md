@@ -1,6 +1,7 @@
 <p align="center"><img src="assets/icon.svg" width="120" alt="oc-flight-deck icon" /></p>
 <h1 align="center">oc-flight-deck</h1>
 <p align="center"><strong>Live cost, token, cache and context telemetry for every OpenCode session in your sidebar.</strong></p>
+
 <p align="center">
   <a href="https://www.npmjs.com/package/oc-flight-deck"><img src="https://img.shields.io/npm/v/oc-flight-deck" alt="npm version" /></a>
   <img src="https://img.shields.io/badge/platform-windows--linux-2b3137" alt="Windows and Linux" />
@@ -15,7 +16,9 @@ Install with the official OpenCode command, then restart OpenCode:
 opencode plugin add oc-flight-deck
 ```
 
-Or add the plugin to `~/.config/opencode/opencode.jsonc` yourself:
+### Wire it yourself
+
+Add the plugin to `~/.config/opencode/opencode.jsonc` yourself:
 
 ```json
 { "plugins": ["oc-flight-deck"] }
@@ -61,7 +64,6 @@ The terminal entry (`tui` export) loads inside the OpenCode TUI host only. Its c
 ## Links
 
 - [Issues](https://github.com/nathwn12/oc-collections/issues)
-- [Search oc-flight-deck issues](https://github.com/nathwn12/oc-collections/issues?q=is%3Aissue%20oc-flight-deck)
 - [Releases](https://github.com/nathwn12/oc-collections/releases)
 - [Guide](https://github.com/nathwn12/oc-collections/blob/main/packages/oc-flight-deck/docs/GUIDE.md)
 - [Licence](https://github.com/nathwn12/oc-collections/blob/main/LICENSE)

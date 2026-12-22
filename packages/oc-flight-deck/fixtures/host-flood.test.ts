@@ -6,13 +6,6 @@ import { createSignal } from "solid-js/dist/solid.js";
 import { testRender } from "@opentui/solid";
 import flightDeck from "../src/tui/index.js";
 
-// Mock Rust-host regression for the effect flood: every storage.memory
-// update the ticker makes is one outbound message to the host, and the
-// host kills the plugin when the untaken queue passes 512 messages.
-// At the default 100ms refresh a busy session wrote the frame store
-// 10 times a second, each write waking the rail render. The busy
-// ticker interval is now floored at 250ms, so a 650ms busy window
-// costs at most 3 outbound writes instead of about 6.
 
 const created: string[] = [];
 let savedXdg: string | undefined;
@@ -115,8 +108,6 @@ test("a busy session at the default refresh writes the frame store at most 3 tim
   const mounted = await testRender(() => sidebar!({ sessionID: "ses_test" }) as never, { width: 60, height: 24 });
   try {
     await mounted.renderOnce();
-    // The open user turn makes the session busy, so the ticker writes
-    // at busy cadence from here. Count only this window.
     writes.count = 0;
     await sleep(650);
     const during = writes.count;

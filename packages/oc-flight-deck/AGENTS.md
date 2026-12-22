@@ -43,7 +43,7 @@ bun run compile
 
 - Targets the OpenCode host through the official CLI plugin API; the compatible host floor is stated in `INSTALL.md`.
 - The host provides the renderer: `@opentui/core`, `@opentui/solid` and `solid-js` are peer dependencies, supplied by the host and never bundled.
-- `@opencode/plugin` is host-supplied: it is a devDependency (`2.6.3`) plus an optional peer (`>=2.3.2 <3`) in `package.json`, with no runtime `dependencies` field, so the host provides it at load. `@opentui/core`, `@opentui/solid` and `solid-js` stay optional peers and install correctly. The repo ships the compiled entries in `dist/` that the host actually loads — never raw source.
+- `@opencode/plugin` is host-supplied: it is a devDependency (`2.6.6`) plus an optional peer (`>=2.3.2 <3`) in `package.json`, with no runtime `dependencies` field, so the host provides it at load. `@opentui/core`, `@opentui/solid` and `solid-js` stay optional peers and install correctly. The repo ships the compiled entries in `dist/` that the host actually loads — never raw source.
 
 ## Release
 

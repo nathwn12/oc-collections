@@ -1,6 +1,4 @@
 {
-  // A config written before the zero-row, lifetime-total and clearer-name
-  // slices. Every key here still loads and renders the same as it did then.
   "$schema": "./flight-deck.schema.json",
   "sidebar": {
     "persist": true,

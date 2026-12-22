@@ -28,9 +28,6 @@ import { createRealtimeTps } from "./realtime-tps.js";
 import { createSessionReads, locationOf } from "./session-reads.js";
 import { createTpsReader } from "./session-tps.js";
 
-const observe = (..._reads: unknown[]): void => {};
-
-
 export default Plugin.define({
   id: "oc-flight-deck",
   setup(context) {
@@ -313,8 +310,6 @@ export default Plugin.define({
                   ? sessionTps(sessionID, context.data.session.get(sessionID) as SessionLike | undefined, settled?.())
                   : undefined,
               });
-            observe(bridge?.status, goBridge?.usage);
-
             return (
               <box flexDirection="column">
                 {(() => lines().map((line) => themedLine(line, line.field === "ses" ? sessionID : undefined))) as never}

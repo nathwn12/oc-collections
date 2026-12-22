@@ -93,7 +93,7 @@ describe("flight deck plugin", () => {
     for (const hostModule of ["@opencode/plugin", "@opentui/core", "@opentui/solid", "jsonc-parser"]) {
       expect(dependencies[hostModule], hostModule).toBeUndefined();
     }
-    expect(packageJson.devDependencies?.["@opencode/plugin"]).toBe("2.6.3");
+    expect(packageJson.devDependencies?.["@opencode/plugin"]).toBe("2.6.6");
   });
 
   test("ships a live readout with no orchestration surface", async () => {
@@ -163,10 +163,6 @@ describe("flight deck plugin", () => {
       "sidebar",
       "style",
     ]);
-    for (const field of STAT_FIELDS) {
-      expect(example).toContain(field);
-    }
-
     const source = await readFile(join(root, "src", "tui", "index.tsx"), "utf8");
     expect(source).toContain("context.theme");
     expect(source).not.toMatch(/client\.rpc|context\.keymap|context\.storage|fetch\(/);

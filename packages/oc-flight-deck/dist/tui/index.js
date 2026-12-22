@@ -5555,7 +5555,6 @@ function createTpsReader(context, live, scope = DEFAULT_TPS_SCOPE, realtime, wan
 }
 
 // src/tui/index.tsx
-var observe = (..._reads) => {};
 var tui_default = Plugin.define({
   id: "oc-flight-deck",
   setup(context) {
@@ -5812,7 +5811,6 @@ var tui_default = Plugin.define({
             elapsedMs: wants("elapsed") ? sessionElapsed(sessionID, Date.now(), spans?.()) : undefined,
             tps: wants("tps") ? sessionTps(sessionID, context.data.session.get(sessionID), settled?.()) : undefined
           });
-          observe(bridge?.status, goBridge?.usage);
           return (() => {
             var _el$4 = _$createElement("box");
             _$setProp(_el$4, "flexDirection", "column");
