@@ -1,6 +1,6 @@
 {
   "name": "oc-phone-link",
-  "version": "2.6.0",
+  "version": "2.6.1",
   "description": "Drive OpenCode from an Android phone on the same Wi-Fi: in-server beacon, pinned TLS, one PIN, no tray, no QR.",
   "license": "MIT",
   "author": "nathwn12",
