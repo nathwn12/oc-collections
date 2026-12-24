@@ -14,3 +14,4 @@ undefined/
 
 # working state, not part of the collection
 .stack/
+.tear-failures/

@@ -24,10 +24,13 @@
     "check": "node scripts/check-vocabulary.mjs && node scripts/check-launchers.mjs && pwsh -NoProfile -File scripts/check-index.ps1 --structural && pwsh -NoProfile -File scripts/check-index.selftest.ps1 && node scripts/check-docs.mjs && node scripts/check-docs.selftest.mjs && node scripts/check-host-deps.mjs && node scripts/check-host-deps.mjs --selftest && node scripts/workspace-run.mjs check",
     "build": "node scripts/workspace-run.mjs build",
     "test": "node scripts/workspace-run.mjs test",
-    "test:scripts": "node scripts/mcp-conformance.mjs --node packages/janua/bin/janua-cli.js && node scripts/check-launcher.selftest.mjs && node --test scripts/check-version-cell.test.mjs scripts/preflight.test.mjs scripts/release-target.test.mjs scripts/set-version.test.mjs scripts/workspace-plan.test.mjs",
+    "test:scripts": "node scripts/mcp-conformance.mjs --node packages/janua/bin/janua-cli.js && node scripts/check-launcher.selftest.mjs && node --test scripts/check-version-cell.test.mjs scripts/preflight.test.mjs scripts/release-target.test.mjs scripts/release-target.pbt.test.mjs scripts/set-version.test.mjs scripts/workspace-plan.test.mjs",
     "pack:check": "bun run check && bun run build && node scripts/pack-check.mjs",
     "cleanroom": "node scripts/cleanroom.mjs",
     "cleanroom:check": "node scripts/cleanroom.mjs --check",
     "npm:passkey": "node scripts/npm-passkey.mjs"
+  },
+  "devDependencies": {
+    "@anomaly/tear": "^0.4.0"
   }
 }
