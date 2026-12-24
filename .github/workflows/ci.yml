@@ -16,6 +16,12 @@ on:
       - 'rea-shim@*'
   pull_request:
   workflow_dispatch:
+    inputs:
+      package:
+        description: Fixed-tag GitHub Release only (@nathwn12/oc-bifrost, @nathwn12/janua, oc-discord-rpc, oc-flight-deck, oc-harness-setup, oc-phone-link, oc-plugin-view, oc-talk, oc-title, rea-shim, or all); empty runs the normal CI gate
+        required: false
+        type: string
+        default: ''
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -34,7 +40,7 @@ env:
 
 jobs:
   static:
-    if: ${{ github.ref_type != 'tag' }}
+    if: ${{ github.ref_type != 'tag' && !(github.event_name == 'workflow_dispatch' && github.event.inputs.package != '') }}
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
@@ -95,7 +101,7 @@ jobs:
           echo "scope: ${{ steps.scope.outputs.code == 'true' && 'code changed - the full gate ran' || 'docs-only - build skipped, the check stays green' }}"
 
   docs:
-    if: github.event_name != 'push'
+    if: ${{ github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && github.event.inputs.package != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -114,7 +120,7 @@ jobs:
           args: --no-progress --offline '**/*.md'
 
   plan:
-    if: ${{ github.ref_type != 'tag' }}
+    if: ${{ github.ref_type != 'tag' && !(github.event_name == 'workflow_dispatch' && github.event.inputs.package != '') }}
     runs-on: windows-latest
     timeout-minutes: 5
     outputs:
@@ -140,7 +146,7 @@ jobs:
 
   check:
     needs: plan
-    if: github.event_name != 'push'
+    if: ${{ github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && github.event.inputs.package != '') }}
     runs-on: windows-latest
     timeout-minutes: 15
     strategy:
@@ -216,7 +222,7 @@ jobs:
           echo "scope: ${{ steps.scope.outputs.code == 'true' && 'code changed - the full gate ran' || 'docs-only - build skipped, the check stays green' }}"
 
   posix:
-    if: github.event_name != 'push'
+    if: ${{ github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && github.event.inputs.package != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -279,7 +285,7 @@ jobs:
           echo "scope: ${{ steps.scope.outputs.code == 'true' && 'code changed - the full gate ran' || 'docs-only - build skipped, the check stays green' }}"
 
   github-release:
-    if: ${{ github.ref_type == 'tag' }}
+    if: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.event.inputs.package != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -295,6 +301,7 @@ jobs:
           node-version: 22
 
       - name: Upsert the GitHub Release
+        if: ${{ github.ref_type == 'tag' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -325,3 +332,40 @@ jobs:
           if [ ${#assets[@]} -gt 0 ]; then
             gh release upload "$FIXED" "${assets[@]}" --clobber
           fi
+
+      - name: Upsert the fixed-tag GitHub Releases (dispatch)
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_INPUT: ${{ inputs.package }}
+          SHA: ${{ github.sha }}
+          NOTES: ${{ runner.temp }}/release-notes.md
+        run: |
+          set -euo pipefail
+          SUBJECT="$(git log -1 --format=%s "$SHA")"
+          DATE="$(git log -1 --format=%cs "$SHA")"
+          export SUBJECT DATE
+          if [ "$PACKAGE_INPUT" = "all" ]; then
+            mapfile -t packages < <(node --input-type=module -e 'import { ALLOWED } from "./scripts/release-target.mjs"; process.stdout.write(ALLOWED.join("\n") + "\n")')
+          else
+            packages=("$PACKAGE_INPUT")
+          fi
+          for pkg in "${packages[@]}"; do
+            VERSION="$(PKG="$pkg" node --input-type=module -e 'import { resolvePackage } from "./scripts/release-target.mjs"; process.stdout.write(resolvePackage(process.env.PKG).version)')"
+            NAME="$pkg" VERSION="$VERSION" node --input-type=module -e '
+              import fs from "node:fs";
+              const sha = process.env.SHA;
+              fs.writeFileSync(process.env.NOTES, `# ${process.env.NAME}@${process.env.VERSION}\n\n- Latest: ${process.env.SUBJECT} (${sha.slice(0, 7)})\n- Date: ${process.env.DATE}\n`);
+            '
+            if gh release view "$pkg" > /dev/null 2>&1; then
+              gh release edit "$pkg" --title "$pkg" --notes-file "$NOTES"
+            else
+              gh release create "$pkg" --title "$pkg" --notes-file "$NOTES" --target "$SHA"
+            fi
+            shopt -s nullglob
+            assets=("$RUNNER_TEMP/release-assets"/*)
+            if [ ${#assets[@]} -gt 0 ]; then
+              gh release upload "$pkg" "${assets[@]}" --clobber
+            fi
+          done
