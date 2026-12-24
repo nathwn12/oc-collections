@@ -855,10 +855,6 @@ function readBody(req) {
       clearTimeout(timer);
       resolve(value);
     };
-    // Hard settle: some runtimes never emit end/close for a request whose
-    // body they buffered before the handler ran (the live Bun POST /auth
-    // hang: curl and phone both timed out, no auth line ever logged).
-    // Resolve with whatever arrived instead of hanging the handler forever.
     const timer = setTimeout(() => {
       try { req.destroy?.(); } catch {}
       finish(parse());
@@ -868,9 +864,6 @@ function readBody(req) {
       raw += c;
       if (raw.length > BODY_CAP) { try { req.destroy?.(); } catch {} finish({}); }
     };
-    // Real Node/Bun requests are Readable streams: async iteration drains
-    // buffered bodies even when end already fired. Test mocks are bare
-    // EventEmitters (no async iterator) and keep the listener path.
     if (req instanceof Readable && typeof req[Symbol.asyncIterator] === "function") {
       (async () => {
         try {
@@ -1335,10 +1328,6 @@ async function handleAgent(req, res, opts) {
         req.destroy();
       }, AUTH_BODY_TIMEOUT_MS);
       if (timer.unref) timer.unref();
-      // No req close listener here: Bun emits request close as soon as the
-      // body stream ends, which used to mark the handler released and make
-      // it return silently with no response (live POST /auth hang). Every
-      // path below releases explicitly; readBody settles on its own timer.
       const b = await readBody(req);
       const pin = String(b.pin || "");
       if (!pinPattern.test(pin)) {

@@ -94,9 +94,6 @@ import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-// Brand palette from assets/icon.svg. Contrast on the dark ground:
-// #EEF3F6 17.2:1, #4DD4E8 10.9:1, #9FB3C8 8.9:1 (all AA on #0B0F14).
-// Never put #4DD4E8 text on a light surface: it is 1.6:1 there.
 private val BrandBackground = Color(0xFF0B0F14)
 private val BrandSurface = Color(0xFF141B22)
 private val BrandSurfaceVariant = Color(0xFF1C242E)
@@ -188,9 +185,6 @@ fun OcPhoneLinkApp(store: PairingStore) {
     MaterialTheme(colorScheme = BrandDarkScheme) {
         Surface(color = BrandBackground, modifier = Modifier.fillMaxSize()) {
         if (stage == Stage.Paired) {
-            // Paired home is OpenCode's own web UI loaded through the beacon
-            // proxy in a WebView (the pre-rebuild app's native look); the
-            // built-in sessions list remains as an in-app fallback.
             WebViewHome(
                 store = store,
                 onPairingGone = {
@@ -221,7 +215,7 @@ fun OcPhoneLinkApp(store: PairingStore) {
                         onPaired = { stage = Stage.Paired },
                         onBack = { stage = Stage.Verify(s.pairing, s.peerHost) },
                     )
-                    Stage.Paired -> Unit // handled above
+Stage.Paired -> Unit
                 }
             }
         }
@@ -257,8 +251,6 @@ private fun DiscoverScreen(store: PairingStore, onFound: (PairingInfo, String?) 
             addStep("✗ $label — certificate changed; refused (fingerprint mismatch).")
             return null
         }
-        // Detected means OpenCode itself is open on that PC, not merely
-        // that a beacon answered. /health probes the upstream server-side.
         val upstreamUp = withContext(Dispatchers.IO) {
             runCatching { client.upstreamIsUp(pairing.agentBase()) }.getOrDefault(false)
         }
@@ -279,7 +271,6 @@ private fun DiscoverScreen(store: PairingStore, onFound: (PairingInfo, String?) 
             sawClosedBeacon = false
             status = "Looking for your PC…"
 
-            // (a) Last proven address replay
             val lastHost = store.lastProvenHost
             if (!lastHost.isNullOrEmpty()) {
                 addStep("Trying the PC we paired with before…")
@@ -290,7 +281,6 @@ private fun DiscoverScreen(store: PairingStore, onFound: (PairingInfo, String?) 
                 }
             }
 
-            // (b) Active UDP probe to broadcast
             addStep("Sending a discovery ping on your Wi-Fi…")
             val probeJson = withContext(Dispatchers.IO) {
                 BeaconClient.udpProbe("255.255.255.255", PortBlock.DEFAULT_UDP_PORT)
@@ -316,9 +306,8 @@ private fun DiscoverScreen(store: PairingStore, onFound: (PairingInfo, String?) 
                 }
             }
 
-            // (c) HTTPS /24 sweep on the agent port
             addStep("Scanning your Wi-Fi network directly…")
-            val prefix = localSubnetPrefix(context) // e.g. "192.168.1" or null
+val prefix = localSubnetPrefix(context)
             if (prefix == null) {
                 addStep("Couldn't read the Wi-Fi address. Enter the pairing address from the PC panel below.")
             } else {
@@ -382,7 +371,6 @@ private fun DiscoverScreen(store: PairingStore, onFound: (PairingInfo, String?) 
             val url = manualUrl.trim()
             if (url.startsWith("https://")) {
                 status = "Connecting…"
-                // Fire discovery-to-manual via same helper in next composition pass
                 manualPending = url
             } else {
                 status = "Enter the full pairing address starting with https://"
@@ -393,8 +381,6 @@ private fun DiscoverScreen(store: PairingStore, onFound: (PairingInfo, String?) 
     if (manualPending.isNotEmpty()) {
         val url = manualPending
         LaunchedEffect(url) {
-            // Cleared after the attempt for the same reason as the PIN
-            // pending state: clearing first cancels this very effect.
             val reached = tryPairingUrl(url, "Manual address")
             manualPending = ""
             if (reached == null) {
@@ -419,9 +405,6 @@ private fun localSubnetPrefix(context: android.content.Context): String? {
 private fun sweepSubnet(prefix: String, httpsPort: Int): String? {
     val pool = Executors.newFixedThreadPool(32)
     try {
-        // Take results by completion, not submit order: the PC can be any
-        // host number, and waiting in order on dead hosts ahead of it made
-        // discovery sit silent for up to a minute. Hard 10s ceiling total.
         val completion = ExecutorCompletionService<String>(pool)
         val futures = (1..254).map { i ->
             completion.submit(Callable {
@@ -563,9 +546,6 @@ private fun PinScreen(
                     client.pair(submittedPin, store.deviceId, deviceName, pairing.agentBase(), submittedSetup)
                 }
             }
-            // Cleared only after the call returns: clearing it at effect
-            // start removed this LaunchedEffect from composition and
-            // cancelled the pair request before it could complete.
             pending = null
             busy = false
             result.onSuccess { res ->
@@ -754,8 +734,6 @@ private fun SessionsHome(store: PairingStore, onPairingGone: () -> Unit) {
         }
     }
 
-    // Version banner: only when /api/info positively reports an
-    // incompatible upstream major (or the stored beacon v is not 2).
     LaunchedEffect(Unit) {
         if (proxyBase.isNotEmpty()) {
             val version = withContext(Dispatchers.IO) {
@@ -796,7 +774,6 @@ private fun SessionsHome(store: PairingStore, onPairingGone: () -> Unit) {
         }
     }
 
-    // Live drawer: re-fetch while home is visible (stops when a thread opens).
     LaunchedEffect(openSession) {
         while (openSession == null) {
             delay(5000)
@@ -1015,7 +992,6 @@ private fun ColumnScope.SessionThread(
         }
     }
 
-    // Live transcript: re-fetch while this thread is visible and idle.
     LaunchedEffect(session.id) {
         while (true) {
             delay(2500)
@@ -1131,6 +1107,5 @@ private fun ColumnScope.SessionThread(
             }
         }
     }
-    // Keep InetAddress import referenced for sweep helpers on some lint configs.
     remember { InetAddress.getByName("127.0.0.1") }
 }

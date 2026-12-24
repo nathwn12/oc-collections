@@ -1,46 +1,9 @@
-# check-index.selftest.ps1 - prove both index checks can go red, offline.
-#
-# The structural unit is scripts/check-index.ps1 --structural; the registry
-# unit is the scope table and repository assertion in scripts/index-registry.ps1.
-# A check that always exits 0 proves nothing, so this self-test asserts, all
-# without network:
-#   * a fixture with no index rows exits 1 and says why,
-#   * a fixture table naming a package that is not in the repo exits 1 and
-#     names the phantom,
-#   * a fixture with header `Package` passes like one with header `Repo`, and a
-#     fixture with any other header label still fails as a phantom package,
-#   * a fixture whose released package shows a version literal exits 1 and
-#     names it (the committed index is static),
-#   * a fixture whose package released elsewhere shows a version literal exits 1
-#     and names the row,
-#   * the real README exits 0 with a non-empty structural summary,
-#   * a released-from-here package with stale repository metadata fails,
-#   * the same package with monorepo metadata passes,
-#   * an externally released package (fixture classification) with its original
-#     metadata passes,
-#   * an unclassified package fails instead of being guessed,
-#   * registry mode reads a shelf-shaped table (Package | Kind | Version | What it
-#     does | Install, no [repo]/[npm] link anywhere) and finds every installation
-#     target from the cells, resolving a scoped published name from its manifest,
-#   * a shelf row whose pinned version is not published fails,
-#   * a shelf row with no version pin and no artifact kind is skipped, not failed,
-#   * a static-index row (`-` cell, artifact kind) is an installation target
-#     whose claimed version is its manifest version, and that version must be
-#     on the registry,
-#   * --package for an absent package exits 1, and for a row that is not an
-#     installation target exits 1 with that reason.
-# The registry cases run the real script bytes against registry documents in
-# CHECK_INDEX_REGISTRY_FIXTURES instead of the network, so they hold offline; the
-# live registry itself is exercised by the post-publish --registry run, not here.
-# Exit 0 only when every direction holds.
 $ErrorActionPreference = 'Stop'
 $check = Join-Path $PSScriptRoot 'check-index.ps1'
 $temp = Join-Path ([System.IO.Path]::GetTempPath()) ('oc-collections-check-index-selftest-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $temp | Out-Null
 $fail = 0
 try {
-    # 1-3 setup stays serial: each fixture file below is read by exactly one
-    # check, and the positive control's summary feeds the header cases (3b).
     $emptyFixture = Join-Path $temp 'no-index-rows.md'
     Set-Content -LiteralPath $emptyFixture -Encoding utf8 -Value @(
         '# Not an index',
@@ -53,10 +16,6 @@ try {
     $phantomRow = '| phantom-pkg | Phantom package. | not on npm | [repo](https://example.com) |'
     Set-Content -LiteralPath $phantomFixture -Encoding utf8 -Value ($realReadme.TrimEnd() + "`n`n" + $phantomRow + "`n")
 
-    # 1-3 are independent once their fixtures exist, so the three checks run
-    # concurrently (ThrottleLimit 8). Each worker returns its own output lines
-    # plus its failure count; the parent re-emits them in case order, so the
-    # output lines, assertions and failure counting match the serial run.
     $phaseA = @(
         [pscustomobject]@{ Key = 0; Kind = 'empty' }
         [pscustomobject]@{ Key = 1; Kind = 'phantom' }
@@ -122,11 +81,6 @@ try {
     $posExit = $posResult.Exit
     $summary = ($posOut | Where-Object { $_ -match '^structural:' } | Select-Object -Last 1)
 
-    # 3b. The header row is skipped by label, in either spelling this index has
-    # used; any other label still becomes a phantom package, so the same table
-    # gains exactly one row, one phantom, one failure. Counts are read back from
-    # the positive control just run rather than frozen here, so this stays a
-    # test of header handling and not of how many packages happen to exist.
     $tableLines = @($realReadme -split "`r?`n" | Where-Object { $_ -match '^\|' })
     $readmeRows = 0
     $readmePackages = 0
@@ -139,9 +93,6 @@ try {
         [pscustomobject]@{ Label = 'Package'; Exit = 0; Rows = $readmeRows; Packages = $readmePackages; Omitted = $readmeOmitted; Extra = 0; Failed = 0 }
         [pscustomobject]@{ Label = 'Bogus'; Exit = 1; Rows = $readmeRows + 1; Packages = $readmePackages; Omitted = $readmeOmitted; Extra = 1; Failed = 1 }
     )
-    # The two header labels use distinct fixtures and are independent of each
-    # other (their expected counts were already derived from the positive
-    # control above), so they run concurrently and are re-emitted in order.
     $headerResults = @($headerCases | ForEach-Object -Parallel {
         $label = $_.Label
         $wantExit = $_.Exit
@@ -183,19 +134,12 @@ try {
         $fail += $hr.Fail
     }
 
-    # 3c. A synthetic tree. The real script bytes run against a copy that
-    # resolves its root from its own $PSScriptRoot, so version fixtures exercise
-    # the real inventory rules without mutating this checkout.
     $fakeRoot = Join-Path $temp 'synthetic-root'
     $fakeScripts = Join-Path $fakeRoot 'scripts'
     New-Item -ItemType Directory -Force -Path $fakeScripts | Out-Null
     Copy-Item -LiteralPath $check -Destination $fakeScripts
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'index-registry.ps1') -Destination $fakeScripts
     $fakeCheck = Join-Path $fakeScripts 'check-index.ps1'
-    # The fixture tree mirrors the real inventory by the same rule the checker
-    # uses -- the root manifest plus every packages/*/package.json -- so a
-    # package added to the repo needs no edit here and the version fixtures
-    # below, built from the real README, always line up with it.
     $realRootManifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'package.json') -Raw | ConvertFrom-Json
     Set-Content -LiteralPath (Join-Path $fakeRoot 'package.json') -Encoding utf8 -Value ('{ "name": "' + $realRootManifest.name + '", "version": "' + $realRootManifest.version + '" }')
     $fakePackages = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..' 'packages') -Directory |
@@ -205,18 +149,12 @@ try {
     function Set-FakePackage([string]$name) {
         $dir = Join-Path $fakeRoot ('packages/' + $name)
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
-        # The structural check compares a released package's version cell with
-        # its manifest, and resolves scope by the published name, so the fake
-        # tree carries both from the real manifest: a scoped package must keep
-        # its scope or its lane becomes unclassifiable.
         $realManifest = Join-Path $PSScriptRoot '..' 'packages' $name 'package.json'
         $real = Get-Content -LiteralPath $realManifest -Raw | ConvertFrom-Json
         Set-Content -LiteralPath (Join-Path $dir 'package.json') -Encoding utf8 -Value ('{ "name": "' + $real.name + '", "version": "' + $real.version + '" }')
     }
     foreach ($name in $fakePackages) { Set-FakePackage $name }
 
-    # 3d. Version cells are claims. A released package must show its manifest
-    # version; a package released elsewhere must show no version literal at all.
     function Set-VersionCell([string]$text, [string]$name, [string]$cell) {
         $out = foreach ($line in ($text -split "`r?`n")) {
             if ($line -match ('^\| ' + [regex]::Escape($name) + ' \|')) {
@@ -227,11 +165,6 @@ try {
         }
         return ($out -join "`n")
     }
-    # Serial by dependency: the version case below runs against the synthetic
-    # tree built in 3c, and with a single case concurrency would buy nothing.
-    # The scope controls in section 4 stay serial for the same reason: they
-    # share the dot-sourced $script:RegistryScope module state, are
-    # in-memory, and cost nothing to run in order.
     $versionCases = @(
         [pscustomobject]@{
             What   = 'released package, version literal in static cell'
@@ -262,11 +195,7 @@ try {
         }
     }
 
-    # 4. Registry scope: the repository assertion in both directions, offline.
     . (Join-Path $PSScriptRoot 'index-registry.ps1')
-    # No live index package is released from another repository today, so the
-    # 'external' lane is exercised with a fixture classification instead of a
-    # name this index no longer carries.
     $script:RegistryScope['external-fixture'] = [pscustomobject]@{
         Scope  = 'external'
         Reason = 'selftest fixture: released from its own repository'
@@ -285,14 +214,6 @@ try {
         }
     }
 
-    # 5. Registry mode reads the shelf table, not link syntax. The fixture README
-    # is the README's shape -- Package | Kind | Version | What it does | Install
-    # -- and carries no [repo]/[npm] link at all, which is precisely what made
-    # the old link filter match zero rows. Registry documents served from
-    # CHECK_INDEX_REGISTRY_FIXTURES stand in for npm, so row discovery, target
-    # classification and the version/metadata assertions are all proven here
-    # offline. The scoped package's document is keyed by its published name, so a
-    # row resolved to the bare label 404s instead of quietly passing.
     $shelfFixture = Join-Path $temp 'shelf.md'
     $shelfLines = @(
         '# Shelf index',
@@ -326,11 +247,6 @@ try {
     Set-RegistryDoc 'oc-flight-deck.json' 'oc-flight-deck' '0.21.0'
     Set-RegistryDoc 'oc-harness-setup.json' 'oc-harness-setup' '1.0.0'
 
-    # The static-index shape: no cell pin anywhere, so the claimed version is
-    # the manifest version. The registry document therefore carries the real
-    # oc-title manifest version, read back here rather than frozen, so a
-    # release bump needs no edit to this self-test. No rea-shim document is
-    # written, so the stale static row below must fail its registry lookup.
     $staticFixture = Join-Path $temp 'static-index.md'
     Set-Content -LiteralPath $staticFixture -Encoding utf8 -Value @(
         '# Static index',
@@ -434,10 +350,6 @@ try {
                 Needles = @('FAIL rea-shim.*HTTP 404')
             }
         )
-        # The shelf-registry checks are independent once their fixtures
-        # exist (read-only documents plus the synthetic checker and one
-        # process-wide fixtures variable), so they run concurrently and are
-        # re-emitted in table order with identical assertions.
         $shelfResults = @($registryCases | ForEach-Object -Parallel {
             $key = $_.Key
             $what = $_.What

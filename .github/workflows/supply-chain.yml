@@ -1,6 +1,5 @@
 name: supply-chain
 
-# Free-tier GitHub-hosted check on a public repository.
 on:
   schedule:
     - cron: "17 19 * * 0"
@@ -16,8 +15,6 @@ concurrency:
 jobs:
   audit:
     runs-on: ubuntu-latest
-    # Least privilege for reporting: v2.0.0 opens issues on cron and check runs
-    # on dispatch, with no report-only input. Workflow default stays read-only.
     permissions:
       contents: read   # actions/checkout
       issues: write    # schedule -> advisory issue
@@ -30,19 +27,6 @@ jobs:
         with:
           bun-version: "1.5.0"
       - run: bun install --frozen-lockfile --ignore-scripts
-      # picomatch 4.0.7 is the newest release and the advisory covers <=4.0.7,
-      # so there is no patched version to move to yet (transitive: tinyglobby >
-      # node-gyp > @opencode/util). Scoped to that advisory only; remove this
-      # ignore once picomatch > 4.0.7 ships and the lockfile can take it.
-      # node-tar: the high advisories ignored below are fixed only in
-      # tar >= 8.0.2, but every tar copy in this tree must stay on 7.x:
-      # pacote (via @opencode/util > @npmcli/arborist > @npmcli/run-script >
-      # node-gyp, and pacote itself) declares tar ^7, and pacote's extraction
-      # pipeline crashes against tar 8 streams (minipass Pipe dest.on
-      # TypeError; reproduced on tar 8.0.2 and 8.1.8). Latest pacote still
-      # declares tar ^7.4.3, so no compatible patched tar exists today.
-      # Root package.json overrides pin the newest 7.x patch (7.5.24).
-      # Remove these ignores once the @opencode/util chain allows tar >= 8.0.2.
       - run: |
           bun audit --audit-level=high \
             --ignore=GHSA-fc5q-39xc-vjpf \
@@ -67,5 +51,3 @@ jobs:
             --ignore=GHSA-9239-v992-p74f \
             --ignore=GHSA-5qxq-cgm8-6j7r \
             --ignore=GHSA-343g-5v7x-x325
-      # The Rust engines keep their own repositories and Cargo locks, so this
-      # index has no Cargo lockdir to audit. See docs/MIGRATIONS.md.

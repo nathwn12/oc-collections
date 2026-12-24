@@ -477,9 +477,6 @@ describe("seam unit tests", { concurrency: false }, () => {
   });
 
   test("POST /auth responds even when request close beats the handler (Bun)", async () => {
-    // Bun emits request close as soon as the body stream ends, before the
-    // handler continuation runs. The handler must still answer: wrong PIN
-    // gets 401, correct PIN gets 200 + key, never a silent hang.
     async function authCloseEarly(pin) {
       const q = mockReq({ url: "/auth", method: "POST", ip: "192.168.1.60" });
       const s = mockRes();
@@ -1287,8 +1284,6 @@ describe("lifecycle teardown", { concurrency: false }, () => {
   });
 });
 
-// Locks for the 2.6-line writer pass: shipped example config, panel
-// first-run/navigation surface, and identity of the cached LAN paths.
 describe("writer-pass locks: example config, panel first-run, cached paths", { concurrency: false }, () => {
   const stripJsoncComments = (text) => {
     let out = "";

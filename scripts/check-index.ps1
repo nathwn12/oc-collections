@@ -1,47 +1,4 @@
-# check-index.ps1 - the README index, checked in two honest halves.
-#
-#   --structural (default, offline)
-#     Every table name is well-formed; the index is static (no row shows a
-#     version literal at all - versions live in each package's manifest, and a
-#     package this monorepo releases must have a workspace manifest); and the set of
-#     names matches the repo's package inventory exactly, less the reasoned
-#     omissions declared in $Omitted below: a workspace package and the root
-#     manifest. A package added, renamed, or removed without the table fails here, as does an omitted package that disappears
-#     from the tree or appears in the table anyway. No network, so it runs on
-#     every pull request.
-#
-#   --registry (network, post-publish)
-#     Package identity is read from the table's own cells -- the Package cell for
-#     the label, the Kind cell for whether it is an install target, the Version
-#     cell for a claimed pin when it carries one -- and the published name and,
-#     for a static row, the claimed version are resolved from the workspace
-#     manifest: the index is static, so a `-` Version cell on an artifact-kind
-#     row claims the manifest's version, which is where version truth lives.
-#     Link syntax is never consulted: the
-#     README is a shelf page, so a row's links cannot decide whether it counts.
-#     Every installation target resolves on the npm registry and every claimed
-#     version is published; a row the table declares non-installable (a kind
-#     that ships no artifact, or no cell pin and no manifest version) is
-#     skipped with its reason, never counted as a publish failure. A package
-#     declared omitted is never queried.
-#     Packages released from this monorepo (the table in
-#     scripts/index-registry.ps1) must also name `nathwn12/oc-collections` in
-#     their registry `repository` metadata; a package classified `external`
-#     (released from another repository) is existence/version-only, because
-#     its published metadata names that original repo by design. No package
-#     is external today; the scope stays for one released elsewhere later.
-#     This is the post-publish check: it cannot pass in the
-#     window between a version bump and its publish, so it must not gate a PR.
-#     --package <name> narrows it to one table row (used by the release
-#     workflow right after it publishes that package).
-#
-# A run that recognises no rows exits 1 in both modes: a check that cannot go
-# red proves nothing. scripts/check-index.selftest.ps1 proves the structural
-# half can go red, offline.
-#
-# Usage: check-index.ps1 [--structural | --registry [--package <name>]] [-Path <readme>]
 param(
-    # Defaults to the repo README; -Path lets a fixture stand in.
     [string]$Path
 )
 $ErrorActionPreference = 'Stop'
@@ -79,37 +36,17 @@ if ($packageFilter -and $mode -ne 'registry') {
 $readme = if ($Path) { $Path } else { Join-Path $PSScriptRoot '..' 'README.md' }
 $ua = @{ 'User-Agent' = 'oc-collections-index-check/1.0' }
 
-# Deliberately not shown in the public table: a stranger cannot install it.
-# This is a reasoned omission, not an allowlist of names to skip: each one must
-# still exist in the tree (a vanish is a failure), and a table row for one is a
-# failure too, so the table and this list can never both claim the same package.
-# oc-title was omitted here while it was private; the owner has since admitted
-# it as a public package, so it is released from this repo and has its own table
-# row. oc-fix was omitted here until the owner's 2026-11-29 ruling retired it;
-# its directory is gone, so its reasoned omission went with it. The guard stays
-# for a future private package a stranger cannot install.
 $Omitted = @{}
 
-# Kinds whose row ships an npm artifact, so a row of that kind with a claimed
-# version (a cell pin, or the manifest version on a static row) is an
-# installation target. `repo` is deliberately absent: the index's own
-# row names this monorepo's private root manifest, which is never published.
 $ArtifactKinds = @('plugin', 'cli', 'mcp', 'mcp-server', 'server', 'library', 'tool')
 
-# The released/external scope table and the repository-metadata assertion.
 . (Join-Path $PSScriptRoot 'index-registry.ps1')
 
-# A scoped package's table label is its unscoped half (@scope/name -> name).
 function Get-PackageLabel([string]$name) {
     if ($name -match '^@[^/]+/(.+)$') { return $Matches[1] }
     return $name
 }
 
-# The workspace inventory, by the rule both halves need: the root manifest plus
-# every packages/* (and archive/*) manifest that has one. Structural mode
-# compares version cells against it; registry mode resolves a row's published
-# name and, for a static row, its claimed version from it, because a table
-# label is only the unscoped half of it and the index carries no literal.
 function Get-WorkspaceInventory {
     $rootDir = Join-Path $PSScriptRoot '..'
     $names = New-Object System.Collections.Generic.List[string]
@@ -140,8 +77,6 @@ function Get-WorkspaceInventory {
     }
 }
 
-# Every table row in the file. Header and separator rows are skipped; other
-# tables are not expected in this README.
 $rows = @()
 foreach ($line in Get-Content -LiteralPath $readme) {
     if ($line -notmatch '^\|') { continue }
@@ -179,15 +114,8 @@ if ($mode -eq 'structural') {
     $versions = $tree.Versions
     $manifests = $tree.Manifests
 
-    # The index is static: no row carries a version literal, because versions
-    # live in each package manifest and a bump must never touch this table.
-    # Only this monorepo's own releases have a manifest here, so a released row
-    # must name a workspace manifest; a package on another release lane is
-    # existence-only. Scope is keyed by the published name, which is not always
-    # the table label.
     foreach ($row in $rows) {
         $name = $row.Name
-        # A malformed name already failed above; one row earns one failure.
         if ($name -notmatch '^[a-z0-9][a-z0-9._-]*$') { continue }
         $cell = if ($row.Cells.Count -ge 3) { $row.Cells[2].Trim() } else { '' }
         $pin = if ($cell -match '`([^`]+)`') { $Matches[1] } else { $null }
@@ -209,8 +137,6 @@ if ($mode -eq 'structural') {
         }
     }
 
-    # An omission list that outlives its package would hide a deletion instead of
-    # recording one, so every omitted name must still be in the tree.
     foreach ($name in @($Omitted.Keys | Sort-Object)) {
         if ($name -notin $inventory) {
             Write-Output ("FAIL {0,-20} declared omitted but missing from the tree" -f $name)
@@ -221,9 +147,6 @@ if ($mode -eq 'structural') {
     $expected = @($inventory | Where-Object { -not $Omitted.ContainsKey($_) })
     $actual = @($names | Sort-Object -Unique)
 
-    # A row for an omitted package claims two contradictory things at once. It is
-    # reported as its own failure, never silently tolerated and never miscounted
-    # as a phantom package.
     $doubleClaim = @($actual | Where-Object { $Omitted.ContainsKey($_) })
     foreach ($name in $doubleClaim) {
         Write-Output ("FAIL {0,-20} table row for an omitted package ({1})" -f $name, $Omitted[$name])
@@ -262,12 +185,6 @@ function Get-HttpStatus([string]$url) {
     }
 }
 
-# One npm registry document, or the status that stood in for it. The fixture
-# seam exists so scripts/check-index.selftest.ps1 can prove the version and
-# metadata assertions go red without network: CHECK_INDEX_REGISTRY_FIXTURES
-# naming a directory of `<published-name>.json` documents stands in for the
-# registry, a scoped name losing its @ and keeping `__` for the slash. Unset in
-# every real run, where registry.npmjs.org answers.
 function Get-NpmMetadata([string]$Name) {
     $dir = $env:CHECK_INDEX_REGISTRY_FIXTURES
     if ($dir) {
@@ -286,8 +203,6 @@ $fail = 0
 $checked = 0
 $matched = 0
 $filterLabel = if ($packageFilter) { Get-PackageLabel $packageFilter } else { $null }
-# A table label is the unscoped half of the published name; the full name comes
-# from the workspace manifest where this monorepo releases the package.
 $inventory = Get-WorkspaceInventory
 $manifests = $inventory.Manifests
 $manifestVersions = $inventory.Versions
@@ -298,15 +213,6 @@ foreach ($row in $rows) {
 
     $kindCell    = if ($row.Cells.Count -ge 2) { $row.Cells[1].Trim() } else { '' }
     $versionCell = if ($row.Cells.Count -ge 3) { $row.Cells[2].Trim() } else { '' }
-    # The claimed version is what gets asserted -- never a link. A backticked
-    # cell pin is the claim when the cell carries one. The committed index is
-    # static (no version literal anywhere), so a pinless artifact-kind row
-    # claims its workspace manifest's version instead: version truth lives in
-    # the manifest, and the release runner writes the derived version there
-    # before it publishes, so this still asserts the exact bytes released.
-    # A row with neither a pin nor a manifest version, or a non-artifact kind
-    # (`oc-collections`, kind `repo`, this monorepo's private root manifest),
-    # is not an installation target and is skipped below.
     $pin = if ($versionCell -match '`([^`]+)`') { $Matches[1].Split('@')[-1] } else { $null }
     if (-not $pin -and ($ArtifactKinds -contains $kindCell) -and $manifestVersions.ContainsKey($label)) {
         $pin = $manifestVersions[$label]
@@ -344,9 +250,6 @@ foreach ($row in $rows) {
             Write-Output ("PASS {0,-16} npm  existence and claimed version OK; repository metadata not asserted ({1})" -f $label, $scope.Reason)
         }
     } elseif (-not $pinPublished) {
-        # The claimed version is not on the registry yet, so the only metadata
-        # visible belongs to an older version. Asserting it would test the wrong
-        # bytes; the version failure above already makes this run red.
         Write-Output ("INFO {0,-16} npm  repository metadata not asserted until {1} is published" -f $label, $pin)
     } else {
         $repoUrl = if ($meta.repository -is [string]) { $meta.repository } else { $meta.repository.url }
@@ -358,8 +261,6 @@ foreach ($row in $rows) {
 }
 
 if ($packageFilter -and $matched -eq 0) {
-    # A row can exist and still name no installation target; that is a different
-    # failure from a missing row. Both exit 1.
     $known = @($rows | Where-Object { (Get-PackageLabel $_.Name) -eq $filterLabel }).Count
     if ($known -gt 0) {
         Write-Output ("FAILED: row for package '{0}' is not an installation target (no version pin or manifest version)" -f $packageFilter)

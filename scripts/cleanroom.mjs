@@ -57,22 +57,11 @@ for (const entry of missingEntries) console.log(\`  FAIL missing entry \${entry}
 for (const entry of missingFiles) console.log(\`  FAIL missing files entry \${entry}\`)
 if (missingEntries.length > 0 || missingFiles.length > 0) process.exit(1)
 
-// Existence is not loading: import every loadable library entry and prove it
-// evaluates to a namespace with an export. Type declarations and TypeScript
-// sources are not runnable modules, so they keep the existence check above
-// and are skipped here; JSON subpaths are data, not modules. A bin executes
-// on import, so importing one here would run the command: the load proof for
-// a bin is executing it, which still forces node to parse and evaluate the
-// module before it can answer.
 const withoutPrefix = (entry) => {
   const raw = String(entry)
   return raw.startsWith("./") ? raw.slice(2) : raw
 }
 
-// A package may name export subpaths that only the host's loader can resolve:
-// e.g. a bundled TUI imports \`opentui:runtime-module:*\` ids and shares the
-// host's solid-js instance. Plain node cannot import those, so those entries
-// are audited by their specifiers instead of being evaluated here.
 const declaredHostSubpaths = manifest.hostRuntime === undefined ? [] : manifest.hostRuntime
 if (!Array.isArray(declaredHostSubpaths)) {
   console.log("  FAIL hostRuntime must be an array of export subpaths")
@@ -137,8 +126,6 @@ const isInternalPath = (spec) => {
   const relative = path.relative(dir, target)
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))
 }
-// Static specifiers only: \`import ... from "s"\`, \`export ... from "s"\`,
-// bare \`import "s"\`, and the closing brace of a multiline import.
 const STATIC_SPEC = /(?:^|[;\\n])[ \\t]*(?:import|export)\\b[^\\n]*?\\bfrom[ \\t]*["']([^"'\\n]+)["']|(?:^|[;\\n])[ \\t]*import[ \\t]*["']([^"'\\n]+)["']|(?:^|[;\\n])[ \\t]*\\}[ \\t]*\\bfrom[ \\t]*["']([^"'\\n]+)["']/g
 
 let loadFailures = 0

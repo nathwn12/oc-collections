@@ -1,11 +1,3 @@
-# index-registry.ps1 - which packages this monorepo releases, and the
-# repository-metadata assertion that follows from it.
-#
-# Every package in the index must be classified here; an unknown package fails
-# the registry check instead of being guessed. A package released from another
-# repository is classified 'external': its published metadata names that
-# repository by design, so the repository assertion is skipped and only its
-# existence and claimed version are checked. No package is external today.
 $script:RegistryScope = [ordered]@{
     '@nathwn12/oc-bifrost' = [pscustomobject]@{
         Scope  = 'released'
@@ -59,7 +51,7 @@ function Get-RegistryScope([string]$PackageName) {
 
 function Test-RepositoryMetadata([string]$PackageName, [string]$Repository) {
     $entry = Get-RegistryScope $PackageName
-    if ($entry.Scope -eq 'external') { return $true }   # deliberately not asserted
-    if ($entry.Scope -ne 'released') { return $false }  # unknown scope is a failure
+    if ($entry.Scope -eq 'external') { return $true }
+    if ($entry.Scope -ne 'released') { return $false }
     return [bool]($Repository -match 'github\.com[/:]nathwn12/oc-collections')
 }

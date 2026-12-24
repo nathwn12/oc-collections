@@ -2,14 +2,6 @@ package app.ocphonelink.data
 
 import java.security.MessageDigest
 
-/**
- * Pure protocol logic for the oc-phone-link beacon (beacon.mjs).
- * No Android imports here so JVM unit tests cover this file directly.
- * JSON handling is deliberately minimal: beacon payloads are flat
- * (strings/ints/bools/arrays of strings) and this avoids a JSON
- * dependency on the unit-test classpath.
- */
-
 data class InfoPayload(
     val v: Int = 0,
     val app: String = "",
@@ -17,13 +9,11 @@ data class InfoPayload(
     val name: String = "",
     val url: String = "",
     val agentUrl: String = "",
-    /** Upstream OpenCode server port (NOT a beacon port). */
     val port: Int = 0,
     val hosts: List<String> = emptyList(),
     val fingerprint: String = "",
     val ts: Long = 0L,
 ) {
-    /** Proxy base URL: urls[0] when present (pairing payload), else url. */
     fun proxyBase(pairing: PairingInfo? = null): String {
         val fromPairing = pairing?.urls?.firstOrNull()
         return if (!fromPairing.isNullOrEmpty()) fromPairing else url
@@ -50,7 +40,6 @@ data class PairingInfo(
 }
 
 object Json {
-    // internal (not private) so Sessions.kt parsers reuse the same extractors.
     internal fun stringField(json: String, key: String): String? {
         val m = Regex("\"" + Regex.escape(key) + "\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"").find(json)
             ?: return null
@@ -143,7 +132,6 @@ object Json {
         )
     }
 
-    /** Error envelope: {ok:false,error:"<code>",retryAfter?:<sec>} */
     fun parseError(json: String): ErrorEnvelope = ErrorEnvelope(
         error = stringField(json, "error") ?: "",
         retryAfterSeconds = intField(json, "retryAfter"),
@@ -173,7 +161,6 @@ data class PairResult(
     val hasPin: Boolean? = null,
 )
 
-/** Beacon port block: p_(n) = base + (n - 41337) when OC_PHONE_LINK_PORT_BASE is set. */
 object PortBlock {
     const val DEFAULT_UDP_PORT = 41337
     const val DEFAULT_HTTPS_PORT = 41338
@@ -181,24 +168,20 @@ object PortBlock {
     const val DEFAULT_PROXY_PORT = 41340
     const val DEFAULT_TUNNEL_PORT = 41341
 
-    /** UDP probe destination from a shifted base (0 = default block). */
     fun udpPort(base: Int = 0): Int = shifted(DEFAULT_UDP_PORT, base)
     fun httpsPort(base: Int = 0): Int = shifted(DEFAULT_HTTPS_PORT, base)
     fun proxyPort(base: Int = 0): Int = shifted(DEFAULT_PROXY_PORT, base)
     fun shifted(n: Int, base: Int): Int = if (base != 0) base + (n - DEFAULT_UDP_PORT) else n
 
-    /** Derive the block base from a known /info httpsPort value. */
     fun baseFromHttpsPort(httpsPort: Int): Int =
         if (httpsPort == 0 || httpsPort == DEFAULT_HTTPS_PORT) 0 else httpsPort - (DEFAULT_HTTPS_PORT - DEFAULT_UDP_PORT)
 }
 
 object Fingerprint {
-    /** SHA-256 of DER bytes, lowercase hex (mirrors beacon fingerprintOf). */
     fun sha256Hex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) }
 
-    /** Strip PEM headers + all whitespace, base64-decode (mirrors beacon fingerprintOf :592-595). */
     fun pemToDer(pem: String): ByteArray {
         val b64 = pem.replace(Regex("-----BEGIN [^-]+-----"), "")
             .replace(Regex("-----END [^-]+-----"), "")
@@ -206,7 +189,6 @@ object Fingerprint {
         return java.util.Base64.getMimeDecoder().decode(b64)
     }
 
-    /** Short code shown on the PC panel: first 16 hex chars grouped by 4. */
     fun shortCode(fingerprint: String): String =
         fingerprint.lowercase().take(16).chunked(4).joinToString(" ")
 
@@ -215,21 +197,18 @@ object Fingerprint {
 }
 
 object Pin {
-    /** beacon pinPattern = /^\d{4}$/ — always ASCII digits, exactly 4. */
     private val PATTERN = Regex("^[0-9]{4}$")
 
     fun isValid(pin: String): Boolean = PATTERN.matches(pin)
 }
 
 object Health {
-    /** Beacon GET /health: {"ok":true,"agent":"...","upstream":"up"|"down","port":N}. */
     private val UPSTREAM = Regex("\"upstream\"\\s*:\\s*\"([^\"]*)\"")
 
     fun upstreamState(body: String): String = UPSTREAM.find(body)?.groupValues?.get(1) ?: ""
 }
 
 object PairRequest {
-    /** POST body for /setup and /auth: {pin, device?, name?}; device/name capped at 128 chars. */
     fun body(pin: String, device: String, name: String): String {
         val d = device.take(128)
         val n = name.take(128)
@@ -243,7 +222,6 @@ object PairRequest {
 }
 
 object CookieRotation {
-    /** Extract ocpl_key value from a Set-Cookie header value, or null. */
     fun ocplKeyFromSetCookie(header: String?): String? {
         if (header.isNullOrEmpty()) return null
         for (part in header.split(',')) {

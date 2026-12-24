@@ -17,12 +17,6 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSession
 import javax.net.ssl.X509TrustManager
 
-/**
- * Trust manager that accepts only a cert whose SHA-256(DER) fingerprint
- * equals [expectedFingerprint] (null = trust-on-first-use capture mode,
- * used only for the pre-pairing /info?pair=1 fetch; the captured
- * short code must then be compared by the user before PIN entry).
- */
 class PinnedTrustManager(
     @Volatile var expectedFingerprint: String?,
     @Volatile var capturedFingerprint: String? = null,
@@ -52,10 +46,8 @@ class BeaconClient(
         init(null, arrayOf(trustManager), java.security.SecureRandom())
     }
     private val hostnameVerifier = HostnameVerifier { _, session ->
-        // The pinned cert is self-signed for this PC; hostname safety comes
         // from the fingerprint pin (checked in the trust manager), not SANs.
         // Still require a TLS session with a peer cert so we never accept
-        // a connection where the pin check did not run.
         runCatching { session.peerCertificates.isNotEmpty() }.getOrDefault(false)
     }
     private val http = OkHttpClient.Builder()
@@ -88,7 +80,6 @@ class BeaconClient(
         }
     }
 
-    /** GET /info?pair=1 — unauthenticated pairing info (TOFU capture allowed). */
     fun fetchPairingInfo(pairInfoUrl: String): PairingInfo {
         val req = Request.Builder().url(pairInfoUrl).get().build()
         val res = execute(req)
@@ -96,7 +87,6 @@ class BeaconClient(
         val pairing = Json.parsePairingInfo(res.body)
         val captured = trustManager.capturedFingerprint
         // Prefer the wire fingerprint; the trust manager captured the same
-        // value from the cert when no pin was set yet.
         if (pairing.info.fingerprint.isEmpty() && captured != null) {
             return pairing.copy(info = pairing.info.copy(fingerprint = captured))
         }
@@ -117,7 +107,6 @@ class BeaconClient(
         else parsed.copy(ok = false, error = parsed.error ?: Json.parseError(res.body).error)
     }
 
-    /** GET /auth pre-check: {ok:true, hasPin:boolean}. */
     fun hasPin(agentBase: String): Boolean? {
         val req = Request.Builder().url(agentBase.trimEnd('/') + "/auth").get().build()
         val res = runCatching { execute(req) }.getOrNull() ?: return null
@@ -125,26 +114,15 @@ class BeaconClient(
         return Json.parsePairResult(res.body).hasPin
     }
 
-    /**
-     * True only when the beacon reports the OpenCode server itself up
-     * (GET /health upstream field). A beacon answering discovery while
-     * OpenCode is closed on the PC does not count as detected.
-     */
     fun upstreamIsUp(agentBase: String): Boolean =
         runCatching { Health.upstreamState(fetchHealth(agentBase)) }.getOrDefault("") == "up"
 
-    /** GET /health — unauthenticated beacon health. */
     fun fetchHealth(agentBase: String): String {
         val req = Request.Builder().url(agentBase.trimEnd('/') + "/health").get().build()
         val res = execute(req)
         return if (res.status in 200..299) res.body else throw IOException("HTTP ${res.status}")
     }
 
-    /**
-     * Authenticated proxy call: key rides the x-ocpl-key header (never the
-     * query string — that is WebSocket bootstrap only). Set-Cookie key
-     * rotation is captured on every response.
-     */
     fun proxyCall(proxyBase: String, path: String, method: String = "GET", jsonBody: String? = null): HttpResult {
         val url = proxyBase.trimEnd('/') + path
         val builder = Request.Builder().url(url)
@@ -169,10 +147,6 @@ class BeaconClient(
     companion object {
         const val PROBE = "OC_PHONE_LINK/1"
 
-        /**
-         * Active UDP probe: send PROBE to [host]:[udpPort] and unicast-reply
-         * wait. Returns the beacon publicInfo JSON, or null on timeout.
-         */
         fun udpProbe(host: String, udpPort: Int, timeoutMs: Int = 2500): String? {
             val socket = DatagramSocket()
             return try {
@@ -191,7 +165,6 @@ class BeaconClient(
             }
         }
 
-        /** Passive listen for the beacon's periodic broadcast payload. */
         fun udpListen(timeoutMs: Int = 3500, udpPort: Int = PortBlock.DEFAULT_UDP_PORT): String? {
             val socket = DatagramSocket()
             return try {

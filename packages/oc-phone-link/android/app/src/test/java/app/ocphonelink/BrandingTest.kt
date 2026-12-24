@@ -5,12 +5,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Regression guard for the 2.5.0 emergency correction: the rebuilt app shipped
- * with no launcher icon, a bare light theme, and default Material3 colors,
- * ignoring the canonical brand in assets/icon.svg (#0B0F14 / #EEF3F6 / #4DD4E8).
- * These checks read the shipped sources so the bare state cannot return.
- */
 class BrandingTest {
 
     private fun mainDir(): File {

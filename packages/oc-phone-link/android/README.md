@@ -48,9 +48,9 @@ signing. Unit tests do not need signing material.
   with live polling (list 5s, thread 2.5s while idle) and adaptive widths (centred capped at medium,
   permanent drawer plus thread at expanded).
 - `app/src/main/res/drawable/ic_launcher_background.xml` /
-  `ic_launcher_foreground.xml` + `res/mipmap-anydpi-v26/` — adaptive launcher
-  icon traced from `../../assets/icon.svg`; `res/values/themes.xml` is the
+  `ic_launcher_foreground.xml` + `app/src/main/res/mipmap-anydpi-v26/` — adaptive launcher
+  icon traced from `../assets/icon.svg`; `app/src/main/res/values/themes.xml` is the
   matching dark window theme (`#0B0F14`). `BrandingTest` guards the icon,
   label, theme and Compose brand scheme so a bare rebuild cannot regress.
   The app is a thin client: OpenCode runs on the PC and the phone renders
-  the beacon-proxied session API locally (see `data/Sessions.kt`).
+  the beacon-proxied session API locally (see `app/src/main/java/app/ocphonelink/data/Sessions.kt`).

@@ -6,14 +6,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Regression guard for the dead Pair button: the PIN and manual-address
- * effects cleared their pending state as their first statement, removing
- * the LaunchedEffect from composition and cancelling it before the
- * network call could complete. Taps set `busy` and then did nothing:
- * no request reached the beacon, no message, button stuck disabled.
- * Pending state must be cleared only after the call has run.
- */
 class PairingSourceTest {
 
     private fun appUi(): String {

@@ -4,13 +4,11 @@
 
 ## Install
 
-Open [`packages/`](packages), or take a row from the catalog below. Each package installs on its own; nothing here requires the whole repository, and the root manifest is `private: true`, so there is nothing to install for the index itself.
+Open [`packages/`](packages) and take a row from the catalog below. Each package installs on its own; the root manifest is `private: true`.
 
 ## Use it
 
-The catalog is grouped **Plugin → MCP → CLI → Repo**. Each package row links to its README and npm page; `oc-phone-link` also links its Android APK.
-
-Versions live in each package.json — this index is static; npm shows the published version on each row's linked npm page.
+Catalog grouped **Plugin → MCP → CLI → Repo**; each row links its README and npm page (`oc-phone-link` also its APK). Versions live in each `package.json`; this index is static.
 
 | Package | Kind | Version | What it does | Install |
 | --- | --- | --- | --- | --- |
@@ -47,8 +45,7 @@ bun run check
 bun run pack:check
 ```
 
-`bun run check` runs the vocabulary and launcher guards, the index check and its self-test, the docs check and its self-test, the host-deps check and its self-test, then every workspace's own check. `bun run pack:check` adds a build and verifies each tarball.
-Pre-push hook: run `git config core.hooksPath .githooks` once; it runs `actionlint` on `.github/workflows` if installed (install: https://github.com/rhysd/actionlint/releases, or set `ACTIONLINT`), otherwise it skips.
+`bun run check` runs the vocabulary, launcher, index, docs and host-deps guards (with self-tests), then every workspace's own check; `bun run pack:check` adds a build and verifies each tarball. Pre-push hook: `git config core.hooksPath .githooks` once (runs `actionlint` on workflows if installed, else skips).
 
 ```text
 oc-collections/
@@ -59,7 +56,7 @@ oc-collections/
 `-- .github/     workflows, templates and dependabot config
 ```
 
-A `<package>@<version>` tag is the release: `docs/RELEASE.md` derives each package's version from the commits since its last tag before you tag, then publishes that one package over OIDC with provenance. History lives in `CHANGELOG.md`, at the root for the index and beside each listed package for its release.
+A `<package>@<version>` tag releases that package to npm (`docs/RELEASE.md`); the GitHub Release upserts on the fixed `<package>` tag with the latest commit and date. History lives in `CHANGELOG.md`.
 
 ## Status
 

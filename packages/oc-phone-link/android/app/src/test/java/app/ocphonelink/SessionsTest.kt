@@ -50,7 +50,6 @@ class SessionParseTest {
         assertEquals("Plan the migration", msgs[0].text)
         assertEquals(111L, msgs[0].created)
         assertEquals(ChatRole.ASSISTANT, msgs[1].role)
-        // reasoning/tool text must not leak; only type=text parts concatenate
         assertEquals("Here is the plan. Second part.", msgs[1].text)
         assertEquals(ChatRole.SYSTEM, msgs[2].role)
         assertEquals("note", msgs[2].text)

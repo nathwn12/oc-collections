@@ -1,25 +1,3 @@
-# The gate. Five jobs on four lanes: `static` runs the no-install checks on
-# Windows; `docs` carries the folded docs-report checks on Ubuntu (lychee
-# downloads a Linux binary, so it cannot run on the Windows runner); `plan`
-# derives the per-package check matrix from the shared plan; `check` runs one
-# leg per workspace on Windows through the scoped wrapper
-# (`node scripts/workspace-run.mjs check --package <name>`), so a red package
-# fails its own leg instead of the whole monorepo gate; `posix` runs janua's
-# own tests on Ubuntu, where its POSIX pipe path executes instead of skipping.
-#
-# `npm run check` stays the documented root gate: scripts/check-docs.mjs, then
-# its selftest, then scripts/workspace-run.mjs check, which runs each
-# workspace's own `check` exactly as named in scripts/workspace-plan.mjs
-# (fail-closed: a workspace missing from the plan is an error, never a skip).
-#
-# The matrix legs set OC_CHECK_CACHE=0 on purpose: the content cache exists to
-# make a local re-run cheap, but a gate that skips is not a gate. Every leg
-# proves its package from a clean install; only the bun *download* cache is
-# shared between runs.
-#
-# Scope comes from the GitHub API, never from a full checkout of untrusted PR
-# code. Every job checks out fetch-depth: 1. A docs-only change keeps the
-# required check (`static`) green and skips the build lanes.
 name: ci
 
 on:
@@ -39,15 +17,12 @@ on:
   pull_request:
   workflow_dispatch:
 
-# Cancel older PR runs on the same ref instead of stacking them. A run on the
-# default branch always finishes: the run that gates it is the one that reports.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
   contents: read
-  # The scope steps list PR files through gh; a read token is enough.
   pull-requests: read
 
 env:
@@ -61,8 +36,6 @@ jobs:
   static:
     if: ${{ github.ref_type != 'tag' }}
     runs-on: windows-latest
-    # No install: tracked-file facts, structural checks and Node scripts that
-    # need only the tree. Fails in about a second on a missing file.
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -84,8 +57,6 @@ jobs:
           else
             changed=""
           fi
-          # An empty list (dispatch, all-zero before, or an API failure) is
-          # fail-closed: run the gate rather than silently skipping it.
           if [ -n "$changed" ] && ! printf '%s\n' "$changed" | grep -qvE "$docs"; then
             echo "code=false" >> "$GITHUB_OUTPUT"
           else
@@ -96,8 +67,6 @@ jobs:
         with:
           node-version: 22
 
-      # Cheap guard first: a missing licence, README, changelog or signature is
-      # a tracked-file fact, answered in about a second with no install.
       - name: Index files present
         if: steps.scope.outputs.code == 'true'
         run: git ls-files --error-unmatch README.md LICENSE CHANGELOG.md assets/signature-glyph.svg
@@ -125,10 +94,7 @@ jobs:
         run: |
           echo "scope: ${{ steps.scope.outputs.code == 'true' && 'code changed - the full gate ran' || 'docs-only - build skipped, the check stays green' }}"
 
-  # Folded in from docs-report.yml, which branch protection does not require.
-  # Kept on ubuntu-latest: lychee's action unpacks an x86_64-linux binary.
   docs:
-    # docs-report.yml was pull_request-only; keep push runs lean.
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -147,11 +113,6 @@ jobs:
         with:
           args: --no-progress --offline '**/*.md'
 
-  # One leg per workspace, fanned out from the shared plan. A leg proves only
-  # its own package (`--package`), with the content cache off: a gate that
-  # skips is not a gate. Logs stay small because each leg carries one
-  # package's output, and a flake fails its own leg while the rest still
-  # report. The full local gate (`npm run check`) remains the pre-push proof.
   plan:
     if: ${{ github.ref_type != 'tag' }}
     runs-on: windows-latest
@@ -181,10 +142,6 @@ jobs:
     needs: plan
     if: github.event_name != 'push'
     runs-on: windows-latest
-    # oc-harness-setup alone is ~51s locally (real npm installs plus a
-    # packed-tarball install) and a Windows runner is slower than this box,
-    # so 15 minutes bounds one package with headroom instead of the
-    # 360-minute default.
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -221,18 +178,11 @@ jobs:
         with:
           node-version: 22
 
-      # bun is the package manager and a gate dependency for every leg: the
-      # workspace scripts invoke `bun run`, and oc-flight-deck's check is
-      # `bun run typecheck && bun test`. Pinned to the version the root
-      # manifest's `packageManager` names (bun@1.5.0).
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         if: steps.scope.outputs.code == 'true'
         with:
           bun-version: 1.5.0
 
-      # The key prefix differs from release.yml's `-bun-` cache, which holds
-      # node_modules; these two archives must never be restored into each
-      # other's paths.
       - name: Cache bun downloads
         if: steps.scope.outputs.code == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -265,12 +215,6 @@ jobs:
         run: |
           echo "scope: ${{ steps.scope.outputs.code == 'true' && 'code changed - the full gate ran' || 'docs-only - build skipped, the check stays green' }}"
 
-  # janua's pipe path has POSIX-only branches: a detached child leading its own
-  # process group, and negative-pid group kills. The Windows matrix legs skip
-  # the descendant test, so this job runs the pipe test where that branch
-  # executes. The upgrade tests run here too: they reach the POSIX branch of
-  # the npm command line and the home/pointer/launcher rules, and use an
-  # injected installer, so they need no registry.
   posix:
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
@@ -350,31 +294,34 @@ jobs:
         with:
           node-version: 22
 
-      - name: Create the GitHub Release
+      - name: Upsert the GitHub Release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
           NOTES: ${{ runner.temp }}/release-notes.md
         run: |
           set -euo pipefail
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            echo "GitHub Release $TAG already exists; skipping"
-            exit 0
-          fi
+          SUBJECT="$(git log -1 --format=%s "$SHA")"
+          DATE="$(git log -1 --format=%cs "$SHA")"
+          export SUBJECT DATE
           node --input-type=module -e '
             import fs from "node:fs";
-            import path from "node:path";
-            import { ROOT } from "./scripts/workspace-plan.mjs";
             import { parseTag, resolvePackage } from "./scripts/release-target.mjs";
-            import { highestTag, readOwnedCommits, readTags } from "./scripts/derive-release.mjs";
             const tag = parseTag(process.env.TAG);
-            const target = resolvePackage(tag.name);
-            const dir = path.relative(ROOT, target.dir).split(path.sep).join("/");
-            const tags = readTags().filter((t) => t !== process.env.TAG);
-            const prev = highestTag(tags, tag.name);
-            const { commits } = readOwnedCommits(prev ? prev.tag : null, dir, ROOT, prev ? prev.version : null);
-            const lines = commits.map((c) => `- ${c.subject} (${c.sha.slice(0, 7)})`);
-            fs.writeFileSync(process.env.NOTES, `# ${tag.name}@${tag.version}\n\n${lines.length > 0 ? lines.join("\n") : "- (no scoped commits)"}\n`);
+            resolvePackage(tag.name);
+            const sha = process.env.SHA;
+            fs.writeFileSync(process.env.NOTES, `# ${tag.name}@${tag.version}\n\n- Latest: ${process.env.SUBJECT} (${sha.slice(0, 7)})\n- Date: ${process.env.DATE}\n`);
+            fs.appendFileSync(process.env.GITHUB_ENV, `FIXED=${tag.name}\n`);
           '
-          gh release create "$TAG" --title "$TAG" --notes-file "$NOTES" --verify-tag
+          if gh release view "$FIXED" > /dev/null 2>&1; then
+            gh release edit "$FIXED" --title "$FIXED" --notes-file "$NOTES"
+          else
+            gh release create "$FIXED" --title "$FIXED" --notes-file "$NOTES" --target "$SHA"
+          fi
+          shopt -s nullglob
+          assets=("$RUNNER_TEMP/release-assets"/*)
+          if [ ${#assets[@]} -gt 0 ]; then
+            gh release upload "$FIXED" "${assets[@]}" --clobber
+          fi

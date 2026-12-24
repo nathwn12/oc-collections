@@ -1,8 +1,3 @@
-// workspace-plan.test.mjs - the shared plan derivation, proven offline.
-//
-// Fixtures are miniature roots under the OS temp dir: a root manifest with a
-// packages/* workspace glob and package dirs with or without a manifest.
-// Nothing touches this repo's tree. checkPlan cases are pure plan/dir lists.
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import fs from "node:fs"

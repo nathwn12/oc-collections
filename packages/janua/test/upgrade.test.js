@@ -164,7 +164,6 @@ try {
     home,
     install: ({ prefix, version: v }) => {
       writeFileSync(flag, 'installing');
-      // Hold the lock long enough to collide, without spinning a core.
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(delay));
       rmSync(prefix, { recursive: true, force: true });
       cpSync(join(fixtures, v), prefix, { recursive: true });

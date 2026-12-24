@@ -1,12 +1,7 @@
 name: dependabot-auto-merge
 
-# Auto-merge is armed, never forced: GitHub's native auto-merge still waits for
-# every required check and review. No PR code is checked out or executed here;
-# only the API and Dependabot's signed metadata are read.
 on:
   pull_request: # zizmor: ignore[dangerous-triggers] -- Dependabot auto-merge needs a write token;
-    # no PR code is checked out: only the API and Dependabot's signed metadata are read,
-    # and the job is gated on the PR author being dependabot[bot].
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
@@ -20,7 +15,6 @@ concurrency:
 
 jobs:
   auto-merge:
-    # Dependabot only. A fork or a human never gets a write token from this job.
     if: github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
     env:

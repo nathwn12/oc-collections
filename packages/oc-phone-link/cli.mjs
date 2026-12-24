@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-// oc-phone-link command line: status and manual reset only.
-// The PIN and device keys persist across restarts and updates; nothing
-// clears them automatically. Reset runs only when someone runs this
-// command (or asks their agent to) on the PC that owns the state.
 import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { join } from "node:path";

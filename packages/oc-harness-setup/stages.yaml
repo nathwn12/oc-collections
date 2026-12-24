@@ -1,4 +1,3 @@
-# Shipped stage registry. Data only: code reads stage order and ids from here.
 version: 1
 stages:
   - id: preflight

@@ -23,7 +23,7 @@ class PayloadParseTest {
         assertEquals("DESKTOP-TEST", info.name)
         assertEquals("https://192.168.1.50:41340", info.url)
         assertEquals("https://192.168.1.50:41338", info.agentUrl)
-        assertEquals(28894, info.port) // upstream OpenCode port, not a beacon port
+assertEquals(28894, info.port)
         assertEquals(listOf("192.168.1.50"), info.hosts)
         assertEquals(64, info.fingerprint.length)
         assertEquals(1760000000000L, info.ts)
@@ -54,7 +54,6 @@ class PayloadParseTest {
 
 class FingerprintTest {
     @Test fun sha256HexKnownVector() {
-        // SHA-256("") = e3b0c442...
         assertEquals(
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
             Fingerprint.sha256Hex(ByteArray(0))
@@ -110,7 +109,6 @@ class PairRequestTest {
         val body = PairRequest.body("4821", "d".repeat(200), "n".repeat(200))
         val result = Json.parsePairResult("""{"ok":true,"key":"abc"}""")
         assertTrue(result.ok)
-        // Extracted device value length check via regex-free parse of our own body:
         assertTrue(body.length < 400)
         assertFalse(body.contains("\"device\":\"" + "d".repeat(129)))
     }

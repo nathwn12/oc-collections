@@ -2,8 +2,10 @@
 
 A `<package>@<version>` tag is the release. `.github/workflows/release.yml`
 publishes that one package to npm; the `github-release` job in
-`.github/workflows/ci.yml` creates the GitHub Release for the same tag. The two
-workflows trigger independently on the tag push and neither needs the other.
+`.github/workflows/ci.yml` upserts the one GitHub Release per package on the
+fixed `<package>` tag, refreshing the latest commit and date in the body.
+The two workflows trigger independently on the tag push and neither needs
+the other.
 
 ## Tag
 

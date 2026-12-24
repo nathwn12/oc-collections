@@ -11,12 +11,6 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/**
- * Persists pairing state (48-hex device key, pinned TLS fingerprint, proxy
- * URL, device id, last-proven host) with values encrypted by an
- * Android-Keystore AES-GCM key. The plaintext key never touches disk.
- * allowBackup=false in the manifest keeps this off cloud backups.
- */
 class PairingStore(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences("ocpl-pairing", Context.MODE_PRIVATE)
@@ -103,7 +97,6 @@ class PairingStore(context: Context) {
         get() = prefs.getInt("proxy_port", 0)
         set(v) = prefs.edit().putInt("proxy_port", v).apply()
 
-    /** Beacon protocol v from /info (0 = unknown/not stored by older builds). */
     var beaconV: Int
         get() = prefs.getInt("beacon_v", 0)
         set(v) = prefs.edit().putInt("beacon_v", v).apply()
