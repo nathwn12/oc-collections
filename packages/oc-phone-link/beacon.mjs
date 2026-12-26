@@ -1412,6 +1412,7 @@ async function handleLoopback(req, res) {
 }
 let traySpawn = spawn;
 let trayProc = null;
+let beaconOwner = null;
 
 function trayPlan(overrides) {
   const o = overrides || {};
@@ -1447,13 +1448,20 @@ function startTray(overrides) {
     const child = traySpawn(plan.exe, plan.args, plan.options);
     if (!child) return null;
     if (typeof child.unref === "function") child.unref();
+    trayProc = child;
+    const exited = (code, signal) => {
+      if (trayProc !== child) return;
+      trayProc = null;
+      log("tray exited", code === null || code === undefined ? "signal " + (signal || "?") : "code " + code);
+    };
     if (typeof child.on === "function") {
       child.on("error", (e) => {
         log("tray spawn failed", (e && (e.code || e.message)) || "error");
         if (trayProc === child) trayProc = null;
       });
+      child.on("exit", exited);
+      child.on("close", exited);
     }
-    trayProc = child;
     log("tray started");
     return child;
   } catch (e) {
@@ -1614,23 +1622,26 @@ export function startBeacon(opts) {
   }));
 
   const stop = () => {
+    const owns = beaconOwner === stop;
     stopping = true;
     for (const timer of retryTimers) clearTimeout(timer);
     retryTimers.clear();
     clearInterval(announce);
     clearInterval(aliveTimer);
-    stopTray();
+    if (owns) stopTray();
     try { if (udp) udp.close(); } catch {}
     for (const sock of upgradeSockets) { try { sock.destroy(); } catch {} }
     upgradeSockets.clear();
-    try { agent.destroy(); } catch {}
+    if (owns) { try { agent.destroy(); } catch {} }
     for (const srv of servers) {
       try { srv.closeAllConnections(); } catch {}
       try { srv.close(); } catch {}
     }
+    if (owns) beaconOwner = null;
     if (globalThis[Symbol.for("oc-phone-link.beacon")] === stop) globalThis[Symbol.for("oc-phone-link.beacon")] = null;
     log("beacon stopped");
   };
+  beaconOwner = stop;
   globalThis[Symbol.for("oc-phone-link.beacon")] = stop;
   return stop;
 }

@@ -33,6 +33,7 @@ async function blockBindable(base) {
 }
 const BASE = (await blockBindable(49500)) ? 49500 : 51200;
 const HTTPS_PORT = BASE + 1;
+const LOOPBACK_PORT = BASE + 2;
 const PROXY_PORT = BASE + 3;
 process.env.OC_PHONE_LINK_DATA_DIR = DIR;
 process.env.OC_PHONE_LINK_BIND_HOST = "127.0.0.1";
@@ -239,6 +240,14 @@ async function waitForHealth() {
   return pollUntil("beacon /health", async () => {
     const r = await httpsGet(HTTPS_PORT, "/health");
     return r.status === 200 ? r : null;
+  });
+}
+async function waitForAllListeners() {
+  return pollUntil("beacon listeners", async () => {
+    const agent = await httpsGet(HTTPS_PORT, "/health");
+    const proxyPort = await httpsGet(PROXY_PORT, "/info");
+    const panel = await httpCall(LOOPBACK_PORT, "/");
+    return agent.status === 200 && proxyPort.status && panel.status ? [agent, proxyPort, panel] : null;
   });
 }
 let stubDirCache = null;
@@ -1905,11 +1914,25 @@ describe("socket integration", { concurrency: false }, () => {
 
 describe("lifecycle teardown", { concurrency: false }, () => {
   const G = Symbol.for("oc-phone-link.beacon");
+  const WIN32 = { platform: "win32", env: process.env, exeExists: true, testSeam: false };
   const clearBeacon = () => {
     const s = globalThis[G];
     if (typeof s === "function") { try { s(); } catch {} }
     globalThis[G] = null;
   };
+  function fakeTray() {
+    const children = [];
+    const spawnFn = () => {
+      const child = new EventEmitter();
+      child.killCalls = 0;
+      child.unrefCalls = 0;
+      child.kill = () => { child.killCalls += 1; };
+      child.unref = () => { child.unrefCalls += 1; };
+      children.push(child);
+      return child;
+    };
+    return { children, spawnFn };
+  }
 
   test("stop() destroys the module-level keep-alive HttpAgent", async () => {
     clearBeacon();
@@ -1923,7 +1946,8 @@ describe("lifecycle teardown", { concurrency: false }, () => {
   test("stop() calls closeAllConnections() before close() on every server", async () => {
     clearBeacon();
     const stop = startBeacon();
-    await waitForHealth();
+    const up = await waitForAllListeners();
+    assert.equal(up.length, 3, "all three listeners answer before teardown");
     serverCloseSeq = [];
     stop();
     assert.ok(serverCloseSeq.includes("all"), "stop() called srv.closeAllConnections()");
@@ -1943,6 +1967,63 @@ describe("lifecycle teardown", { concurrency: false }, () => {
     assert.equal(globalThis[G], current, "the stale teardown did not tear down the reloaded beacon");
     t2();
     assert.equal(globalThis[G], null, "the reloaded beacon is torn down by its own teardown");
+  });
+
+  test("a late teardown from an earlier setup leaves the reloaded beacon's tray and shared HttpAgent alone", async () => {
+    clearBeacon();
+    const tray = fakeTray();
+    const prevSpawn = __test.setTraySpawn(tray.spawnFn);
+    try {
+      const t1 = plugin.setup({});
+      await waitForHealth();
+      const a = __test.startTray(WIN32);
+      assert.equal(__test.trayChild(), a, "the first beacon owns tray A");
+      const t2 = plugin.setup({});
+      await waitForHealth();
+      const b = __test.startTray(WIN32);
+      assert.equal(__test.trayChild(), b, "the reloaded beacon owns tray B");
+      assert.notEqual(b, a, "tray B replaces tray A");
+      a.killCalls = 0;
+      agentDestroyCalls = 0;
+      t1();
+      assert.equal(__test.trayChild(), b, "the stale teardown left the reloaded tray tracked");
+      assert.equal(a.killCalls, 0, "the stale teardown did not kill tray A again");
+      assert.equal(b.killCalls, 0, "the stale teardown did not kill the live tray B");
+      assert.equal(agentDestroyCalls, 0, "the stale teardown left the shared keep-alive agent alive");
+      assert.equal((await httpsGet(HTTPS_PORT, "/health")).status, 200, "the live beacon still serves");
+      t2();
+      assert.equal(b.killCalls, 1, "the owning teardown kills its own tray");
+      assert.equal(__test.trayChild(), null, "the tray handle is cleared");
+      assert.equal(globalThis[G], null, "the beacon handle is cleared");
+    } finally { __test.stopTray(); __test.setTraySpawn(prevSpawn); }
+  });
+
+  test("a tray that exits clears the tracked handle, logs, and allows a respawn", () => {
+    clearBeacon();
+    const tray = fakeTray();
+    const prevSpawn = __test.setTraySpawn(tray.spawnFn);
+    try {
+      const a = __test.startTray(WIN32);
+      assert.equal(__test.trayChild(), a, "tray A is tracked");
+      const before = existsSync(__test.paths.log) ? readFileSync(__test.paths.log, "utf8") : "";
+      a.emit("exit", 0, null);
+      const added = (existsSync(__test.paths.log) ? readFileSync(__test.paths.log, "utf8") : "").slice(before.length);
+      assert.equal(__test.trayChild(), null, "an exited tray is no longer tracked");
+      assert.match(added, /tray[^\n]*exit/i, "the tray exit is logged");
+      assert.ok(!added.includes(__test.getState().pairCode), "no pair code in the tray exit log");
+      assert.ok(!added.includes(__test.getState().owner), "no owner token in the tray exit log");
+      const b = __test.startTray(WIN32);
+      assert.equal(tray.children.length, 2, "the next startTray spawns a fresh child");
+      assert.ok(b && b !== a, "the new child replaces the dead one");
+      assert.equal(__test.trayChild(), b, "the new child is tracked");
+      a.emit("close", 0, null);
+      assert.equal(__test.trayChild(), b, "a stale close from the dead child cannot clear the live handle");
+      const before2 = existsSync(__test.paths.log) ? readFileSync(__test.paths.log, "utf8") : "";
+      b.emit("exit", 1, null);
+      const added2 = (existsSync(__test.paths.log) ? readFileSync(__test.paths.log, "utf8") : "").slice(before2.length);
+      assert.equal(__test.trayChild(), null, "the live child's exit clears the handle");
+      assert.equal(added2.match(/tray[^\n]*exit/gi)?.length, 1, "exit and close on one child log exactly once");
+    } finally { __test.stopTray(); __test.setTraySpawn(prevSpawn); }
   });
 });
 

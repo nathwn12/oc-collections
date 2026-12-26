@@ -412,6 +412,19 @@ private fun CodeScreen(
             Text("Enter the 6-digit pair code", style = MaterialTheme.typography.titleMedium, color = BrandOnDark)
             Spacer(Modifier.height(4.dp))
             Text("PC: " + info.name + " (" + info.agent + ")", style = MaterialTheme.typography.bodySmall, color = BrandMuted)
+            if (Fingerprint.isValid(info.fingerprint)) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Short fingerprint: " + Fingerprint.shortCode(info.fingerprint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = BrandOnDark,
+                )
+                Text(
+                    "Compare it with the short code in the Pairing section of the PC panel (or the Windows tray) before you enter the code.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = BrandMuted,
+                )
+            }
             Spacer(Modifier.height(4.dp))
             Text(
                 "Type the 6-digit code shown in the Windows tray on your PC.",

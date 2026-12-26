@@ -15,6 +15,11 @@ on:
         required: true
         type: boolean
         default: true
+      release_tag:
+        description: 'GitHub Release to attach to when it differs from the tag (blank uses the tag)'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -30,6 +35,7 @@ jobs:
       cancel-in-progress: false
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
+      RELEASE_INPUT: ${{ inputs.release_tag }}
       EVENT_NAME: ${{ github.event_name }}
       DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
       OCPL_KEYSTORE_B64: ${{ secrets.OCPL_KEYSTORE_B64 }}
@@ -48,6 +54,8 @@ jobs:
       - name: Resolve the release tag
         id: target
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           err="$RUNNER_TEMP/android-apk-resolve.err"
@@ -61,30 +69,49 @@ jobs:
             echo "::error::tag ${TAG} belongs to ${name}; android-apk builds oc-phone-link only"
             exit 1
           fi
+          release_exists() {
+            gh release view "$1" --json tagName > /dev/null 2>&1
+          }
+          if [ -n "${RELEASE_INPUT:-}" ]; then
+            release="$RELEASE_INPUT"
+            resolved_from="the release_tag input"
+          elif release_exists "$TAG"; then
+            release="$TAG"
+            resolved_from="the versioned release ${TAG}"
+          else
+            release="$name"
+            resolved_from="the package name, because the versioned release ${TAG} does not exist"
+          fi
           {
             echo "tag=$TAG"
             echo "name=$name"
             echo "version=$version"
+            echo "release=$release"
           } >> "$GITHUB_OUTPUT"
           echo "tag ${TAG}: package ${name}, version ${version}"
+          echo "release ${release} (resolved from ${resolved_from})"
 
       - name: Wait for the GitHub Release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ steps.target.outputs.release }}
         run: |
           set -euo pipefail
-          for attempt in $(seq 1 30); do
-            if gh release view "$TAG" --json tagName --jq .tagName > /dev/null 2>&1; then
-              echo "release ${TAG} exists (attempt ${attempt}/30)"
+          for attempt in $(seq 1 12); do
+            if gh release view "$RELEASE" --json tagName --jq .tagName > /dev/null 2>&1; then
+              echo "release ${RELEASE} exists (attempt ${attempt}/12)"
               exit 0
             fi
-            echo "attempt ${attempt}/30: release ${TAG} not visible yet; waiting 10s"
-            if [ "$attempt" -lt 30 ]; then
+            if [ "$attempt" -eq 1 ]; then
+              echo "::warning::release ${RELEASE} not found on the first attempt; waiting up to 2 minutes for the release to appear"
+            fi
+            echo "attempt ${attempt}/12: release ${RELEASE} not visible yet; waiting 10s"
+            if [ "$attempt" -lt 12 ]; then
               sleep 10
             fi
           done
-          echo "::error::GitHub Release ${TAG} does not exist after 30 attempts; nothing was uploaded"
+          echo "::error::GitHub Release ${RELEASE} does not exist after 12 attempts (2 min); nothing was uploaded. It was resolved as ${RELEASE} by the release resolution in the Resolve step; re-run with the release_tag input set to the release name to use."
           exit 1
 
       - name: Check the signing secrets
@@ -257,25 +284,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ASSET_DIR: ${{ runner.temp }}/ocpl
+          RELEASE: ${{ steps.target.outputs.release }}
         run: |
           set -euo pipefail
           hash="$(cut -d' ' -f1 "${ASSET_DIR}/SHA256SUMS.txt")"
           if [ "$DRY_RUN" = "true" ]; then
-            echo "gh release upload \"${TAG}\" \"${ASSET_DIR}/oc-phone-link.apk\" \"${ASSET_DIR}/SHA256SUMS.txt\" --clobber"
+            echo "gh release upload \"${RELEASE}\" \"${ASSET_DIR}/oc-phone-link.apk\" \"${ASSET_DIR}/SHA256SUMS.txt\" --clobber"
             echo "sha256 ${hash}"
-            echo "::notice::dry run: nothing uploaded to ${TAG}; oc-phone-link.apk sha256 ${hash}"
+            echo "::notice::dry run: nothing uploaded to ${RELEASE}; oc-phone-link.apk sha256 ${hash}"
             exit 0
           fi
-          gh release upload "$TAG" "${ASSET_DIR}/oc-phone-link.apk" "${ASSET_DIR}/SHA256SUMS.txt" --clobber
-          gh release view "$TAG" --json assets --jq '.assets[].name' > "${ASSET_DIR}/release-assets.txt"
+          gh release upload "$RELEASE" "${ASSET_DIR}/oc-phone-link.apk" "${ASSET_DIR}/SHA256SUMS.txt" --clobber
+          gh release view "$RELEASE" --json assets --jq '.assets[].name' > "${ASSET_DIR}/release-assets.txt"
           for asset in oc-phone-link.apk SHA256SUMS.txt; do
             if ! grep -qx "$asset" "${ASSET_DIR}/release-assets.txt"; then
-              echo "::error::${asset} is not listed on release ${TAG} after upload"
+              echo "::error::${asset} is not listed on release ${RELEASE} after upload"
               exit 1
             fi
-            echo "release ${TAG} lists ${asset}"
+            echo "release ${RELEASE} lists ${asset}"
           done
-          echo "release ${TAG} carries oc-phone-link.apk (sha256 ${hash}) and SHA256SUMS.txt"
+          echo "release ${RELEASE} carries oc-phone-link.apk (sha256 ${hash}) and SHA256SUMS.txt"
 
       - name: Write the run summary
         if: always()
@@ -283,6 +311,7 @@ jobs:
         env:
           READY: ${{ steps.signing.outputs.ready }}
           VERSION: ${{ steps.target.outputs.version }}
+          RELEASE: ${{ steps.target.outputs.release }}
         run: |
           set -uo pipefail
           hash="not built"
@@ -300,7 +329,7 @@ jobs:
             echo ""
             echo "### android-apk summary"
             echo ""
-            echo "- release: \`${TAG}\`"
+            echo "- release: \`${RELEASE}\`"
             echo "- version: \`${VERSION:-unknown}\`"
             echo "- apk sha256: \`${hash}\`"
             echo "- outcome: ${outcome}"
