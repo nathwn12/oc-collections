@@ -14,7 +14,6 @@ import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.SSLContext
-import javax.net.ssl.SSLSession
 import javax.net.ssl.X509TrustManager
 
 class PinnedTrustManager(
@@ -38,8 +37,8 @@ class PinnedTrustManager(
 
 class BeaconClient(
     pinnedFingerprint: String?,
-    deviceKeyProvider: () -> String?,
-    onKeyRotated: (String) -> Unit,
+    @Suppress("unused") deviceKeyProvider: () -> String? = { null },
+    @Suppress("unused") onKeyRotated: (String) -> Unit = {},
 ) {
     private val trustManager = PinnedTrustManager(pinnedFingerprint)
     private val sslContext: SSLContext = SSLContext.getInstance("TLS").apply {
@@ -59,9 +58,6 @@ class BeaconClient(
         .retryOnConnectionFailure(false)
         .build()
 
-    private val keyProvider: () -> String? = deviceKeyProvider
-    private val keyRotated: (String) -> Unit = onKeyRotated
-
     var capturedFingerprint: String?
         get() = trustManager.capturedFingerprint
         set(v) { trustManager.capturedFingerprint = v }
@@ -70,13 +66,12 @@ class BeaconClient(
         get() = trustManager.expectedFingerprint
         set(v) { trustManager.expectedFingerprint = v }
 
-    class HttpResult(val status: Int, val body: String, val setCookie: String?)
+    class HttpResult(val status: Int, val body: String)
 
     private fun execute(request: Request): HttpResult {
         http.newCall(request).execute().use { resp ->
             val body = resp.body?.string() ?: ""
-            val setCookie = resp.headers("Set-Cookie").joinToString(",").ifEmpty { null }
-            return HttpResult(resp.code, body, setCookie)
+            return HttpResult(resp.code, body)
         }
     }
 
@@ -84,34 +79,30 @@ class BeaconClient(
         val req = Request.Builder().url(pairInfoUrl).get().build()
         val res = execute(req)
         if (res.status != 200) throw IOException("HTTP ${res.status} from $pairInfoUrl")
-        val pairing = Json.parsePairingInfo(res.body)
+        var pairing = Json.parsePairingInfo(res.body)
         val captured = trustManager.capturedFingerprint
-        // Prefer the wire fingerprint; the trust manager captured the same
         if (pairing.info.fingerprint.isEmpty() && captured != null) {
-            return pairing.copy(info = pairing.info.copy(fingerprint = captured))
+            pairing = pairing.copy(info = pairing.info.copy(fingerprint = captured))
+        }
+        val bodyFp = pairing.info.fingerprint
+        if (Fingerprint.isValid(bodyFp) && captured != null && !bodyFp.equals(captured, ignoreCase = true)) {
+            throw IOException("fingerprint mismatch")
         }
         return pairing
     }
 
-    fun pair(pin: String, device: String, name: String, agentBase: String, setup: Boolean): PairResult {
-        val url = agentBase.trimEnd('/') + if (setup) "/setup" else "/auth"
-        val body = PairRequest.body(pin, device, name)
+    fun pair(code: String, device: String, name: String, agentBase: String): PairResult {
+        val url = agentBase.trimEnd('/') + "/pair"
+        val body = PairRequest.body(code, device, name)
             .toRequestBody("application/json".toMediaType())
         val req = Request.Builder().url(url).post(body)
             .header("Content-Type", "application/json").build()
         val res = runCatching { execute(req) }.getOrElse { e ->
-            throw IOException(if (e is SocketTimeoutException) "timeout" else (e.message ?: "network error"), e)
+            throw IOException(if (e is SocketTimeoutException || e.cause is SocketTimeoutException) "timeout" else (e.message ?: "network error"), e)
         }
         val parsed = Json.parsePairResult(res.body)
         return if (res.status in 200..299) parsed.copy(ok = parsed.ok || res.status == 200)
         else parsed.copy(ok = false, error = parsed.error ?: Json.parseError(res.body).error)
-    }
-
-    fun hasPin(agentBase: String): Boolean? {
-        val req = Request.Builder().url(agentBase.trimEnd('/') + "/auth").get().build()
-        val res = runCatching { execute(req) }.getOrNull() ?: return null
-        if (res.status !in 200..299) return null
-        return Json.parsePairResult(res.body).hasPin
     }
 
     fun upstreamIsUp(agentBase: String): Boolean =
@@ -121,27 +112,6 @@ class BeaconClient(
         val req = Request.Builder().url(agentBase.trimEnd('/') + "/health").get().build()
         val res = execute(req)
         return if (res.status in 200..299) res.body else throw IOException("HTTP ${res.status}")
-    }
-
-    fun proxyCall(proxyBase: String, path: String, method: String = "GET", jsonBody: String? = null): HttpResult {
-        val url = proxyBase.trimEnd('/') + path
-        val builder = Request.Builder().url(url)
-        val key = keyProvider()
-        if (!key.isNullOrEmpty()) builder.header("x-ocpl-key", key)
-        when (method.uppercase()) {
-            "GET" -> builder.get()
-            "POST" -> builder.post((jsonBody ?: "{}").toRequestBody("application/json".toMediaType()))
-            "PUT" -> builder.put((jsonBody ?: "{}").toRequestBody("application/json".toMediaType()))
-            "DELETE" -> builder.delete()
-            else -> builder.method(method.uppercase(), jsonBody?.toRequestBody("application/json".toMediaType()))
-        }
-        val res = execute(builder.build())
-        val current = keyProvider()
-        if (!current.isNullOrEmpty()) {
-            val rotated = CookieRotation.rotatedKey(current, res.setCookie)
-            if (rotated != current) keyRotated(rotated)
-        }
-        return res
     }
 
     companion object {

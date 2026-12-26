@@ -2,6 +2,52 @@ package app.ocphonelink.data
 
 import java.security.MessageDigest
 
+object PairCode {
+    private val PATTERN = Regex("^[0-9]{6}$")
+
+    fun isValid(code: String): Boolean = PATTERN.matches(code)
+}
+
+object ManualAddress {
+    private const val DEFAULT_PORT = 41338
+
+    fun toInfoUrl(input: String): String? {
+        val s = input.trim()
+        if (s.isEmpty() || s.any { it.isWhitespace() }) return null
+        var rest = s
+        val schemeEnd = rest.indexOf("://")
+        if (schemeEnd >= 0) {
+            val scheme = rest.substring(0, schemeEnd).lowercase()
+            if (scheme != "http" && scheme != "https") return null
+            rest = rest.substring(schemeEnd + 3)
+        }
+        val slash = rest.indexOf('/')
+        val authority = if (slash >= 0) rest.substring(0, slash) else rest
+        val path = if (slash >= 0) rest.substring(slash) else ""
+        if (authority.isEmpty()) return null
+        if (authority.any { it == '@' || it == '?' || it == '#' }) return null
+        var host = authority
+        var port = DEFAULT_PORT
+        val colon = authority.indexOf(':')
+        if (colon >= 0) {
+            if (authority.indexOf(':', colon + 1) >= 0) return null
+            host = authority.substring(0, colon)
+            val portStr = authority.substring(colon + 1)
+            if (portStr.isEmpty() || !portStr.all { it.isDigit() }) return null
+            port = portStr.toIntOrNull() ?: return null
+            if (port !in 1..65535) return null
+        }
+        if (host.isEmpty()) return null
+        if (!host.all { it.isLetterOrDigit() || it == '.' || it == '-' }) return null
+        if (host.startsWith(".") || host.endsWith(".") || host.startsWith("-") || host.endsWith("-") || host.contains("..")) return null
+        val lowerPath = path.lowercase()
+        val allowedPath = path.isEmpty() || path == "/" || lowerPath == "/info" ||
+            lowerPath == "/info/" || lowerPath == "/info?pair=1" || lowerPath == "/info/?pair=1"
+        if (!allowedPath) return null
+        return "https://$host:$port/info?pair=1"
+    }
+}
+
 data class InfoPayload(
     val v: Int = 0,
     val app: String = "",
@@ -13,12 +59,7 @@ data class InfoPayload(
     val hosts: List<String> = emptyList(),
     val fingerprint: String = "",
     val ts: Long = 0L,
-) {
-    fun proxyBase(pairing: PairingInfo? = null): String {
-        val fromPairing = pairing?.urls?.firstOrNull()
-        return if (!fromPairing.isNullOrEmpty()) fromPairing else url
-    }
-}
+)
 
 data class PairingInfo(
     val info: InfoPayload,
@@ -26,18 +67,30 @@ data class PairingInfo(
     val agentUrls: List<String> = emptyList(),
     val httpsPort: Int = 0,
     val proxyPort: Int = 0,
-    val pinRequired: Boolean = true,
+    val pairRequired: Boolean = true,
 ) {
     fun proxyBase(): String =
-        urls.firstOrNull()?.takeIf { it.isNotEmpty() }
+        urls.firstOrNull { it.isNotEmpty() }
             ?: info.url.takeIf { it.isNotEmpty() }
             ?: "https://127.0.0.1:${if (proxyPort != 0) proxyPort else PortBlock.DEFAULT_PROXY_PORT}"
 
     fun agentBase(): String =
-        agentUrls.firstOrNull()?.takeIf { it.isNotEmpty() }
+        agentUrls.firstOrNull { it.isNotEmpty() }
             ?: info.agentUrl.takeIf { it.isNotEmpty() }
             ?: "https://127.0.0.1:${if (httpsPort != 0) httpsPort else PortBlock.DEFAULT_HTTPS_PORT}"
 }
+
+data class ErrorEnvelope(
+    val error: String = "",
+    val retryAfterSeconds: Int? = null,
+)
+
+data class PairResult(
+    val ok: Boolean,
+    val key: String? = null,
+    val error: String? = null,
+    val retryAfterSeconds: Int? = null,
+)
 
 object Json {
     internal fun stringField(json: String, key: String): String? {
@@ -117,49 +170,27 @@ object Json {
         ts = longField(json, "ts") ?: 0L,
     )
 
-    fun parsePairingInfo(json: String): PairingInfo {
-        val urls = stringArrayField(json, "urls")
-        val agentUrls = stringArrayField(json, "agentUrls")
-        val httpsPort = intField(json, "httpsPort") ?: 0
-        val proxyPort = intField(json, "proxyPort") ?: 0
-        return PairingInfo(
-            info = parseInfo(json),
-            urls = urls,
-            agentUrls = agentUrls,
-            httpsPort = httpsPort,
-            proxyPort = proxyPort,
-            pinRequired = boolField(json, "pinRequired") ?: true,
-        )
-    }
+    fun parsePairingInfo(json: String): PairingInfo = PairingInfo(
+        info = parseInfo(json),
+        urls = stringArrayField(json, "urls"),
+        agentUrls = stringArrayField(json, "agentUrls"),
+        httpsPort = intField(json, "httpsPort") ?: 0,
+        proxyPort = intField(json, "proxyPort") ?: 0,
+        pairRequired = boolField(json, "pairRequired") ?: true,
+    )
 
     fun parseError(json: String): ErrorEnvelope = ErrorEnvelope(
         error = stringField(json, "error") ?: "",
-        retryAfterSeconds = intField(json, "retryAfter"),
-        hasPin = boolField(json, "hasPin"),
+        retryAfterSeconds = intField(json, "retryAfterSeconds") ?: intField(json, "retryAfter"),
     )
 
     fun parsePairResult(json: String): PairResult = PairResult(
         ok = boolField(json, "ok") ?: false,
         key = stringField(json, "key"),
         error = stringField(json, "error"),
-        retryAfterSeconds = intField(json, "retryAfter"),
-        hasPin = boolField(json, "hasPin"),
+        retryAfterSeconds = intField(json, "retryAfterSeconds") ?: intField(json, "retryAfter"),
     )
 }
-
-data class ErrorEnvelope(
-    val error: String = "",
-    val retryAfterSeconds: Int? = null,
-    val hasPin: Boolean? = null,
-)
-
-data class PairResult(
-    val ok: Boolean,
-    val key: String? = null,
-    val error: String? = null,
-    val retryAfterSeconds: Int? = null,
-    val hasPin: Boolean? = null,
-)
 
 object PortBlock {
     const val DEFAULT_UDP_PORT = 41337
@@ -189,17 +220,17 @@ object Fingerprint {
         return java.util.Base64.getMimeDecoder().decode(b64)
     }
 
-    fun shortCode(fingerprint: String): String =
-        fingerprint.lowercase().take(16).chunked(4).joinToString(" ")
+    fun shortCode(fp: String): String =
+        fp.lowercase().take(16).chunked(4).joinToString(" ")
 
-    fun isValid(fingerprint: String): Boolean =
-        fingerprint.length == 64 && fingerprint.all { it in '0'..'9' || it in 'a'..'f' }
-}
+    fun isValid(fp: String): Boolean =
+        fp.length == 64 && fp.all { it in '0'..'9' || it in 'a'..'f' }
 
-object Pin {
-    private val PATTERN = Regex("^[0-9]{4}$")
-
-    fun isValid(pin: String): Boolean = PATTERN.matches(pin)
+    fun matchesPinned(pinned: String?, presented: String?): Boolean {
+        if (pinned.isNullOrEmpty() || presented.isNullOrEmpty()) return false
+        if (!isValid(presented)) return false
+        return presented.equals(pinned, ignoreCase = true)
+    }
 }
 
 object Health {
@@ -209,48 +240,24 @@ object Health {
 }
 
 object PairRequest {
-    fun body(pin: String, device: String, name: String): String {
+    fun body(code: String, device: String, name: String): String {
         val d = device.take(128)
         val n = name.take(128)
         return buildString {
-            append("{\"pin\":\"").append(Json.escape(pin)).append('"')
-            if (d.isNotEmpty()) append(",\"device\":\"").append(Json.escape(d)).append('"')
-            if (n.isNotEmpty()) append(",\"name\":\"").append(Json.escape(n)).append('"')
+            append("{\"code\":\"").append(Json.escape(code)).append('"')
+            if (d.isNotBlank()) append(",\"device\":\"").append(Json.escape(d)).append('"')
+            if (n.isNotBlank()) append(",\"name\":\"").append(Json.escape(n)).append('"')
             append('}')
         }
     }
 }
 
-object CookieRotation {
-    fun ocplKeyFromSetCookie(header: String?): String? {
-        if (header.isNullOrEmpty()) return null
-        for (part in header.split(',')) {
-            val trimmed = part.trim()
-            if (trimmed.startsWith("ocpl_key=")) {
-                val value = trimmed.removePrefix("ocpl_key=").substringBefore(';').trim()
-                val decoded = runCatching { java.net.URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
-                return decoded.takeIf { it.isNotEmpty() }
-            }
-        }
-        return null
-    }
-
-    fun rotatedKey(current: String, setCookieHeader: String?): String =
-        ocplKeyFromSetCookie(setCookieHeader)?.takeIf { it != current } ?: current
-}
-
 enum class BeaconError(val code: String, val nextAction: String) {
-    BAD_PIN("bad-pin", "Wrong code. Check the 4-digit code shown on the PC panel, then try again."),
+    BAD_CODE("bad-code", "Wrong 6-digit code. Check the 6-digit code shown in the Windows tray or PC panel, then try again."),
     THROTTLED("throttled", "Too many tries. Wait for the countdown to finish, then try again."),
-    PIN_INVALID("pin-invalid", "PIN must be exactly 4 digits."),
-    LOCAL_ONLY("local-only", "This network looks public. Set the first PIN from the PC panel, then pair with the PIN instead."),
-    PIN_EXISTS("pin-exists", "A PIN is already set on this PC. Pair with that PIN instead."),
-    NO_PIN("no-pin", "No PIN is set yet. Set one from the PC panel first, then pair."),
-    UPSTREAM("upstream", "The PC beacon is up but OpenCode is not answering. Open OpenCode on the PC, then retry."),
-    SETUP("setup", "The PC has no PIN yet. Set a 4-digit PIN on the PC panel first."),
-    PIN_REQUIRED("pin", "Pairing is needed. Enter the 4-digit code from the PC panel."),
     SAVE_FAILED("save-failed", "The PC could not save pairing. Retry, and check the PC panel for errors."),
-    UNKNOWN("", "Something went wrong. Retry; if it keeps happening, re-open the pairing address from the PC panel.");
+    PAIR_REQUIRED("pair", "This phone is no longer paired with your PC. Re-pair with the 6-digit code shown in the Windows tray."),
+    UNKNOWN("", "Something went wrong. Retry; if it keeps happening, re-pair from the PC panel.");
 
     companion object {
         fun fromCode(code: String?): BeaconError =

@@ -51,8 +51,8 @@ android {
         applicationId = "app.ocphonelink"
         minSdk = 29
         targetSdk = 36
-        versionCode = 20500
-        versionName = "2.5.0"
+        versionCode = 2100000000
+        versionName = "2.7.0"
     }
 
     signingConfigs {

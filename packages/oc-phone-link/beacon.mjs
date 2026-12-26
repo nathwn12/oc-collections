@@ -5,8 +5,8 @@ import { connect } from "node:net";
 import { networkInterfaces, hostname } from "node:os";
 import { spawnSync, spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { pbkdf2 as cryptoPbkdf2, randomBytes, createHash, timingSafeEqual } from "node:crypto";
+import { dirname, join } from "node:path";
+import { randomInt, randomBytes, createHash, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { Readable } from "node:stream";
 
@@ -18,6 +18,7 @@ const VERSION = (() => {
   }
 })();
 const APP_ID = "oc-phone-link";
+const TRAY_EXE = join(dirname(fileURLToPath(import.meta.url)), "tray", "oc-phone-link-tray.exe");
 const PORT_BASE = Number(process.env.OC_PHONE_LINK_PORT_BASE || 0);
 const BIND_HOST = process.env.OC_PHONE_LINK_BIND_HOST || "0.0.0.0";
 const NO_UDP = process.env.OC_PHONE_LINK_NO_UDP === "1";
@@ -29,7 +30,7 @@ const LOOPBACK_PORT = p_(41339);
 const EXPOSED_PORT = p_(41341);
 const OPENCODE_PORT = 28894;
 const PROBE = "OC_PHONE_LINK/1";
-const STATE_VERSION = 5;
+const STATE_VERSION = 6;
 const DEVICE_ID_MAX = 128;
 const NAME_MAX = 128;
 const REQ_WINDOW_MS = 60 * 1000;
@@ -50,8 +51,6 @@ let upstreamTimeoutMs = UPSTREAM_TIMEOUT_MS;
 let bindRetryMs = BIND_RETRY_MS;
 let portNegTtlMs = PORT_NEG_TTL_MS;
 const UPSTREAM_PROBE_MS = 400;
-const PIN_ITER = 600000;
-const DERIVE_MAX = 2;
 const PASSWORD_NEG_TTL = 30000;
 const reqHits = new Map();
 let now = () => Date.now();
@@ -99,7 +98,7 @@ function noteAuthGlobalFail() {
   authGlobalFails.until = t + AUTH_GLOBAL_LOCKOUT_MS;
   authGlobalFails.count = 0;
   authGlobalFails.first = 0;
-  log("auth global lockout", AUTH_GLOBAL_FAIL_MAX, "wrong PINs in", (AUTH_GLOBAL_WINDOW_MS / 60000) + "m; locked", (AUTH_GLOBAL_LOCKOUT_MS / 60000) + "m");
+  log("auth global lockout", AUTH_GLOBAL_FAIL_MAX, "wrong pair codes in", (AUTH_GLOBAL_WINDOW_MS / 60000) + "m; locked", (AUTH_GLOBAL_LOCKOUT_MS / 60000) + "m");
   return true;
 }
 
@@ -143,7 +142,7 @@ function noteAuthFail(ip) {
   }
   authFails.set(ip, e);
   capAuthFails(t);
-  if (armed) log("auth lockout", ip, AUTH_FAIL_MAX, "wrong PINs in", (AUTH_WINDOW_MS / 60000) + "m; locked", (AUTH_LOCKOUT_MS / 60000) + "m");
+  if (armed) log("auth lockout", ip, AUTH_FAIL_MAX, "wrong pair codes in", (AUTH_WINDOW_MS / 60000) + "m; locked", (AUTH_LOCKOUT_MS / 60000) + "m");
   const globalArmed = noteAuthGlobalFail();
   return armed || globalArmed;
 }
@@ -185,25 +184,6 @@ function authLeave(ip) {
   authInFlight = Math.max(0, authInFlight - 1);
 }
 
-const setupRefused = new Map();
-function logSetupRefused(ip) {
-  const t = now();
-  if (t - (setupRefused.get(ip) || 0) < 60 * 1000) return;
-  setupRefused.set(ip, t);
-  if (setupRefused.size > 256) {
-    for (const [key, ts] of setupRefused) if (t - ts >= 60 * 1000) setupRefused.delete(key);
-    if (setupRefused.size > 256) {
-      let oldestKey = null;
-      let oldest = Infinity;
-      for (const [key, ts] of setupRefused) {
-        if (ts < oldest) { oldest = ts; oldestKey = key; }
-      }
-      if (oldestKey !== null) setupRefused.delete(oldestKey);
-    }
-  }
-  log("setup refused", ip, "owner must set the PIN on the PC");
-}
-
 function throttled(ip) {
   const t = Date.now();
   const arr = (reqHits.get(ip) || []).filter((x) => t - x < REQ_WINDOW_MS);
@@ -231,12 +211,27 @@ function log(...a) {
 }
 
 const isHex = (s, bytes) => typeof s === "string" && s.length === bytes * 2 && /^[0-9a-f]+$/i.test(s);
-const validPin = (p) => !!p && typeof p === "object" && isHex(p.salt, 16) && isHex(p.hash, 32);
-const pinPattern = /^\d{4}$/;
-const validPinClaim = (c) => !!c && typeof c === "object" &&
-  typeof c.ip === "string" && c.ip.length > 0 &&
-  (typeof c.name === "string" || c.name === null) && Number.isFinite(c.at);
-const blankState = () => ({ v: STATE_VERSION, pin: null, pinClaim: null,
+const PAIR_CODE_RE = /^\d{6}$/;
+const validPairCode = (c) => typeof c === "string" && PAIR_CODE_RE.test(c);
+function makePairCode() {
+  return String(randomInt(0, 1000000)).padStart(6, "0");
+}
+function newPairCode(oldCode) {
+  for (let i = 0; i < 1000; i += 1) {
+    const c = makePairCode();
+    if (c !== oldCode) return c;
+  }
+  const n = ((Number(oldCode) || 0) + 1) % 1000000;
+  return String(n).padStart(6, "0");
+}
+function pairCodeMatches(input, expected) {
+  if (typeof input !== "string" || typeof expected !== "string") return false;
+  if (!input.length || !expected.length) return false;
+  const a = createHash("sha256").update(input).digest();
+  const b = createHash("sha256").update(expected).digest();
+  try { return timingSafeEqual(a, b); } catch { return false; }
+}
+const blankState = () => ({ v: STATE_VERSION, pairCode: makePairCode(), pausePairing: false,
   keys: [], owner: randomBytes(16).toString("hex") });
 
 function isPrivatePeer(value) {
@@ -292,40 +287,21 @@ function loadState() {
     return { ok: false, error: "state is not an object" };
   }
 
-  if (s.v !== STATE_VERSION) {
+  if (s.v !== 5 && s.v !== 6) {
     const fresh = blankState();
-    log("state migrated: PIN and keys cleared; set a 4-digit PIN on the PC, then pair the phone again");
-    if (!saveState(fresh)) return { ok: false, error: "state migration not persisted" };
+    log("state cleared: invalid or older version; new pair code created");
+    if (!saveState(fresh)) return { ok: false, error: "state reset not persisted" };
     return { ok: true, state: fresh };
   }
 
   let changed = false;
-  let pinMigrationLog = null;
-  const pinPresent = s.pin !== undefined && s.pin !== null;
-  if (s.pin === undefined) { s.pin = null; changed = true; }
-  else if (s.pin !== null && !validPin(s.pin)) return { ok: false, error: "state pin is invalid" };
-  if (pinPresent && !Number.isInteger(s.pin.len)) {
-    s.pin = null;
-    s.pinClaim = null;
-    s.pinResetNeeded = true;
-    pinMigrationLog = "state migrated: legacy PIN cleared; set a 4-digit PIN on the PC, paired devices stay paired";
-    changed = true;
-  }
   if (s.keys === undefined) {
-    if (pinPresent) return { ok: false, error: "state keys are missing" };
     s.keys = [];
     changed = true;
   } else if (!Array.isArray(s.keys) || !s.keys.every(validKey)) {
     return { ok: false, error: "state keys are invalid" };
   } else if (s.keys.some((k) => typeof k !== "object")) {
     s.keys = s.keys.map(normalizeKey);
-    changed = true;
-  }
-  if (!pinPresent && s.keys.length > 0 && !s.pinResetNeeded) return { ok: false, error: "state keys have no PIN" };
-
-  const pruned = s.keys.filter((k) => now() - (k.lastUsed || 0) > KEY_TTL).length;
-  if (pruned) {
-    s.keys = s.keys.filter((k) => now() - (k.lastUsed || 0) <= KEY_TTL);
     changed = true;
   }
 
@@ -335,23 +311,45 @@ function loadState() {
     changed = true;
   }
 
-  if ("devices" in s || "pending" in s) {
-    delete s.devices;
-    delete s.pending;
+  const pruned = s.keys.filter((k) => now() - (k.lastUsed || 0) > KEY_TTL).length;
+  if (pruned) {
+    s.keys = s.keys.filter((k) => now() - (k.lastUsed || 0) <= KEY_TTL);
     changed = true;
   }
-  if (s.pinClaim === undefined) { s.pinClaim = null; changed = true; }
-  else if (s.pinClaim !== null && (!validPinClaim(s.pinClaim) || !pinPresent)) {
-    s.pinClaim = null;
+
+  if (s.v === 5) {
+    const migrated = {
+      v: STATE_VERSION,
+      pairCode: makePairCode(),
+      pausePairing: false,
+      keys: s.keys,
+      owner: s.owner,
+    };
+    if (!saveState(migrated)) return { ok: false, error: "state migration not persisted" };
+    if (pruned) log("state keys pruned", pruned);
+    log("state migrated: PIN replaced with pair code; paired devices kept");
+    return { ok: true, state: migrated };
+  }
+
+  if (!validPairCode(s.pairCode)) {
+    const fresh = blankState();
+    log("state cleared: invalid pair code; new pair code created");
+    if (!saveState(fresh)) return { ok: false, error: "state reset not persisted" };
+    return { ok: true, state: fresh };
+  }
+
+  if (typeof s.pausePairing !== "boolean") {
+    s.pausePairing = false;
     changed = true;
+  }
+  for (const f of ["pin", "pinClaim", "pinResetNeeded", "devices", "pending"]) {
+    if (f in s) { delete s[f]; changed = true; }
   }
 
   if (changed) {
     if (pruned) log("state keys pruned", pruned);
     s.v = STATE_VERSION;
-    if (saveState(s)) {
-      if (pinMigrationLog) log(pinMigrationLog);
-    } else log("state normalize not persisted");
+    if (!saveState(s)) log("state normalize not persisted");
   }
   return { ok: true, state: s };
 }
@@ -368,7 +366,7 @@ function saveState(s) {
 
 function stateAfterResetFlag(s, argv) {
   if (!Array.isArray(argv) || !argv.includes("--reset")) return s;
-  return { ...s, v: STATE_VERSION, pin: s.pin, pinClaim: s.pinClaim || null,
+  return { v: STATE_VERSION, pairCode: s.pairCode, pausePairing: s.pausePairing === true,
     keys: s.keys, owner: s.owner };
 }
 
@@ -377,74 +375,6 @@ function hexEq(a, b) {
   const x = a.toLowerCase(), y = b.toLowerCase();
   if (x.length !== y.length || x.length === 0) return false;
   try { return timingSafeEqual(Buffer.from(x), Buffer.from(y)); } catch { return false; }
-}
-
-let deriveActive = 0;
-let derivePeak = 0;
-let deriveTotal = 0;
-const deriveQueue = [];
-
-function deriveOnce(pin, saltHex) {
-  return new Promise((resolve, reject) => {
-    cryptoPbkdf2(String(pin), Buffer.from(saltHex, "hex"), PIN_ITER, 32, "sha256",
-      (err, buf) => { if (err) reject(err); else resolve(buf); });
-  });
-}
-
-function pumpDerive() {
-  while (deriveActive < DERIVE_MAX && deriveQueue.length) {
-    const job = deriveQueue.shift();
-    deriveActive += 1;
-    derivePeak = Math.max(derivePeak, deriveActive);
-    deriveTotal += 1;
-    deriveOnce(job.pin, job.salt)
-      .then((buf) => job.resolve(buf), (err) => job.reject(err))
-      .then(() => { deriveActive -= 1; pumpDerive(); });
-  }
-}
-
-const pinHash = (pin, saltHex) => new Promise((resolve, reject) => {
-  deriveQueue.push({ pin: pin, salt: saltHex, resolve: resolve, reject: reject });
-  pumpDerive();
-});
-
-async function setPin(pin, opts) {
-  const p = String(pin || "");
-  if (!pinPattern.test(p)) return "pin-invalid";
-  const before = state.pin;
-  const beforeClaim = state.pinClaim;
-  const beforeKeys = (state.keys || []).slice();
-  const salt = randomBytes(16).toString("hex");
-  const hash = (await pinHash(p, salt)).toString("hex");
-  if (state.pin !== before) return "pin-exists";
-  const t = Date.now();
-  state.pin = { salt: salt, hash: hash, at: t, len: p.length };
-  if (opts && opts.claim) state.pinClaim = { ip: opts.claim.ip, name: opts.claim.name, at: t };
-  if (opts && opts.keyRecord) {
-    if (!Array.isArray(state.keys)) state.keys = [];
-    state.keys.push(opts.keyRecord);
-    if (state.keys.length > KEY_CAP) state.keys = state.keys.slice(-KEY_CAP);
-  }
-  if (!saveState(state)) {
-    state.pin = before;
-    state.pinClaim = beforeClaim;
-    state.keys = beforeKeys;
-    log("pin set not persisted: rolled back");
-    return "save-failed";
-  }
-  delete state.pinResetNeeded;
-  log("pin set");
-  if (opts && opts.claim) log("pin set by phone", opts.claim.ip, opts.claim.name || "unknown");
-  return null;
-}
-
-async function pinMatches(input) {
-  if (!state.pin) return false;
-  try {
-    const got = await pinHash(input, state.pin.salt);
-    const want = Buffer.from(state.pin.hash, "hex");
-    return got.length === want.length && timingSafeEqual(got, want);
-  } catch { return false; }
 }
 
 function suppliedKey(req) {
@@ -532,23 +462,58 @@ function ownerToken(req) {
 
 function gate(req, opts) {
   if (keyOk(req)) return null;
-  if (!state.pin || !state.pin.hash) return "setup";
   if (opts && opts.owner && ownerToken(req)) return null;
-  return "pin";
+  return "pair";
 }
 
-function revoke(hash) {
+function clearAuthState() {
+  authFails.clear();
+  resetAuthGlobalFails();
+}
+
+function resetKeysAndCode() {
+  const beforeKeys = (state.keys || []).slice();
+  const beforeCode = state.pairCode;
+  state.keys = [];
+  state.pairCode = newPairCode(beforeCode);
+  if (!saveState(state)) {
+    state.keys = beforeKeys;
+    state.pairCode = beforeCode;
+    log("reset not persisted: rolled back");
+    return { ok: false, error: "save-failed" };
+  }
+  clearAuthState();
+  log("device keys reset and pair code rotated; owner kept");
+  return { ok: true, pairCode: state.pairCode };
+}
+
+function revoke(target) {
   const before = state.keys.slice();
-  const targeted = typeof hash === "string" && hash.length > 0;
-  if (targeted) state.keys = state.keys.filter((k) => !hexEq(keyHash(k), hash.toLowerCase()));
-  else state.keys = [];
+  let id = "";
+  let hash = "";
+  if (target && typeof target === "object") {
+    id = typeof target.id === "string" ? target.id.trim().toLowerCase() : "";
+    hash = typeof target.key === "string" ? target.key.trim().toLowerCase() : "";
+  } else if (typeof target === "string") {
+    hash = target.trim().toLowerCase();
+  }
+  let mode = "all";
+  if (id) {
+    mode = "id";
+    state.keys = state.keys.filter((k) => !String(keyHash(k) || "").toLowerCase().startsWith(id));
+  } else if (hash) {
+    mode = "key";
+    state.keys = state.keys.filter((k) => !hexEq(keyHash(k), hash));
+  } else {
+    state.keys = [];
+  }
   const revoked = before.length - state.keys.length;
   if (!saveState(state)) {
     state.keys = before;
     log("revoke not persisted: rolled back");
     return { ok: false, revoked: 0, keys: before.length, saved: false };
   }
-  log("revoke", targeted ? "key" : "all", "removed:", revoked, "left:", state.keys.length);
+  log("revoke", mode, "removed:", revoked, "left:", state.keys.length);
   return { ok: true, revoked: revoked, keys: state.keys.length, saved: true };
 }
 
@@ -779,17 +744,37 @@ async function publicInfoAsync(addrs) { return infoFields(await resolvePort(), a
 
 async function privateInfoAsync() { return { ...(await publicInfoAsync()), devices: state.keys.length }; }
 
+function proxyUrls() {
+  const addrs = lanAddresses();
+  return addrs.length
+    ? addrs.map((a) => "https://" + a.address + ":" + PROXY_PORT)
+    : ["https://127.0.0.1:" + PROXY_PORT];
+}
+
+const deviceId = (k) => String(keyHash(k) || "").slice(0, 16).toLowerCase();
+const deviceView = (k) => {
+  const rec = typeof k === "string" ? normalizeKey(k) : k;
+  return {
+    id: deviceId(rec),
+    name: rec.name === undefined ? null : rec.name,
+    device: rec.device === undefined ? null : rec.device,
+    issued: Number.isFinite(rec.issued) ? rec.issued : null,
+    lastUsed: Number.isFinite(rec.lastUsed) ? rec.lastUsed : null,
+    lastIp: rec.lastIp === undefined ? null : rec.lastIp,
+  };
+};
+
 async function pairingInfoAsync() {
   const addrs = lanAddresses();
-  const proxyUrls = addrs.map((a) => "https://" + a.address + ":" + PROXY_PORT);
+  const pUrls = proxyUrls();
   const agentUrls = addrs.map((a) => "https://" + a.address + ":" + HTTPS_PORT);
   return {
     ...(await publicInfoAsync(addrs)),
-    urls: proxyUrls.length ? proxyUrls : ["https://127.0.0.1:" + PROXY_PORT],
+    urls: pUrls,
     agentUrls: agentUrls.length ? agentUrls : ["https://127.0.0.1:" + HTTPS_PORT],
     httpsPort: HTTPS_PORT,
     proxyPort: PROXY_PORT,
-    pinRequired: !(state.pin && state.pin.hash),
+    pairRequired: true,
   };
 }
 function payload() {
@@ -895,39 +880,32 @@ const stamp = (v) => Number.isFinite(v) ? new Date(v).toLocaleString() : "\u2014
 async function loopPage() {
   const [pw, resolvedPort] = await Promise.all([resolvePassword(), resolvePort()]);
   const ready = pw !== "";
-  const hasPin = !!(state.pin && state.pin.hash);
   const deviceCount = (state.keys || []).length;
+  const paused = state.pausePairing === true;
   const addrs = lanAddresses();
   const pairUrls = (addrs.length ? addrs : [{ address: "127.0.0.1" }])
     .map((a) => "https://" + a.address + ":" + HTTPS_PORT + "/info?pair=1");
   const tunnel = process.env.OC_PHONE_LINK_TRANSPORT === "tunnel";
-  const checklist =
-    '<li>' + (hasPin ? "\u2713" : "\u25cb") + ' <strong>Set a four-digit PIN</strong> below' +
-      (hasPin ? ' \u2014 done. Enter it once on the phone.' : ' (or skip: let the phone set the first PIN on the same Wi-Fi).') + '</li>' +
-    '<li>\u25cb <strong>Compare the short code</strong> in Pairing with the phone <em>before</em> typing the PIN there.</li>' +
-    '<li>' + (deviceCount ? "\u2713" : "\u25cb") + ' <strong>Pair the phone:</strong> ' +
-      (deviceCount ? deviceCount + (deviceCount === 1 ? " phone" : " phones") + " paired \u2014 later launches reuse the key, nothing to type."
-        : "none paired yet. Open the app, match the short code, then enter the PIN once.") + '</li>';
-  const pinBlock = hasPin
-    ? '<p class="dim">PIN set (' + (Number.isInteger(state.pin.len) ? state.pin.len : 4) + ' digits). Enter it once on the phone.</p>'
-    : '<p class="dim">No PIN yet \u2014 this is step 1. Set one here, compare the short code in Pairing, then enter the same PIN on the phone. Or skip this and let the phone set the first PIN on the same private Wi-Fi.</p>\n' +
-      '<p><input id="pin" type="password" inputmode="numeric" autocomplete="new-password" placeholder="4 digits" size="18">' +
-      '<button data-set-pin="1">Set PIN</button></p>';
-  const claim = state.pinClaim;
-  const claimLine = claim
-    ? '\n  <p class="dim">Set from ' + esc(claim.name || "unknown") + ' at ' + esc(claim.ip || "?") +
-      ' on ' + esc(stamp(claim.at)) + '</p>'
-    : "";
-  const keyRows = (state.keys || []).map((k) =>
-    "<tr><td>" + esc(k.name || "\u2014") + "</td><td>" + esc(k.device || "\u2014") + "</td>" +
-    "<td>" + esc(stamp(k.issued)) + "</td><td>" + esc(stamp(k.lastUsed)) + "</td>" +
-    "<td>" + esc(k.lastIp || "\u2014") + "</td>" +
-    '<td><button class="danger" data-revoke-key="' + esc(k.h) + '" data-name="' +
-      esc(k.name || k.device || "this phone") + '">Revoke</button></td></tr>').join("");
+  const keyRows = (state.keys || []).map((k) => {
+    const rec = typeof k === "string" ? normalizeKey(k) : k;
+    return "<tr><td>" + esc(rec.name || "\u2014") + "</td><td>" + esc(rec.device || "\u2014") + "</td>" +
+      "<td>" + esc(stamp(rec.issued)) + "</td><td>" + esc(stamp(rec.lastUsed)) + "</td>" +
+      "<td>" + esc(rec.lastIp || "\u2014") + "</td>" +
+      '<td><button class="danger" data-revoke-id="' + esc(deviceId(rec)) + '" data-name="' +
+      esc(rec.name || rec.device || "this phone") + '">Revoke</button></td></tr>';
+  }).join("");
   const devicesBlock = deviceCount
     ? '<table><tr><th>Name</th><th>Device</th><th>Issued</th><th>Last used</th><th>Last IP</th><th></th></tr>' + keyRows + '</table>'
-    : '<p class="dim">No phone paired yet. Next: install the app (link below), open it on the same Wi-Fi, ' +
-      'compare the short code in Pairing, then enter the PIN once on the phone.</p>';
+    : '<p class="dim">No phone paired yet. Install the app from Releases (link below), open it on the same Wi-Fi, ' +
+      'then enter the 6-digit pair code above once.</p>';
+  const pairCodeBlock =
+    '<p class="paircode mono" id="paircode">' + esc(state.pairCode) + '</p>' +
+    (paused
+      ? '<p class="bad" id="paused-flag">Pairing paused \u2014 new phones cannot pair until you resume.</p>'
+      : '<p class="dim">Enter this one-time code in the phone app. It changes after every successful pairing.</p>');
+  const pairingButton = paused
+    ? '<button data-pairing="1" data-enabled="1">Resume pairing</button>'
+    : '<button data-pairing="1" data-enabled="0">Pause pairing</button>';
   const pairBlock = pairUrls.map((u) => '<p class="mono">' + esc(u) + '</p>').join("");
   const doctor =
     '<p>Panel (this page, this PC only): <span class="mono">http://127.0.0.1:' + LOOPBACK_PORT + '/</span><br>' +
@@ -945,35 +923,34 @@ async function loopPage() {
     '  main{max-width:760px;margin:0 auto;padding:32px 20px 64px}\n' +
     '  h1{font-size:22px;margin:0 0 4px} h2{font-size:14px;letter-spacing:.18em;text-transform:uppercase;color:#7c8fa6;margin:28px 0 8px}\n' +
     '  nav{display:flex;gap:14px;flex-wrap:wrap;margin:14px 0 4px} nav a{color:#7fe3ff}\n' +
-    '  ol.steps{margin:0;padding-left:22px} ol.steps li{margin:6px 0}\n' +
     '  table{width:100%;border-collapse:collapse;font-size:14px}\n' +
     '  td,th{border:1px solid #14202e;padding:6px 10px;text-align:left}\n' +
     '  .dim{color:#7c8fa6} .ok{color:#7dffc4} .bad{color:#ff9d9d}\n' +
     '  .mono{font-family:ui-monospace,Menlo,monospace;font-size:12px;word-break:break-all}\n' +
-    '  input{background:#0b111a;border:1px solid #14202e;color:#eaf4ff;border-radius:10px;padding:6px 10px;font-size:15px}\n' +
+    '  .paircode{font-size:42px;letter-spacing:.28em;margin:8px 0 6px;color:#7dffc4;font-weight:700}\n' +
     '  button{background:#7fe3ff;border:0;border-radius:10px;padding:6px 14px;font-size:14px;cursor:pointer}\n' +
     '  button.danger{background:#3a1418;color:#ffb3b3}\n' +
     '</style></head><body><main>\n  <h1>oc-phone-link</h1>\n' +
     '  <div class="dim">Beacon ' + esc(VERSION) + ' on this PC \u00b7 Upstream password: ' +
     '<span class="' + (ready ? "ok" : "bad") + '">' + (ready ? "found" : "not found yet") + '</span>' +
     ' (OpenCode port :' + resolvedPort + ')</div>\n' +
-    '  <nav><a href="#setup">Setup</a><a href="#pin">PIN</a><a href="#pairing">Pairing</a>' +
+    '  <nav><a href="#pair-code">Pair code</a><a href="#pairing">Pairing</a>' +
     '<a href="#devices">Devices</a><a href="#doctor">Doctor</a></nav>\n' +
-    '  <h2 id="setup">Setup \u2014 do these in order</h2>\n  <ol class="steps">' + checklist + '</ol>\n' +
-    '  <h2 id="pin">PIN</h2>\n  ' + pinBlock + claimLine + '\n' +
-    '  <h2 id="pairing">Pairing \u2014 compare first, then type the PIN on the phone</h2>\n' +
+    '  <h2 id="pair-code">Pair code</h2>\n  ' + pairCodeBlock + '\n' +
+    '  <p>' + pairingButton + ' <button data-rotate="1">New pair code</button> ' +
+    '<button class="danger" data-reset-pair="1">Reset pair code</button></p>\n' +
+    '  <p class="dim">New pair code replaces the code above; paired phones stay paired. ' +
+    'Reset pair code forgets every paired phone and creates a new code.</p>\n' +
+    '  <h2 id="pairing">Pairing</h2>\n' +
     '  <p>Short code (compare with the phone): <strong class="mono">' + esc(shortFingerprint(tls.fingerprint)) + '</strong>' +
     ' \u00b7 This PC: <span class="mono">' + esc(hostname()) + '</span></p>\n' +
     '  <p class="mono">full fp:' + esc(tls.fingerprint) + '</p>\n' +
     '  <p class="dim">If the phone cannot find this PC (same Wi-Fi? firewall prompt accepted?), enter this ' +
-    'pairing address in the app instead of discovery:</p>\n' + pairBlock +
-    '  <p class="dim">App: version 2.4.0 pairs with four digits. Older eight-digit apps (1.4.1, 2.2.0) cannot pair \u2014 ' +
-    'install the current app from Releases (link below).</p>\n' +
+    'pairing address in the app instead of discovery:</p>\n' + pairBlock + '\n' +
     '  <h2 id="devices">Devices</h2>\n  ' + devicesBlock + '\n' +
-    '  <h2>Manage</h2>\n' +
-    '  <p class="dim">Revoke all drops every phone key; the PIN and owner token stay, phones must pair again. ' +
-    'Reset PIN forgets the PIN and every key, but keeps the owner token.</p>\n' +
-    '  <p><button class="danger" data-revoke-all="1">Revoke all</button> <button data-reset-pin="1">Reset PIN</button></p>\n' +
+    '  <h2 id="manage">Manage</h2>\n' +
+    '  <p class="dim">Revoke all drops every phone key; each phone must pair again with the current pair code.</p>\n' +
+    '  <p><button class="danger" data-revoke-all="1">Revoke all</button></p>\n' +
     '  <h2 id="doctor">Doctor \u2014 if something is not working</h2>\n  ' + doctor + '\n' +
     '  <p class="dim">Still stuck? Note the log line around the time it failed, then check the ' +
     '<a href="https://github.com/nathwn12/oc-collections/blob/main/packages/oc-phone-link/docs/GUIDE.md">guide troubleshooting</a>.</p>\n' +
@@ -981,8 +958,7 @@ async function loopPage() {
     '</main>\n<script>\n' +
     '  const ERRORS = {\n' +
     '    "save-failed": "The PC could not write its state file. Nothing was changed; check the log file in Doctor below.",\n' +
-    '    "pin-invalid": "Exactly 4 digits, please.",\n' +
-    '    "pin-exists": "A PIN is already set. Use Reset PIN in Manage only if you meant to replace it.",\n' +
+    '    "invalid": "That request was not valid.",\n' +
     '    "throttled": "Too many tries. Wait a moment, then try again.",\n' +
     '    "owner-only": "This page needs the panel link printed when OpenCode started. Reopen that exact link (your sign-in may have cleared)."\n' +
     '  };\n' +
@@ -1002,22 +978,18 @@ async function loopPage() {
     '      location.reload();\n' +
     '    })\n' +
     '    .catch(() => alert("The PC did not answer. Is OpenCode still running?"));\n' +
-    '  document.querySelectorAll("[data-revoke-key]").forEach((b) =>\n' +
-    '    b.onclick = () => { if (confirm("Revoke " + (b.dataset.name || "this phone") + "? It must pair again.")) post("/revoke", { key: b.dataset.revokeKey }); });\n' +
-    '  document.querySelectorAll("[data-reset-pin]").forEach((b) =>\n' +
-    '    b.onclick = () => { if (confirm("Forget the PIN and every device key?")) post("/reset", {}); });\n' +
-    '  document.querySelectorAll("[data-set-pin]").forEach((b) =>\n' +
-    '    b.onclick = () => {\n' +
-    '      const el = document.getElementById("pin");\n' +
-    '      const pin = el ? el.value.trim() : "";\n' +
-    '      if (!/^\\d{4}$/.test(pin)) { alert("Exactly 4 digits"); return; }\n' +
-    '      if (confirm("Set this PIN? The phone enters it once.")) post("/setup", { pin });\n' +
-    '    });\n' +
+    '  document.querySelectorAll("[data-pairing]").forEach((b) =>\n' +
+    '    b.onclick = () => post("/pairing", { enabled: b.dataset.enabled === "1" }));\n' +
+    '  document.querySelectorAll("[data-rotate]").forEach((b) =>\n' +
+    '    b.onclick = () => { if (confirm("Create a new pair code? The old code stops working.")) post("/rotate", {}); });\n' +
+    '  document.querySelectorAll("[data-reset-pair]").forEach((b) =>\n' +
+    '    b.onclick = () => { if (confirm("Forget every paired phone and create a new pair code?")) post("/reset", {}); });\n' +
+    '  document.querySelectorAll("[data-revoke-id]").forEach((b) =>\n' +
+    '    b.onclick = () => { if (confirm("Revoke " + (b.dataset.name || "this phone") + "? It must pair again.")) post("/revoke", { id: b.dataset.revokeId }); });\n' +
     '  document.querySelectorAll("[data-revoke-all]").forEach((b) =>\n' +
     '    b.onclick = () => { if (confirm("Forget every device? Every phone must pair again.")) post("/revoke", {}); });\n' +
     '</script></body></html>';
 }
-
 function stripBeaconParams(path) {
   try {
     const u = new URL(path || "/", "https://127.0.0.1");
@@ -1102,8 +1074,8 @@ async function upgradeProxy(req, clientSocket, head, sockets) {
     sockets.add(clientSocket);
     clientSocket.once("close", () => sockets.delete(clientSocket));
   }
-  let why = "pin";
-  try { why = gate(req); } catch (e) { why = "pin"; }
+  let why = "pair";
+  try { why = gate(req); } catch (e) { why = "pair"; }
   if (why) {
     const body = JSON.stringify({ ok: false, error: why });
     try {
@@ -1199,109 +1171,16 @@ async function handleAgent(req, res, opts) {
       try { json(req, res, 200, { ok: true, agent: VERSION, upstream: upstream, port: upstreamPort }); }
       catch (e) { log("health error", e.message); }
     });
-    if (url.pathname === "/auth" && req.method === "GET") {
-      return json(req, res, 200, { ok: true, hasPin: !!(state.pin && state.pin.hash) });
+    if (url.pathname === "/setup" || url.pathname === "/auth") {
+      if (req.resume) req.resume();
+      return json(req, res, 404, { ok: false, error: "not-here" });
     }
-    if (url.pathname === "/setup" && req.method === "POST") {
+    if (url.pathname === "/pair" && req.method === "POST") {
       const ip = (req.socket && req.socket.remoteAddress) || "?";
-      const owner = ownerPost(req);
-      if (!owner && !isPrivatePeer(ip)) {
+      if (state.pausePairing) {
         if (req.resume) req.resume();
-        logSetupRefused(ip);
-        return json(req, res, 403, { ok: false, error: "local-only" });
+        return json(req, res, 403, { ok: false, error: "pairing-paused" });
       }
-      if (state.pin && state.pin.hash) {
-        if (req.resume) req.resume();
-        return json(req, res, 409, { ok: false, error: "pin-exists" });
-      }
-      if (owner) {
-        const b = await readBody(req);
-        if (state.pin && state.pin.hash) return json(req, res, 409, { ok: false, error: "pin-exists" });
-        const err = await setPin(b.pin);
-        if (err === "save-failed") return json(req, res, 500, { ok: false, error: "save-failed" });
-        if (err) return json(req, res, 400, { ok: false, error: err });
-        return json(req, res, 200, { ok: true });
-      }
-      if (!authEnter(ip)) {
-        if (req.resume) req.resume();
-        return json(req, res, 429, { ok: false, error: "throttled", retryAfter: 1 },
-          { "Retry-After": "1" });
-      }
-      let setupTimer = null;
-      const b = await new Promise((resolve) => {
-        let settled = false;
-        const finish = (v) => {
-          if (settled) return;
-          settled = true;
-          if (setupTimer) clearTimeout(setupTimer);
-          resolve(v);
-        };
-        setupTimer = setTimeout(() => {
-          log("setup body timeout", ip);
-          try { req.destroy(); } catch {}
-          finish({});
-        }, AUTH_BODY_TIMEOUT_MS);
-        setupTimer.unref?.();
-        readBody(req).then(finish, () => finish({}));
-      });
-      if (state.pin && state.pin.hash) {
-        authLeave(ip);
-        return json(req, res, 409, { ok: false, error: "pin-exists" });
-      }
-      const pin = String(b.pin || "");
-      if (!pinPattern.test(pin)) {
-        authLeave(ip);
-        return json(req, res, 400, { ok: false, error: "pin-invalid" });
-      }
-      const key = randomBytes(24).toString("hex");
-      const t = Date.now();
-      const dev = typeof b.device === "string" && b.device.length > 0 &&
-        b.device.length <= DEVICE_ID_MAX ? b.device : null;
-      const name = typeof b.name === "string" && b.name.length > 0 &&
-        b.name.length <= NAME_MAX ? b.name : null;
-      let err;
-      try {
-        err = await setPin(pin, {
-          claim: { ip: ip, name: name },
-          keyRecord: { h: sha256hex(key), issued: t, lastUsed: t,
-            lastIp: ip, device: dev, name: name },
-        });
-      } finally { authLeave(ip); }
-      if (err === "pin-exists") return json(req, res, 409, { ok: false, error: "pin-exists" });
-      if (err === "save-failed") return json(req, res, 500, { ok: false, error: "save-failed" });
-      if (err) return json(req, res, 400, { ok: false, error: err });
-      return json(req, res, 200, { ok: true, key: key });
-    }
-    if (url.pathname === "/reset" && req.method === "POST") {
-      if (!ownerPost(req)) {
-        if (req.resume) req.resume();
-        return json(req, res, 403, { ok: false, error: "owner-only" });
-      }
-      const beforePin = state.pin;
-      const beforeClaim = state.pinClaim;
-      const beforeKeys = (state.keys || []).slice();
-      state.pin = null;
-      state.pinClaim = null;
-      state.keys = [];
-      if (!saveState(state)) {
-        state.pin = beforePin;
-        state.pinClaim = beforeClaim;
-        state.keys = beforeKeys;
-        return json(req, res, 500, { ok: false, error: "save-failed" });
-      }
-      delete state.pinResetNeeded;
-      authFails.clear();
-      resetAuthGlobalFails();
-      setupRefused.clear();
-      log("pin and device keys reset; owner kept");
-      return json(req, res, 200, { ok: true });
-    }
-    if (url.pathname === "/auth" && req.method === "POST") {
-      if (!state.pin || !state.pin.hash) {
-        if (req.resume) req.resume();
-        return json(req, res, 409, { ok: false, error: "no-pin" });
-      }
-      const ip = (req.socket && req.socket.remoteAddress) || "?";
       if (!beginGuess(ip)) {
         const wait = authBlocked(ip);
         if (req.resume) req.resume();
@@ -1327,16 +1206,18 @@ async function handleAgent(req, res, opts) {
         authLeave(ip);
       };
       timer = setTimeout(() => {
-        log("auth body timeout", ip);
+        log("pair body timeout", ip);
         release();
-        req.destroy();
+        try { req.destroy(); } catch {}
       }, AUTH_BODY_TIMEOUT_MS);
       if (timer.unref) timer.unref();
       const b = await readBody(req);
-      const pin = String(b.pin || "");
-      if (!pinPattern.test(pin)) {
+      const code = typeof b.code === "string" ? b.code : "";
+      if (!validPairCode(code)) {
+        noteAuthFail(ip);
+        log("pair rejected", ip);
         release();
-        return json(req, res, 400, { ok: false, error: "pin-invalid" });
+        return json(req, res, 401, { ok: false, error: "bad-code" });
       }
       if (!beginGuess(ip)) {
         const wait = authBlocked(ip);
@@ -1344,33 +1225,46 @@ async function handleAgent(req, res, opts) {
         return json(req, res, 429, { ok: false, error: "throttled", retryAfter: wait },
           { "Retry-After": String(wait) });
       }
-      if (!await pinMatches(pin)) {
+      if (!pairCodeMatches(code, state.pairCode)) {
         noteAuthFail(ip);
-        log("pin rejected", ip);
+        log("pair rejected", ip);
         release();
-        return json(req, res, 401, { ok: false, error: "bad-pin" });
+        return json(req, res, 401, { ok: false, error: "bad-code" });
       }
-      noteAuthOk(ip);
       const key = randomBytes(24).toString("hex");
-      if (!Array.isArray(state.keys)) state.keys = [];
-      const beforeKeys = state.keys.slice();
       const t = now();
       const dev = typeof b.device === "string" && b.device.length > 0 &&
         b.device.length <= DEVICE_ID_MAX ? b.device : null;
       const name = typeof b.name === "string" && b.name.length > 0 &&
         b.name.length <= NAME_MAX ? b.name : null;
+      if (!Array.isArray(state.keys)) state.keys = [];
+      const beforeKeys = state.keys.slice();
+      const beforeCode = state.pairCode;
       state.keys.push({ h: sha256hex(key), issued: t, lastUsed: t,
         lastIp: ip, device: dev, name: name });
       if (state.keys.length > KEY_CAP) state.keys = state.keys.slice(-KEY_CAP);
+      state.pairCode = newPairCode(beforeCode);
       if (!saveState(state)) {
         state.keys = beforeKeys;
-        log("device key not persisted: rolled back", ip);
+        state.pairCode = beforeCode;
+        log("pair not persisted: rolled back", ip);
         release();
         return json(req, res, 500, { ok: false, error: "save-failed" });
       }
-      log("device key minted", ip, "keys:", state.keys.length);
+      noteAuthOk(ip);
+      log("device paired", ip, "keys:", state.keys.length);
       release();
       return json(req, res, 200, { ok: true, key: key });
+    }
+    if (url.pathname === "/reset" && req.method === "POST") {
+      if (!ownerPost(req)) {
+        if (req.resume) req.resume();
+        return json(req, res, 403, { ok: false, error: "owner-only" });
+      }
+      if (req.resume) req.resume();
+      const r = resetKeysAndCode();
+      if (!r.ok) return json(req, res, 500, { ok: false, error: "save-failed" });
+      return json(req, res, 200, { ok: true, pairCode: r.pairCode });
     }
     if (url.pathname === "/info" && url.searchParams.has("pair")) {
       return json(req, res, 200, await pairingInfoAsync());
@@ -1389,7 +1283,7 @@ async function handleAgent(req, res, opts) {
         return json(req, res, 403, { ok: false, error: "owner-only" });
       }
       const b = await readBody(req);
-      const r = revoke(b.key || null);
+      const r = revoke({ key: typeof b.key === "string" ? b.key : null });
       if (!r.saved) return json(req, res, 500, { ok: false, error: "save-failed", revoked: false, keys: r.keys });
       return json(req, res, 200, { ok: true, revoked: r.revoked, keys: r.keys });
     }
@@ -1398,6 +1292,11 @@ async function handleAgent(req, res, opts) {
     log("handler error", e.message);
     if (!res.headersSent) json(req, res, 500, { ok: false });
   }
+}
+function loopJson(res, code, obj, extra) {
+  res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer", ...(extra || {}) });
+  res.end(JSON.stringify(obj));
 }
 
 async function handleLoopback(req, res) {
@@ -1430,74 +1329,71 @@ async function handleLoopback(req, res) {
           "<p>Log file: <span class=\"mono\">" + esc(LOG) + "</span></p></body></html>");
         return;
       }
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end('{"ok":false,"error":"owner-only"}');
-      return;
+      return loopJson(res, 403, { ok: false, error: "owner-only" });
     }
-    if (req.method === "POST" && url.pathname === "/setup") {
-      if (!ownerPost(req)) { if (req.resume) req.resume(); res.writeHead(403); res.end(); return; }
-      if (state.pin && state.pin.hash) {
+    if (req.method === "GET" && url.pathname === "/status") {
+      const urls = proxyUrls();
+      const devices = (state.keys || []).map(deviceView);
+      const upstream = await new Promise((resolve) => upstreamState((s) => resolve(s === "up")));
+      return loopJson(res, 200, {
+        ok: true,
+        version: VERSION,
+        pairCode: state.pairCode,
+        pairingEnabled: !state.pausePairing,
+        url: urls[0],
+        urls: urls,
+        httpsPort: HTTPS_PORT,
+        proxyPort: PROXY_PORT,
+        devices: devices,
+        upstream: upstream,
+      });
+    }
+    if (req.method === "POST" && ["/pairing", "/rotate", "/revoke", "/reset"].includes(url.pathname)) {
+      if (!ownerPost(req)) {
         if (req.resume) req.resume();
-        res.writeHead(409, { "Content-Type": "application/json" });
-        res.end('{"ok":false,"error":"pin-exists"}');
-        return;
+        return loopJson(res, 403, { ok: false, error: "owner-only" });
       }
-      const b = await readBody(req);
-      if (state.pin && state.pin.hash) {
-        res.writeHead(409, { "Content-Type": "application/json" });
-        res.end('{"ok":false,"error":"pin-exists"}');
-        return;
+      if (url.pathname === "/pairing") {
+        const b = await readBody(req);
+        if (typeof b.enabled !== "boolean") return loopJson(res, 400, { ok: false, error: "invalid" });
+        const before = state.pausePairing;
+        state.pausePairing = !b.enabled;
+        if (!saveState(state)) {
+          state.pausePairing = before;
+          log("pairing toggle not persisted: rolled back");
+          return loopJson(res, 500, { ok: false, error: "save-failed" });
+        }
+        log("pairing", state.pausePairing ? "paused" : "enabled");
+        return loopJson(res, 200, { ok: true, pairingEnabled: !state.pausePairing });
       }
-      const err = await setPin(b.pin);
-      if (err) {
-        res.writeHead(err === "save-failed" ? 500 : 400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: false, error: err }));
-        return;
+      if (url.pathname === "/rotate") {
+        if (req.resume) req.resume();
+        const before = state.pairCode;
+        state.pairCode = newPairCode(before);
+        if (!saveState(state)) {
+          state.pairCode = before;
+          log("pair code rotate not persisted: rolled back");
+          return loopJson(res, 500, { ok: false, error: "save-failed" });
+        }
+        clearAuthState();
+        log("pair code rotated");
+        return loopJson(res, 200, { ok: true, pairCode: state.pairCode });
       }
-      res.writeHead(303, { Location: "/" });
-      res.end();
-      return;
+      if (url.pathname === "/revoke") {
+        const b = await readBody(req);
+        const r = revoke({ id: b.id, key: b.key });
+        if (!r.saved) return loopJson(res, 500, { ok: false, error: "save-failed", revoked: false, keys: r.keys });
+        return loopJson(res, 200, { ok: true, revoked: r.revoked, keys: r.keys });
+      }
+      if (req.resume) req.resume();
+      const r = resetKeysAndCode();
+      if (!r.ok) return loopJson(res, 500, { ok: false, error: "save-failed" });
+      return loopJson(res, 200, { ok: true, pairCode: r.pairCode });
     }
-    if (req.method === "POST" && url.pathname === "/reset") {
-      if (!ownerPost(req)) { if (req.resume) req.resume(); res.writeHead(403); res.end(); return; }
-      const beforePin = state.pin;
-      const beforeClaim = state.pinClaim;
-      const beforeKeys = (state.keys || []).slice();
-      state.pin = null;
-      state.pinClaim = null;
-      state.keys = [];
-      if (!saveState(state)) {
-        state.pin = beforePin;
-        state.pinClaim = beforeClaim;
-        state.keys = beforeKeys;
-        log("pin reset not persisted: rolled back");
-        res.writeHead(500, { "Content-Type": "application/json" });
-        res.end('{"ok":false,"error":"save-failed"}');
-        return;
-      }
-      delete state.pinResetNeeded;
-      authFails.clear();
-      resetAuthGlobalFails();
-      setupRefused.clear();
-      log("pin and device keys reset; owner kept");
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end('{"ok":true}');
-      return;
+    if (url.pathname === "/setup") {
+      return loopJson(res, 404, { ok: false, error: "not-here" });
     }
-    if (req.method === "POST" && url.pathname === "/revoke") {
-      if (!ownerPost(req)) { if (req.resume) req.resume(); res.writeHead(403); res.end(); return; }
-      const b = await readBody(req);
-      const r = revoke(b.key || null);
-      if (!r.saved) {
-        res.writeHead(500, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: false, error: "save-failed", revoked: false, keys: r.keys }));
-        return;
-      }
-      res.writeHead(303, { Location: "/" });
-      res.end();
-      return;
-    }
-    if (url.pathname === "/") {
+    if (url.pathname === "/" && req.method === "GET") {
       res.writeHead(200, {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store",
@@ -1514,6 +1410,66 @@ async function handleLoopback(req, res) {
     try { if (!res.headersSent) { res.writeHead(500); res.end(); } else res.end(); } catch {}
   }
 }
+let traySpawn = spawn;
+let trayProc = null;
+
+function trayPlan(overrides) {
+  const o = overrides || {};
+  const platform = o.platform !== undefined ? o.platform : process.platform;
+  const env = o.env || process.env;
+  const exe = o.exe || TRAY_EXE;
+  const testSeam = o.testSeam !== undefined ? !!o.testSeam : TEST_SEAM;
+  let exeExists;
+  if (typeof o.exeExists === "function") exeExists = !!o.exeExists(exe);
+  else if (o.exeExists !== undefined) exeExists = !!o.exeExists;
+  else exeExists = existsSync(exe);
+  if (platform !== "win32") return null;
+  if (env && String(env.OC_PHONE_LINK_TRAY) === "0") return null;
+  if (testSeam) return null;
+  if (!exeExists) return null;
+  const childEnv = { ...(env || {}), OC_PHONE_LINK_DATA_DIR: DATA_DIR,
+    OC_PHONE_LINK_PORT_BASE: String(PORT_BASE || 0) };
+  return { exe: exe, args: [], env: childEnv,
+    options: { env: childEnv, stdio: "ignore", windowsHide: true } };
+}
+
+function setTraySpawn(fn) {
+  const prev = traySpawn;
+  traySpawn = typeof fn === "function" ? fn : spawn;
+  return prev;
+}
+
+function startTray(overrides) {
+  if (trayProc) return trayProc;
+  const plan = trayPlan(overrides || {});
+  if (!plan) return null;
+  try {
+    const child = traySpawn(plan.exe, plan.args, plan.options);
+    if (!child) return null;
+    if (typeof child.unref === "function") child.unref();
+    if (typeof child.on === "function") {
+      child.on("error", (e) => {
+        log("tray spawn failed", (e && (e.code || e.message)) || "error");
+        if (trayProc === child) trayProc = null;
+      });
+    }
+    trayProc = child;
+    log("tray started");
+    return child;
+  } catch (e) {
+    log("tray spawn failed", (e && (e.code || e.message)) || "error");
+    return null;
+  }
+}
+
+function stopTray() {
+  const child = trayProc;
+  trayProc = null;
+  if (!child) return;
+  try { if (typeof child.kill === "function") child.kill(); } catch {}
+}
+
+function trayChild() { return trayProc; }
 
 export function startBeacon(opts) {
   const G = Symbol.for("oc-phone-link.beacon");
@@ -1649,6 +1605,7 @@ export function startBeacon(opts) {
   void resolvePassword();
   log("beacon up", VERSION, "port " + cachedPort(), "bind " + BIND_HOST,
     "udp " + (NO_UDP ? "off" : "on"), "fp " + tls.fingerprint.slice(0, 12));
+  startTray();
   console.log(JSON.stringify({
     app: APP_ID,
     agent: VERSION,
@@ -1662,6 +1619,7 @@ export function startBeacon(opts) {
     retryTimers.clear();
     clearInterval(announce);
     clearInterval(aliveTimer);
+    stopTray();
     try { if (udp) udp.close(); } catch {}
     for (const sock of upgradeSockets) { try { sock.destroy(); } catch {} }
     upgradeSockets.clear();
@@ -1691,12 +1649,16 @@ export const __test = {
   setState: testSeam((s) => { state = s; }),
   freshState: blankState,
   clearLimits: testSeam(() => {
-    reqHits.clear(); authFails.clear(); resetAuthGlobalFails(); setupRefused.clear(); unexpectedDiscoverySources.clear();
+    reqHits.clear(); authFails.clear(); resetAuthGlobalFails(); unexpectedDiscoverySources.clear();
     authInFlight = 0; authInFlightByIp.clear();
   }),
   setClock: testSeam((fn) => { now = typeof fn === "function" ? fn : () => Date.now(); }),
   paths: { data: DATA_DIR, state: STATE, log: LOG, tls: TLS_DIR },
-  pinHash,
+  pairCodeMatches,
+  pairCodePattern: PAIR_CODE_RE.source,
+  validPairCode,
+  makePairCode,
+  newPairCode,
   sha256hex,
   payload,
   gate,
@@ -1705,6 +1667,7 @@ export const __test = {
   keyRecord,
   addCookie,
   revoke,
+  resetKeysAndCode,
   proxy,
   upgradeProxy,
   forwardedHeaders,
@@ -1715,7 +1678,6 @@ export const __test = {
   isPrivatePeer,
   discoveryAddresses,
   discoveryRequest,
-  pinPattern: pinPattern.source,
   shortFingerprint,
   selfPort: resolveSelfPort,
   resolveSelfPort,
@@ -1724,8 +1686,6 @@ export const __test = {
   cachedPort,
   password: resolvePassword,
   resolvePassword,
-  deriveStats: () => ({ active: deriveActive, peak: derivePeak, queued: deriveQueue.length, total: deriveTotal }),
-  resetDeriveStats: testSeam(() => { derivePeak = deriveActive; deriveTotal = 0; }),
   setUpstreamPort: testSeam((p) => { portCache = { at: Date.now(), port: p, ttl: 60000 }; }),
   setUpstreamTimeout: testSeam((ms) => { upstreamTimeoutMs = Number.isFinite(ms) && ms > 0 ? ms : UPSTREAM_TIMEOUT_MS; }),
   setBindRetryDelay: testSeam((ms) => { bindRetryMs = Number.isFinite(ms) && ms > 0 ? ms : BIND_RETRY_MS; }),
@@ -1735,10 +1695,18 @@ export const __test = {
     lanCache = { at: 0, addrs: null };
   }),
   lanAddresses,
+  proxyUrls,
+  deviceView,
+  trayPlan,
+  trayExe: TRAY_EXE,
+  setTraySpawn: testSeam(setTraySpawn),
+  startTray: testSeam(startTray),
+  stopTray: testSeam(stopTray),
+  trayChild,
   cookieAttrs: KEY_COOKIE_ATTRS,
   ownerCookieAttrs: OWNER_COOKIE_ATTRS,
   constants: {
-    STATE_VERSION, PIN_ITER, DERIVE_MAX, PASSWORD_NEG_TTL, KEY_TTL, KEY_ROTATE_AFTER,
+    STATE_VERSION, PASSWORD_NEG_TTL, KEY_TTL, KEY_ROTATE_AFTER,
     KEY_COOKIE_MAX_AGE, KEY_CAP, UPSTREAM_TIMEOUT_MS, BIND_RETRY_MS, UPSTREAM_PROBE_MS, EXPOSED_PORT,
     MAX_CONNECTIONS, PORT_POS_TTL_MS, PORT_NEG_TTL_MS,
     AUTH_FAIL_MAX, AUTH_WINDOW_MS, AUTH_LOCKOUT_MS,

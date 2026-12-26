@@ -5,6 +5,11 @@
   },
   "releases": [
     {
+      "version": "2.7.0",
+      "sha256": "f094cd1338bb4e0261667bfd1d5a8af6b49568716543c197ba8137bd72a579d4",
+      "md5": "f68d16b697e74410cf0e178b2d5c8799"
+    },
+    {
       "version": "2.5.0",
       "sha256": "783b386c381f323856d7b977315d7f9cf71ac777a07b4bb190890c9f0398bd14",
       "md5": "91891ddfc4eab5a4923ccf9309038194"

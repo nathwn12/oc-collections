@@ -85,7 +85,7 @@
     },
     "packages/oc-phone-link": {
       "name": "oc-phone-link",
-      "version": "2.6.1",
+      "version": "2.7.0",
       "bin": {
         "oc-phone-link": "./cli.mjs",
       },

@@ -10,6 +10,13 @@
   //
   // Also needed once, on the PC: `openssl` on PATH (the beacon uses it once
   // to mint the pinned TLS certificate). See docs/GUIDE.md.
+  //
+  // Installing the plugin is the whole install. The Windows x64 tray app and
+  // this package's CLI are inside the npm package (files[] lists
+  // tray/oc-phone-link-tray.exe and cli.mjs); the beacon starts the tray when
+  // OpenCode starts and stops it when the session disposes. There is no
+  // separate installer, no MSI, no service registration and no autostart
+  // entry - nothing else to download or run. Linux and macOS get no tray.
 
   // Keep the plugin registered (you likely already have this line):
   "plugins": ["oc-phone-link"],
@@ -45,10 +52,17 @@
     // Unset (default): auto-detected, falling back to 28894.
     // "OC_PHONE_LINK_UPSTREAM": "28894",
 
-    // OC_PHONE_LINK_TRANSPORT — set exactly "tunnel" to also start the
+    // OC_PHONE_LINK_TRANSPORT - set exactly "tunnel" to also start the
     // loopback-only plain-HTTP listener on 41341 for a tunnel you provision.
     // Default: unset (local Wi-Fi mode; no tunnel listener).
     // "OC_PHONE_LINK_TRANSPORT": "tunnel",
+
+    // OC_PHONE_LINK_TRAY - Windows x64 only: the plugin spawns the bundled
+    // native tray (tray/oc-phone-link-tray.exe beside beacon.mjs, a silent GUI
+    // showing pair code and pause/rotate/reset) when the beacon starts and
+    // stops it on dispose; it is never installed. Set exactly "0" to opt out.
+    // Default: unset (spawns the tray on Windows when that exe exists).
+    // "OC_PHONE_LINK_TRAY": "0",
 
     // OC_PHONE_LINK_TEST — internal, used only by beacon.test.mjs.
     // Do not set this in real use.

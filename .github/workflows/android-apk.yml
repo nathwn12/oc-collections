@@ -1,0 +1,312 @@
+name: android-apk
+
+on:
+  push:
+    tags:
+      - 'oc-phone-link@*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and attach (oc-phone-link@X.Y.Z)'
+        required: true
+        type: string
+      dry_run:
+        description: 'Build and verify the APK, upload nothing'
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    concurrency:
+      group: android-apk-${{ inputs.tag || github.ref_name }}
+      cancel-in-progress: false
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      EVENT_NAME: ${{ github.event_name }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+      OCPL_KEYSTORE_B64: ${{ secrets.OCPL_KEYSTORE_B64 }}
+      OCPL_KEYSTORE_PASSWORD: ${{ secrets.OCPL_KEYSTORE_PASSWORD }}
+      OCPL_KEY_PASSWORD: ${{ secrets.OCPL_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+
+      - name: Resolve the release tag
+        id: target
+        shell: bash
+        run: |
+          set -euo pipefail
+          err="$RUNNER_TEMP/android-apk-resolve.err"
+          if ! out="$(node --input-type=module -e 'import { parseTag, resolvePackage } from "./scripts/release-target.mjs"; const t = parseTag(process.env.TAG); resolvePackage(t.name); process.stdout.write(t.name + "\n" + t.version)' 2>"$err")"; then
+            echo "::error::tag ${TAG} is not a valid release tag: $(tr '\r\n' '  ' < "$err")"
+            exit 1
+          fi
+          name="$(printf '%s\n' "$out" | sed -n 1p)"
+          version="$(printf '%s\n' "$out" | sed -n 2p)"
+          if [ "$name" != "oc-phone-link" ]; then
+            echo "::error::tag ${TAG} belongs to ${name}; android-apk builds oc-phone-link only"
+            exit 1
+          fi
+          {
+            echo "tag=$TAG"
+            echo "name=$name"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+          echo "tag ${TAG}: package ${name}, version ${version}"
+
+      - name: Wait for the GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 30); do
+            if gh release view "$TAG" --json tagName --jq .tagName > /dev/null 2>&1; then
+              echo "release ${TAG} exists (attempt ${attempt}/30)"
+              exit 0
+            fi
+            echo "attempt ${attempt}/30: release ${TAG} not visible yet; waiting 10s"
+            if [ "$attempt" -lt 30 ]; then
+              sleep 10
+            fi
+          done
+          echo "::error::GitHub Release ${TAG} does not exist after 30 attempts; nothing was uploaded"
+          exit 1
+
+      - name: Check the signing secrets
+        id: signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          if [ -z "${OCPL_KEYSTORE_B64:-}" ]; then missing+=("OCPL_KEYSTORE_B64"); fi
+          if [ -z "${OCPL_KEYSTORE_PASSWORD:-}" ]; then missing+=("OCPL_KEYSTORE_PASSWORD"); fi
+          if [ ${#missing[@]} -eq 0 ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "signing material present; building the signed release APK"
+            exit 0
+          fi
+          joined="$(printf '%s, ' "${missing[@]}")"
+          joined="${joined%, }"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$DRY_RUN" != "true" ]; then
+            echo "::error::refusing to finish without the signed APK: missing repository secrets ${joined}"
+            exit 1
+          fi
+          echo "::notice::signed APK build skipped: missing repository secrets ${joined}"
+          {
+            echo "### android-apk: skipped"
+            echo ""
+            echo "No APK was built or uploaded: the signing secrets ${joined} are not set on this repository."
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "ready=false" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 21
+        if: steps.signing.outputs.ready == 'true'
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Assert the preinstalled Android SDK
+        if: ${{ steps.signing.outputs.ready == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$sdk" ]; then
+            echo "::error::ANDROID_HOME is not set on this runner image"
+            exit 1
+          fi
+          sdk="${sdk//\\//}"
+          for entry in "platforms/android-36" "build-tools/36.0.0"; do
+            if [ ! -d "$sdk/$entry" ]; then
+              echo "::error::$sdk/$entry is missing on this runner image; compileSdk 36 needs platform 36 and build-tools 36.0.0"
+              exit 1
+            fi
+          done
+          java -version
+          echo "using Android SDK $sdk"
+
+      - name: Assert the tag version matches versionName
+        if: ${{ steps.signing.outputs.ready == 'true' }}
+        shell: bash
+        env:
+          VERSION: ${{ steps.target.outputs.version }}
+        run: |
+          set -euo pipefail
+          gradle_file='packages/oc-phone-link/android/app/build.gradle.kts'
+          actual="$(sed -n 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$gradle_file" | head -n 1)"
+          if [ -z "$actual" ]; then
+            echo "::error::no versionName found in ${gradle_file}"
+            exit 1
+          fi
+          if [ "$actual" != "$VERSION" ]; then
+            echo "::error::tag version ${VERSION} != versionName ${actual} in ${gradle_file}; refusing to attach a mislabelled APK"
+            exit 1
+          fi
+          echo "versionName ${actual} matches tag version ${VERSION}"
+
+      - name: Decode the release keystore
+        if: steps.signing.outputs.ready == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'ocpl'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $keystore = Join-Path $dir 'release.keystore'
+          try {
+            $bytes = [Convert]::FromBase64String(($env:OCPL_KEYSTORE_B64 -replace '\s', ''))
+          } catch {
+            Write-Host "::error::OCPL_KEYSTORE_B64 is not valid base64"
+            exit 1
+          }
+          if ($bytes.Length -lt 100) {
+            Write-Host "::error::decoded keystore is only $($bytes.Length) bytes"
+            exit 1
+          }
+          [IO.File]::WriteAllBytes($keystore, $bytes)
+          "OCPL_KEYSTORE_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "OCPL_KEYSTORE_PATH=$keystore" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "decoded release.keystore ($($bytes.Length) bytes) to $keystore"
+
+      - name: Build the signed release APK
+        if: steps.signing.outputs.ready == 'true'
+        working-directory: packages/oc-phone-link/android
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\gradlew.bat assembleRelease --no-daemon
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::gradlew assembleRelease failed with exit code $LASTEXITCODE"
+            exit 1
+          }
+
+      - name: Collect the APK and write SHA256SUMS.txt
+        if: steps.signing.outputs.ready == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'ocpl'
+          $built = 'packages/oc-phone-link/android/app/build/outputs/apk/release/app-release.apk'
+          if (-not (Test-Path -LiteralPath $built -PathType Leaf)) {
+            Write-Host "::error::release APK not found at $built"
+            exit 1
+          }
+          $apk = Join-Path $dir 'oc-phone-link.apk'
+          Copy-Item -LiteralPath $built -Destination $apk -Force
+          $hash = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText((Join-Path $dir 'SHA256SUMS.txt'), "$hash  oc-phone-link.apk`n", [Text.UTF8Encoding]::new($false))
+          Write-Host "oc-phone-link.apk sha256 $hash"
+
+      - name: Verify the APK and its checksum
+        if: steps.signing.outputs.ready == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'ocpl'
+          $apk = Join-Path $dir 'oc-phone-link.apk'
+          $sums = Join-Path $dir 'SHA256SUMS.txt'
+          if (-not (Test-Path -LiteralPath $apk -PathType Leaf)) {
+            Write-Host "::error::missing $apk"
+            exit 1
+          }
+          $size = (Get-Item -LiteralPath $apk).Length
+          if ($size -le 1MB) {
+            Write-Host "::error::$apk is $size bytes; expected more than 1 MB"
+            exit 1
+          }
+          $stream = [IO.File]::OpenRead($apk)
+          try {
+            $head = New-Object byte[] 2
+            [void]$stream.Read($head, 0, 2)
+          } finally {
+            $stream.Dispose()
+          }
+          $magic = [Text.Encoding]::ASCII.GetString($head)
+          if ($magic -ne 'PK') {
+            Write-Host "::error::$apk does not start with PK (got '$magic'); not an APK"
+            exit 1
+          }
+          $hash = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expected = "$hash  oc-phone-link.apk`n"
+          $actual = [IO.File]::ReadAllText($sums)
+          if ($actual -ne $expected) {
+            Write-Host "::error::SHA256SUMS.txt does not match the APK: expected '$expected', found '$actual'"
+            exit 1
+          }
+          Write-Host "APK ok: $size bytes, zip magic PK, sha256 $hash"
+
+      - name: Upload the APK to the GitHub Release
+        if: steps.signing.outputs.ready == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET_DIR: ${{ runner.temp }}/ocpl
+        run: |
+          set -euo pipefail
+          hash="$(cut -d' ' -f1 "${ASSET_DIR}/SHA256SUMS.txt")"
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "gh release upload \"${TAG}\" \"${ASSET_DIR}/oc-phone-link.apk\" \"${ASSET_DIR}/SHA256SUMS.txt\" --clobber"
+            echo "sha256 ${hash}"
+            echo "::notice::dry run: nothing uploaded to ${TAG}; oc-phone-link.apk sha256 ${hash}"
+            exit 0
+          fi
+          gh release upload "$TAG" "${ASSET_DIR}/oc-phone-link.apk" "${ASSET_DIR}/SHA256SUMS.txt" --clobber
+          gh release view "$TAG" --json assets --jq '.assets[].name' > "${ASSET_DIR}/release-assets.txt"
+          for asset in oc-phone-link.apk SHA256SUMS.txt; do
+            if ! grep -qx "$asset" "${ASSET_DIR}/release-assets.txt"; then
+              echo "::error::${asset} is not listed on release ${TAG} after upload"
+              exit 1
+            fi
+            echo "release ${TAG} lists ${asset}"
+          done
+          echo "release ${TAG} carries oc-phone-link.apk (sha256 ${hash}) and SHA256SUMS.txt"
+
+      - name: Write the run summary
+        if: always()
+        shell: bash
+        env:
+          READY: ${{ steps.signing.outputs.ready }}
+          VERSION: ${{ steps.target.outputs.version }}
+        run: |
+          set -uo pipefail
+          hash="not built"
+          if [ -f "$RUNNER_TEMP/ocpl/SHA256SUMS.txt" ]; then
+            hash="$(cut -d' ' -f1 "$RUNNER_TEMP/ocpl/SHA256SUMS.txt")"
+          fi
+          if [ "${READY:-}" != "true" ]; then
+            outcome="skipped - signing secrets missing"
+          elif [ "$DRY_RUN" = "true" ]; then
+            outcome="built and verified, not uploaded (dry run)"
+          else
+            outcome="built, verified and uploaded to the release"
+          fi
+          {
+            echo ""
+            echo "### android-apk summary"
+            echo ""
+            echo "- release: \`${TAG}\`"
+            echo "- version: \`${VERSION:-unknown}\`"
+            echo "- apk sha256: \`${hash}\`"
+            echo "- outcome: ${outcome}"
+            echo "- source: \`${GITHUB_SHA}\` (${GITHUB_EVENT_NAME}, [run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}))"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+
+
+
