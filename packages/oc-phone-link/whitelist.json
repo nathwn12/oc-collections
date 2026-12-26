@@ -6,8 +6,8 @@
   "releases": [
     {
       "version": "2.5.0",
-      "sha256": "0b70aa89e8207a5304404bc198e102295c651c3e8fc9e29b54f18dadbe1b4852",
-      "md5": "1a3e97cf82149df50d65a50ea1c86d25"
+      "sha256": "783b386c381f323856d7b977315d7f9cf71ac777a07b4bb190890c9f0398bd14",
+      "md5": "91891ddfc4eab5a4923ccf9309038194"
     },
     {
       "version": "2.4.0",

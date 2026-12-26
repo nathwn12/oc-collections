@@ -554,14 +554,17 @@ function revoke(hash) {
 
 const LAN_CACHE_TTL_MS = 3000;
 let lanCache = { at: 0, addrs: null };
+let ifaceSource = networkInterfaces;
+const isLinkLocalIPv4 = (addr) => typeof addr === "string" && addr.startsWith("169.254.");
 
 function lanAddresses(forceFresh) {
   const t = Date.now();
   if (!forceFresh && lanCache.addrs && t - lanCache.at < LAN_CACHE_TTL_MS) return lanCache.addrs;
   const out = [];
-  for (const [name, list] of Object.entries(networkInterfaces())) {
+  for (const [name, list] of Object.entries(ifaceSource())) {
     for (const a of list || []) {
       if (a.family !== "IPv4" || a.internal) continue;
+      if (isLinkLocalIPv4(a.address)) continue;
       if (/^(vEthernet|Loopback|WSL|VirtualBox|VMware|Hyper-V)/i.test(name)) continue;
       out.push({ name: name, address: a.address, netmask: a.netmask });
     }
@@ -609,6 +612,7 @@ function ensureCert() {
   try {
     current = JSON.parse(readFileSync(sanPath, "utf8"));
     if (!current || !Array.isArray(current.ips)) current = null;
+    else current = { ...current, ips: current.ips.filter((v) => !isLinkLocalIPv4(v)) };
   } catch {}
   const same = current && current.ips.length === ips.length &&
     current.ips.every((v, i) => v === ips[i]);
@@ -1726,6 +1730,11 @@ export const __test = {
   setUpstreamTimeout: testSeam((ms) => { upstreamTimeoutMs = Number.isFinite(ms) && ms > 0 ? ms : UPSTREAM_TIMEOUT_MS; }),
   setBindRetryDelay: testSeam((ms) => { bindRetryMs = Number.isFinite(ms) && ms > 0 ? ms : BIND_RETRY_MS; }),
   setPortNegTtl: testSeam((ms) => { portNegTtlMs = Number.isFinite(ms) && ms > 0 ? ms : PORT_NEG_TTL_MS; }),
+  setNetworkInterfaces: testSeam((fn) => {
+    ifaceSource = typeof fn === "function" ? fn : networkInterfaces;
+    lanCache = { at: 0, addrs: null };
+  }),
+  lanAddresses,
   cookieAttrs: KEY_COOKIE_ATTRS,
   ownerCookieAttrs: OWNER_COOKIE_ATTRS,
   constants: {

@@ -9,6 +9,14 @@ are attributed to the app repository's own changelog
 
 ## [Unreleased]
 
+### Fixed
+
+- Paired home black page fixed: the WebView was being destroyed one frame after creation because the dispose effect was keyed on the WebView reference; it is now keyed `DisposableEffect(Unit)`, so the WebView survives for the life of the composable. A TLS certificate mismatch now shows a dedicated cert-changed overlay (re-pair or use the built-in list instead) rather than the generic load-failed screen, and a Loading overlay shows until `onPageFinished` (cleared on main-frame load error and cert mismatch). No version or wire change.
+
+- Beacon ignores `169.254.x.x` link-local addresses in `lanAddresses` and filters them from the persisted certificate SAN list, so link-local SANs no longer enter the SAN list or pin a cert change.
+
+- `whitelist.json` 2.5.0 digest updated (app 2.5.0 / versionCode 20500): SHA-256 `783b386c381f323856d7b977315d7f9cf71ac777a07b4bb190890c9f0398bd14`, md5 `91891ddfc4eab5a4923ccf9309038194`.
+
 ### Changed
 
 - Second-pass hardening of the WebView paired home on 2026-12-22, still app 2.5.0 / versionCode 20500 with the same signing cert, asset overridden in place again (SHA-256 `0b70aa89e8207a5304404bc198e102295c651c3e8fc9e29b54f18dadbe1b4852`): load errors now stick until a new load starts instead of being cleared by page-finish, the WebView respects system-bar insets, it is destroyed on dispose, TLS fingerprinting reuses the shared `Fingerprint.sha256Hex` helper, and a permission bridge grants mic/camera to the pinned proxy origin only (runtime prompt first; `RECORD_AUDIO`/`CAMERA` manifest permissions added). `PairingSourceTest` guards the lifecycle markers. No protocol or plugin change.

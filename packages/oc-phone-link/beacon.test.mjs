@@ -984,6 +984,45 @@ describe("seam unit tests", { concurrency: false }, () => {
     const after = readFileSync(__test.paths.log, "utf8");
     assert.ok(!after.includes("discovery unexpected source 127.0.0.1"), "loopback is expected");
   });
+
+  test("lanAddresses skips IPv4 link-local 169.254.0.0/16 so the cert SAN stays stable", () => {
+    const iface = (address) => ({ address, netmask: "255.255.255.0", family: "IPv4",
+      mac: "00:00:00:00:00:00", internal: false, cidr: address + "/24" });
+    const withLinkLocal = () => ({
+      Ethernet: [iface("192.168.1.50")],
+      "Disconnected Adapter": [iface("169.254.12.34"), iface("169.254.0.1")],
+      "vEthernet (WSL)": [iface("172.20.0.1")],
+    });
+    const withoutLinkLocal = () => ({ Ethernet: [iface("192.168.1.50")] });
+    try {
+      __test.setNetworkInterfaces(withLinkLocal);
+      const addrs = __test.lanAddresses(true).map((a) => a.address);
+      assert.deepEqual(addrs, ["192.168.1.50"], "link-local addresses are not LAN addresses");
+      __test.setNetworkInterfaces(withoutLinkLocal);
+      assert.deepEqual(__test.lanAddresses(true).map((a) => a.address), ["192.168.1.50"],
+        "the SAN set is unchanged when a disconnected adapter flickers");
+      __test.setNetworkInterfaces(withLinkLocal);
+      assert.equal(__test.ensureCert(), true);
+      const san1 = readFileSync(join(__test.paths.tls, "san.json"), "utf8");
+      const fp1 = __test.sha256hex(readFileSync(join(__test.paths.tls, "cert.pem"), "utf8"));
+      __test.setNetworkInterfaces(withoutLinkLocal);
+      assert.equal(__test.ensureCert(), true);
+      assert.equal(readFileSync(join(__test.paths.tls, "san.json"), "utf8"), san1,
+        "a flickering link-local address does not change the SAN set");
+      assert.equal(__test.sha256hex(readFileSync(join(__test.paths.tls, "cert.pem"), "utf8")), fp1,
+        "a flickering link-local address does not rotate the pinned cert");
+      const legacy = JSON.parse(san1);
+      legacy.ips = Array.from(new Set(legacy.ips.concat("169.254.12.34"))).sort();
+      writeFileSync(join(__test.paths.tls, "san.json"), JSON.stringify(legacy));
+      __test.setNetworkInterfaces(withLinkLocal);
+      assert.equal(__test.ensureCert(), true);
+      assert.equal(__test.sha256hex(readFileSync(join(__test.paths.tls, "cert.pem"), "utf8")), fp1,
+        "a legacy persisted link-local SAN entry does not rotate the pinned cert");
+    } finally {
+      __test.setNetworkInterfaces();
+      __test.ensureCert();
+    }
+  });
 });
 
 describe("socket integration", { concurrency: false }, () => {

@@ -596,6 +596,8 @@ private fun WebViewHome(store: PairingStore, onPairingGone: () -> Unit) {
     val proxyBase = remember { store.proxyBaseUrl.orEmpty() }
     val pinned = remember { store.pinnedFingerprint.orEmpty() }
     var loadFailed by remember { mutableStateOf(false) }
+    var certChanged by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var pendingMicRequest by remember { mutableStateOf<PermissionRequest?>(null) }
     val micLauncher = rememberLauncherForActivityResult(
@@ -607,7 +609,7 @@ private fun WebViewHome(store: PairingStore, onPairingGone: () -> Unit) {
             if (grants.values.isNotEmpty() && grants.values.all { it }) req.grant(req.resources) else req.deny()
         }
     }
-    DisposableEffect(webViewRef) {
+    DisposableEffect(Unit) {
         onDispose { webViewRef?.destroy() }
     }
     if (proxyBase.isEmpty()) {
@@ -669,12 +671,19 @@ private fun WebViewHome(store: PairingStore, onPairingGone: () -> Unit) {
                                 handler.proceed()
                             } else {
                                 handler.cancel()
-                                loadFailed = true
+                                certChanged = true
+                                loading = false
                             }
                         }
 
                         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                             loadFailed = false
+                            certChanged = false
+                            loading = true
+                        }
+
+                        override fun onPageFinished(view: WebView, url: String?) {
+                            loading = false
                         }
 
                         override fun onReceivedError(
@@ -682,7 +691,10 @@ private fun WebViewHome(store: PairingStore, onPairingGone: () -> Unit) {
                             request: WebResourceRequest,
                             error: WebResourceError,
                         ) {
-                            if (request.isForMainFrame) loadFailed = true
+                            if (request.isForMainFrame) {
+                                loadFailed = true
+                                loading = false
+                            }
                         }
                     }
                     val headers = if (key.isNotEmpty()) mapOf("x-ocpl-key" to key) else emptyMap()
@@ -691,7 +703,22 @@ private fun WebViewHome(store: PairingStore, onPairingGone: () -> Unit) {
             },
             modifier = Modifier.fillMaxSize(),
         )
-        if (loadFailed) {
+        if (certChanged) {
+            Column(Modifier.fillMaxSize().padding(20.dp)) {
+                BrandHeader("OpenCode on your PC, from your phone.")
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "Your PC's certificate changed, so this phone stopped loading the page to protect your pairing. " +
+                        "This happens when the PC's network address changes or the beacon is set up again. " +
+                        "Re-pair this phone with the code on the PC panel.",
+                    color = BrandOnDark,
+                )
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = onPairingGone) { Text("Re-pair with your PC") }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = { showNativeList = true }) { Text("Use built-in list instead") }
+            }
+        } else if (loadFailed) {
             Column(Modifier.fillMaxSize().padding(20.dp)) {
                 BrandHeader("OpenCode on your PC, from your phone.")
                 Spacer(Modifier.height(12.dp))
@@ -702,12 +729,20 @@ private fun WebViewHome(store: PairingStore, onPairingGone: () -> Unit) {
                 Spacer(Modifier.height(12.dp))
                 Button(onClick = {
                     loadFailed = false
+                    certChanged = false
+                    loading = true
                     webViewRef?.reload()
                 }) { Text("Retry") }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = { showNativeList = true }) { Text("Use built-in list instead") }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = onPairingGone) { Text("Re-discover / re-pair") }
+            }
+        } else if (loading) {
+            Surface(color = BrandBackground, modifier = Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("Loading…", color = BrandOnDark, style = MaterialTheme.typography.titleMedium)
+                }
             }
         }
     }

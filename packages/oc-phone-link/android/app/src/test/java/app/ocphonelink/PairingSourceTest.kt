@@ -3,6 +3,7 @@ package app.ocphonelink
 import app.ocphonelink.data.Health
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -19,6 +20,15 @@ class PairingSourceTest {
             dir = d.parentFile
         }
         throw AssertionError("AppUi.kt not found upward from user.dir")
+    }
+
+    private fun webViewHome(): String {
+        val ui = appUi()
+        val start = ui.indexOf("private fun WebViewHome")
+        val end = ui.indexOf("private fun SessionsHome", start.coerceAtLeast(0))
+        assertTrue("WebViewHome not found", start >= 0)
+        assertTrue("SessionsHome after WebViewHome not found", end > start)
+        return ui.substring(start, end)
     }
 
     @Test fun pinPendingClearsAfterPairCall() {
@@ -91,6 +101,47 @@ class PairingSourceTest {
         assertTrue("mic/cam permission bridge missing", ui.contains("onPermissionRequest"))
         assertTrue("shared fingerprint helper missing", ui.contains("Fingerprint.sha256Hex"))
         assertTrue("WebView destroy on dispose missing", ui.contains("DisposableEffect"))
+    }
+
+    @Test fun webViewDisposeEffectIsNotKeyedOnWebViewRef() {
+        val home = webViewHome()
+        assertFalse(
+            "DisposableEffect keyed on webViewRef destroys the WebView one frame after the factory sets it",
+            home.contains("DisposableEffect(webViewRef)"),
+        )
+        val effectAt = home.indexOf("DisposableEffect(Unit)")
+        val destroyAt = home.indexOf("webViewRef?.destroy()")
+        assertTrue("DisposableEffect(Unit) missing", effectAt >= 0)
+        assertTrue("webView destroy must live in the Unit-keyed effect", destroyAt > effectAt)
+    }
+
+    @Test fun sslPinMismatchSetsCertChangedAndOffersRepair() {
+        val home = webViewHome()
+        val sslAt = home.indexOf("override fun onReceivedSslError")
+        val sslEnd = home.indexOf("override fun onPageStarted", sslAt.coerceAtLeast(0))
+        assertTrue("onReceivedSslError not found", sslAt >= 0)
+        assertTrue("onPageStarted after onReceivedSslError not found", sslEnd > sslAt)
+        val ssl = home.substring(sslAt, sslEnd)
+        assertTrue("pin match must still proceed", ssl.contains("handler.proceed()"))
+        assertTrue("pin mismatch must still cancel", ssl.contains("handler.cancel()"))
+        assertTrue("pin mismatch must set certChanged", ssl.contains("certChanged = true"))
+        assertTrue("certChanged overlay missing", home.contains("if (certChanged)"))
+        assertTrue("certificate-changed message missing", home.contains("certificate changed"))
+        assertTrue("re-pair action missing from certChanged overlay", home.contains("onPairingGone"))
+    }
+
+    @Test fun webViewShowsLoadingUntilPageFinishes() {
+        val home = webViewHome()
+        assertTrue("loading state missing", home.contains("var loading by remember"))
+        val finishedAt = home.indexOf("override fun onPageFinished")
+        assertTrue("onPageFinished missing", finishedAt >= 0)
+        val finishedBody = home.substring(finishedAt, home.indexOf("override fun onReceivedError", finishedAt))
+        assertTrue("onPageFinished must clear loading", finishedBody.contains("loading = false"))
+        assertTrue("onReceivedError must clear loading for main frame", home.substring(
+            home.indexOf("override fun onReceivedError"),
+            home.indexOf("loadUrl(", home.indexOf("override fun onReceivedError")),
+        ).contains("loading = false"))
+        assertTrue("Loading text missing", home.contains("Text(\"Loading…\""))
     }
 
     @Test fun detectionGatesOnUpstreamOpenBeforeFound() {
