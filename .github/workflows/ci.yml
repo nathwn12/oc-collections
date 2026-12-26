@@ -313,15 +313,15 @@ jobs:
           SUBJECT="$(git log -1 --format=%s "$SHA")"
           DATE="$(git log -1 --format=%cs "$SHA")"
           export SUBJECT DATE
-          node --input-type=module -e '
+          FIXED="$(node --input-type=module -e '
             import fs from "node:fs";
             import { parseTag, resolvePackage } from "./scripts/release-target.mjs";
             const tag = parseTag(process.env.TAG);
             resolvePackage(tag.name);
             const sha = process.env.SHA;
             fs.writeFileSync(process.env.NOTES, `# ${tag.name}@${tag.version}\n\n- Latest: ${process.env.SUBJECT} (${sha.slice(0, 7)})\n- Date: ${process.env.DATE}\n`);
-            fs.appendFileSync(process.env.GITHUB_ENV, `FIXED=${tag.name}\n`);
-          '
+            process.stdout.write(tag.name);
+          ')"
           if gh release view "$FIXED" > /dev/null 2>&1; then
             gh release edit "$FIXED" --title "$FIXED" --notes-file "$NOTES"
           else
