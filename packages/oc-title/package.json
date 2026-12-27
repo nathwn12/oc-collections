@@ -61,7 +61,7 @@
     "@opencode/plugin": ">=2.3.2 <3"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.6.6"
+    "@opencode/plugin": "2.6.7"
   },
   "peerDependenciesMeta": {
     "@opencode/plugin": {
