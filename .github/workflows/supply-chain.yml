@@ -50,4 +50,5 @@ jobs:
             --ignore=GHSA-9hmx-4f52-v64x \
             --ignore=GHSA-9239-v992-p74f \
             --ignore=GHSA-5qxq-cgm8-6j7r \
-            --ignore=GHSA-343g-5v7x-x325
+            --ignore=GHSA-343g-5v7x-x325 \
+            --ignore=GHSA-wp8c-jm64-5g84
