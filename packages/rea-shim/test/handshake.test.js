@@ -10,7 +10,7 @@ const test = require('node:test');
 const PACKAGE_DIR = path.join(__dirname, '..');
 const BIN = path.join(PACKAGE_DIR, 'bin', 'rea-shim.js');
 const FIXTURES = path.join(__dirname, 'fixtures');
-const PIN = '7.1.0';
+const PIN = '7.2.0';
 const PROTOCOL_VERSION = '2025-06-18';
 const TIMEOUT_MS = 15000;
 const WINDOWS = process.platform === 'win32';
