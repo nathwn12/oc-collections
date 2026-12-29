@@ -16,11 +16,7 @@ Register the MCP server with the official OpenCode command, then restart your cl
 opencode mcp add rea -- npx -y rea-shim@latest
 ```
 
-Add `--global` to write the server into global config instead of project config.
-
-### Wire it yourself
-
-Add the block yourself:
+Add `--global` for global config instead of project config. Or add the block yourself:
 
 ```json
 {
@@ -54,17 +50,22 @@ npm i -g rea-shim@latest
 rea-shim --doctor
 ```
 
-Or run it once with npx, installing nothing into your project:
-
-```sh
-npx -y rea-shim@latest
-```
-
 ## Use it
 
 One command starts the server: `npx -y rea-shim@latest`.
 
 With no argument the launcher resolves `rea-agents@7.2.0` with npx and serves it as a stdio JSON-RPC server. `--mcp` is accepted as an alias for the same entry. `--doctor` prints a read-only diagnostic; `--version` and `--help` print the version and usage.
+
+### Modes
+
+Mode words are exact, case-sensitive tokens anywhere in argv, stripped before the child; repeats are fine, `pin`+`bare` exits 1. Prefix forms (`--pin`, `@PIN`, `pinner`) stay unknown arguments.
+
+| Token | Behaviour | Stderr |
+| --- | --- | --- |
+| `bare` (default) | Resolve pinned `rea-agents@7.2.0` with npx every launch. | `rea-shim: bare: rea-agents@7.2.0 (registry checked at launch)` |
+| `pin`, `@pin` | Run exact pinned `rea-agents@7.2.0` from the local npx cache; no network. | `rea-shim: pinned: rea-agents@<version> (update check skipped)` |
+
+Pinned mode (`rea-shim pin`) searches `REA_SHIM_NPX_CACHE`, then the npm-cache and `~/.npm` roots, then `npm config get cache`; only the exact pin qualifies, a miss retries npx once offline, and `--doctor` adds read-only `cached:`/`mode:` lines. Detail: [guide](https://github.com/nathwn12/oc-collections/blob/main/packages/rea-shim/docs/GUIDE.md#pinned-mode).
 
 The shim has no config file and no settings key. The pin and the child command are constants in `bin/rea-shim.js`. See the [guide](https://github.com/nathwn12/oc-collections/blob/main/packages/rea-shim/docs/GUIDE.md) for more.
 

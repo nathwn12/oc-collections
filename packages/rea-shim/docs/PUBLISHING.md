@@ -12,7 +12,7 @@ Do not publish, tag or release from an automated session. Publication is an owne
 
 ## Version checklist
 
-A release requires `packages/rea-shim/package.json`, the root index version cell, the lockfile and a `CHANGELOG.md` entry in sync on the same commit. Commit the bumped version in `packages/rea-shim/package.json`, the root index cell and `bun.lock` together. `node scripts/check-version-cell.mjs packages/rea-shim` fails when the manifest and the cell disagree, and `prepublishOnly` runs that gate at publish time.
+`packages/rea-shim/package.json` is the only committed version home. The root index cell stays a static `-` and never carries a version literal (`node scripts/check-version-cell.mjs packages/rea-shim` fails when it does); the release lane writes the derived version into the manifest and `bun.lock` inside the release job and closes the `CHANGELOG.md` `[Unreleased]` heading there, so a merge PR commits no version bump. `prepublishOnly` runs the version-cell gate at publish time.
 
 The upstream pin is data in `bin/rea-shim.js`: the exact `rea-agents` version and the child command. Moving it requires the same primary-source readback used for `7.0.0` (npm registry plus the `mcp.json` shipped by morluto/rea) in the commit that changes it. The weekly upstream-watch workflow (`.github/workflows/rea-upstream-watch.yml`) opens a pin-bump pull request when npm moves; it merges and publishes nothing, and there is no background updater.
 
@@ -20,7 +20,7 @@ The upstream pin is data in `bin/rea-shim.js`: the exact `rea-agents` version an
 
 ## Version reconciliation
 
-The historical tag `rea-shim@0.2.4` carried a manifest declaring 0.2.3. The 0.3.0 release moved the manifest from that stale value under the 0.x breaking rule; the 0.4.0 cell was aligned when this was written. The committed manifest, root index cell and `bun.lock` now carry the same version, and `check-version-cell` gates any drift before publish. The owner resolves the live registry tag pair before tagging.
+The historical tag `rea-shim@0.2.4` carried a manifest declaring 0.2.3. The 0.3.0 release moved the manifest from that stale value under the 0.x breaking rule; the 0.4.0 cell was aligned when this was written. The committed manifest carries the last lane-written version and `bun.lock` matches it; the root index cell stays static `-` by design, and `check-version-cell` gates any literal drift before publish. The owner resolves the live registry tag pair before tagging.
 
 ## Release evidence
 

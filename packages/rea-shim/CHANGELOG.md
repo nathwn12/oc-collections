@@ -2,9 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- Mode words: `pin` and `bare` are exact, case-sensitive tokens accepted anywhere in argv and stripped before the child. `pin` (alias `@pin`) is a soft lock: it pauses the update checker and runs the exact pinned `rea-agents@7.2.0` already installed in the local npx cache — a cached different version misses against the pin. `bare` is the explicit default: resolve the pinned spec with npx at launch, unchanged from before. Repeats are idempotent (`pin pin`); `pin` with `bare` is a hard error: exit 1, stderr `rea-shim: conflicting mode tokens: pin and bare`. Bare mode logs `rea-shim: bare: rea-agents@7.2.0 (registry checked at launch)`; the cold pinned path logs `rea-shim: pinned: rea-agents@7.2.0 (installed on first use; update check skipped)`. Prefix and suffix forms (`--pin`, `@PIN`, `x@pin`, `pinner`) stay unknown arguments. Usage text documents `pin`, `bare` and `@pin`.
+- Pinned mode makes no network request on a warm hit: it scans `REA_SHIM_NPX_CACHE` (delimiter-separated roots; test seam), then `%LOCALAPPDATA%\npm-cache`, then `%USERPROFILE%/.npm`, then the `npm config get cache` root for an installed `rea-agents` whose version is exactly the `7.2.0` pin (name and a real `bin` file required), and runs `node <local bin> mcp` directly. Stderr: `rea-shim: pinned: rea-agents@<version> (update check skipped)`. With the pin not installed it retries the npx path once with `npm_config_offline=true`, logging `rea-shim: pinned: no cached rea-agents; retrying once with npm_config_offline=true (no download)`. The mode words never reach the child; `--help`/`-h`/`--version`/`--doctor` ignore them, and `--doctor` gained read-only `cached:` and `mode:` lines.
+- Ported from the shimmering tree's unpublished `rea-shim` 0.6.1 work: its `@latest` resolution and highest-version-wins selection are narrowed here to the exact `rea-agents@7.2.0` pin, so the upstream-watch pin literals and the reviewed-pin provenance are unchanged. No speed claim is made against the live registry; the warm-path saving (no npx/cmd/npm spawn) is structural and stub-tested offline.
+
 ### Changed
 
-- Pruned prose comments in test fixtures (9 across three fixture files); the launcher itself is untouched and still zero-dependency with the `rea-agents@7.1.0` pin unchanged. Keywords refreshed (`stdio` dropped, `cli` added; 12 kept). No runtime behaviour changed.
+- Pruned prose comments in test fixtures (9 across three fixture files); keywords refreshed (`stdio` dropped, `cli` added; 12 kept). The launcher remains zero-dependency and the default bare path still resolves `rea-agents@7.2.0` with npx.
 
 ## [0.5.7] - 2026-12-17
 

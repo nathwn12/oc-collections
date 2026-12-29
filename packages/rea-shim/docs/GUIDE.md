@@ -2,9 +2,18 @@
 
 ## One command
 
-`npx -y rea-shim@0.5.6`
+`npx -y rea-shim@latest`
 
-With no argument the launcher resolves the pinned upstream with npx and hands stdio to it. `--mcp` is an alias for the same path. `--version` prints the shim version, `--help` prints the short usage, and `--doctor` prints a read-only diagnostic.
+With no argument the launcher runs in bare mode: it resolves the pinned upstream with npx and hands stdio to it. `--mcp` is an alias for the same path. The mode words `pin` and `bare` (and the legacy alias `@pin`) are accepted anywhere in the argument list and stripped before the child (see [Modes](#modes) and [Pinned mode](#pinned-mode)). `--version` prints the shim version, `--help` prints the short usage, and `--doctor` prints a read-only diagnostic.
+
+## Modes
+
+Mode tokens are exact, case-sensitive, and stripped from argv before the child process. Repeats are idempotent (`pin pin`); `pin` with `bare` is a hard error: exit 1, stderr `rea-shim: conflicting mode tokens: pin and bare`. Prefix and suffix forms (`--pin`, `@PIN`, `x@pin`, `pinner`) are not mode tokens and stay unknown arguments.
+
+| Token | Mode | Behaviour | Stderr |
+| --- | --- | --- | --- |
+| `bare` (default) | bare | Resolve the pinned `rea-agents@7.2.0` with npx, every launch. | `rea-shim: bare: rea-agents@7.2.0 (registry checked at launch)` |
+| `pin`, `@pin` | pin | Soft lock: pause the update checker, run the exact pinned version already installed. | `rea-shim: pinned: rea-agents@<version> (update check skipped)` |
 
 ## What it does
 
@@ -16,7 +25,7 @@ With no argument the launcher resolves the pinned upstream with npx and hands st
 
 The shim is not a second MCP server. It is a version pin and a start diagnostic in front of the same upstream command you can run directly. What differs:
 
-| Question | Direct: `npx -y rea-agents@7.2.0 mcp` in each client config | `rea-shim@0.5.6` |
+| Question | Direct: `npx -y rea-agents@7.2.0 mcp` in each client config | `rea-shim@latest` |
 | --- | --- | --- |
 | Upstream version | Whatever each client config says. Configs drift apart. | One pin (`7.2.0`) in `bin/rea-shim.js` for every install. |
 | Moving upstream | Edit every client config by hand. | One reviewed shim release moves the pin. The weekly upstream-watch workflow opens a bump PR when npm moves; it publishes nothing. |
@@ -25,7 +34,7 @@ The shim is not a second MCP server. It is a version pin and a start diagnostic 
 | Exit status | Client sees the child exit directly. | Child exit code forwarded. If the child terminates by signal, the shim exits 1. |
 | stdout | Upstream JSON-RPC frames only. | Same. The shim writes no stdout on the run path. |
 | Native engines | Upstream's own setup. Nothing added. | Same. Nothing added. |
-| Cost | No extra hop. | One extra builtins-only Node hop. No dependency, install hook, cache or config file. |
+| Cost | No extra hop. | One extra builtins-only Node hop. No dependency, install hook or config file; `pin` mode reads the existing npx cache and writes nothing. |
 
 ## The stdio entry
 
@@ -45,7 +54,7 @@ The child is the MCP endpoint. stdout belongs to its JSON-RPC frames, one per li
 | Entry | `npx -y rea-agents@7.2.0 mcp` |
 | Provenance | npm registry `rea-agents@7.2.0` and the `mcp.json` shipped at [morluto/rea](https://github.com/morluto/rea) |
 
-The pin is a plain version constant in `bin/rea-shim.js`. Integrity comes from the published npm artifact under that exact version, not from a shim-held archive hash. There is no shim download, cache, marker or version table. `--doctor` prints the exact child command for inspection.
+The pin is a plain version constant in `bin/rea-shim.js`. Integrity comes from the published npm artifact under that exact version, not from a shim-held archive hash. The default bare path is resolved by npx; there is no shim-held cache, marker or version table. `pin` mode only reads an already-installed copy from the npx cache and writes nothing. `--doctor` prints the exact child command for inspection.
 
 ## Configure it
 
@@ -54,6 +63,36 @@ There is no config file and no settings key. The pin and the child command are c
 ## Dependencies
 
 The shim resolves the pinned upstream with npx when the command runs; it ships no runtime dependency and no install hook. Upstream 7.1.0 starts its MCP server and answers `initialize` and tools/list without Ghidra or JDK variables: a controlled run through this shim on 2026-12-11 returned `serverInfo {"name":"rea","version":"7.1.0"}`, protocol `2025-06-18`, 285 tools and exit 0. Native analysis providers are configured through upstream `npx rea-agents setup`, and static JavaScript/.NET inspection needs no engine. The legacy `--mcp` flag was accepted by upstream 7.1.0; `mcp` is the documented entry. Upstream 7.1.0 declares the same Node range (`^22.23.4 || ^24.22.1 || >=26.12.1`) as this package (npm registry, checked 2026-12-11).
+
+## Pinned mode
+
+Pass `pin` or its alias `@pin` anywhere in the argument list to stop resolving through npx:
+
+```sh
+npx -y rea-shim@latest pin
+```
+
+Pinned mode makes no network request. It looks for the exact pinned `rea-agents@7.2.0` already installed under, in order:
+
+1. `REA_SHIM_NPX_CACHE` — delimiter-separated cache roots (a test seam; when set these roots are the only ones searched),
+2. `%LOCALAPPDATA%\npm-cache` (the root itself or its `_npx` child),
+3. `%USERPROFILE%/.npm` (likewise),
+4. the root reported by `npm config get cache`, a local command with no network access, run only when the earlier roots find nothing.
+
+Each `<root>` and `<root>/_npx` entry's `node_modules/rea-agents/package.json` is parsed; entries named `rea-agents` with a valid version string and an existing `bin` file are candidates, and only an entry whose version is exactly `7.2.0` qualifies — a cached newer or older version misses against the pin. The chosen install is run directly as `node <bin> mcp` with no npx and no mode token in the child arguments, and one stderr line names it:
+
+```text
+rea-shim: pinned: rea-agents@<version> (update check skipped)
+```
+
+If the exact pin is not installed locally, the launcher retries the normal npx path exactly once with `npm_config_offline=true`, so it fails fast instead of downloading:
+
+```text
+rea-shim: pinned: no cached rea-agents; retrying once with npm_config_offline=true (no download)
+rea-shim: pinned: rea-agents@7.2.0 (installed on first use; update check skipped)
+```
+
+`pin` and `@pin` are stripped and never reach the child. `--help`, `-h`, `--version` and `--doctor` behave as before and simply ignore them; `--doctor` still reports the npx child and adds read-only lines describing the cached pin and pin mode.
 
 ## Multi-client configs
 
@@ -68,7 +107,7 @@ Project `.mcp.json`, or `~/.claude.json`:
   "mcpServers": {
     "rea": {
       "command": "npx",
-      "args": ["-y", "rea-shim@0.5.6"]
+      "args": ["-y", "rea-shim@latest"]
     }
   }
 }
@@ -83,7 +122,7 @@ Project `.mcp.json`, or `~/.claude.json`:
   "mcpServers": {
     "rea": {
       "command": "npx",
-      "args": ["-y", "rea-shim@0.5.6"]
+      "args": ["-y", "rea-shim@latest"]
     }
   }
 }
@@ -98,7 +137,7 @@ Project `.mcp.json`, or `~/.claude.json`:
   "mcpServers": {
     "rea": {
       "command": "npx",
-      "args": ["-y", "rea-shim@0.5.6"]
+      "args": ["-y", "rea-shim@latest"]
     }
   }
 }
@@ -114,13 +153,13 @@ Project `.mcp.json`, or `~/.claude.json`:
     "rea": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "rea-shim@0.5.6"]
+      "args": ["-y", "rea-shim@latest"]
     }
   }
 }
 ```
 
-Windows note: a GUI client that cannot resolve `npx.cmd` needs the `cmd` wrapper. Use `"command": "cmd"` with `"args": ["/c", "npx", "-y", "rea-shim@0.5.6"]` (VS Code keeps `"type": "stdio"`).
+Windows note: a GUI client that cannot resolve `npx.cmd` needs the `cmd` wrapper. Use `"command": "cmd"` with `"args": ["/c", "npx", "-y", "rea-shim@latest"]` (VS Code keeps `"type": "stdio"`).
 
 ## First investigation, worked example
 
@@ -138,14 +177,16 @@ For a .NET assembly, use the managed inspectors (`inspect_managed_artifact`, the
 
 ## Diagnostics
 
-`npx -y rea-shim@0.5.6 --doctor` prints the Node version, the pinned upstream, the exact child command and the transport contract. It is read-only: it creates no directory and downloads nothing.
+`npx -y rea-shim@latest --doctor` prints the Node version, the pinned upstream, the exact child command and the transport contract, plus read-only lines for the cached pin and pin mode. It is read-only: it creates no directory and downloads nothing.
 
 The report includes:
 
 - the Node version,
 - the pinned upstream and its provenance,
 - the resolved child command,
-- the transport contract.
+- the transport contract,
+- the cached pinned candidate, when the exact pin is already installed locally,
+- the mode line (`bare` default, `pin` available).
 
 It writes only to stdout, exits 0, creates no directory and downloads nothing. A start failure is different: it writes `rea-shim: cannot start child: ...` to stderr, leaves stdout empty and exits 1.
 
