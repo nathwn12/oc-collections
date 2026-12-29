@@ -8,17 +8,17 @@ With no argument the launcher resolves the pinned upstream with npx and hands st
 
 ## What it does
 
-- Resolves the official pinned `rea-agents@7.1.0` with npx at run time. The pin was verified against the npm registry and the `mcp.json` shipped by morluto/rea; no archive hash or vendor download lives in this package.
-- Starts `cmd.exe /d /c npx -y rea-agents@7.1.0 mcp` on Windows and `npx -y rea-agents@7.1.0 mcp` elsewhere. The child owns stdout, which carries JSON-RPC frames only; shim diagnostics go to stderr, and the child's exit code is forwarded; if the child terminates by signal, the shim exits 1 and does not pass the raw signal on.
+- Resolves the official pinned `rea-agents@7.2.0` with npx at run time. The pin was verified against the npm registry and the `mcp.json` shipped by morluto/rea; no archive hash or vendor download lives in this package.
+- Starts `cmd.exe /d /c npx -y rea-agents@7.2.0 mcp` on Windows and `npx -y rea-agents@7.2.0 mcp` elsewhere. The child owns stdout, which carries JSON-RPC frames only; shim diagnostics go to stderr, and the child's exit code is forwarded; if the child terminates by signal, the shim exits 1 and does not pass the raw signal on.
 - Does not install or configure a native analysis engine. Ghidra, Hopper, IDA and Kuna are upstream's own provider setup (`npx rea-agents setup`); static JavaScript and .NET inspection need no engine.
 
 ## Why the shim
 
 The shim is not a second MCP server. It is a version pin and a start diagnostic in front of the same upstream command you can run directly. What differs:
 
-| Question | Direct: `npx -y rea-agents@7.1.0 mcp` in each client config | `rea-shim@0.5.6` |
+| Question | Direct: `npx -y rea-agents@7.2.0 mcp` in each client config | `rea-shim@0.5.6` |
 | --- | --- | --- |
-| Upstream version | Whatever each client config says. Configs drift apart. | One pin (`7.1.0`) in `bin/rea-shim.js` for every install. |
+| Upstream version | Whatever each client config says. Configs drift apart. | One pin (`7.2.0`) in `bin/rea-shim.js` for every install. |
 | Moving upstream | Edit every client config by hand. | One reviewed shim release moves the pin. The weekly upstream-watch workflow opens a bump PR when npm moves; it publishes nothing. |
 | Start failure | Only the client's error text. | Stderr trace names the child command. `--doctor` prints the exact child command, exits 0, downloads nothing. |
 | Windows start | Depends on the client resolving `npx.cmd`. | The shim spawns the child through `ComSpec` (`cmd.exe /d /c ...`). |
@@ -31,8 +31,8 @@ The shim is not a second MCP server. It is a version pin and a start diagnostic 
 
 | Host | Child command |
 | --- | --- |
-| Windows | `cmd.exe /d /c npx -y rea-agents@7.1.0 mcp` |
-| macOS / Linux | `npx -y rea-agents@7.1.0 mcp` |
+| Windows | `cmd.exe /d /c npx -y rea-agents@7.2.0 mcp` |
+| macOS / Linux | `npx -y rea-agents@7.2.0 mcp` |
 
 The child is the MCP endpoint. stdout belongs to its JSON-RPC frames, one per line: the shim writes no stdout on the run path. Progress and failures go to stderr. The child's exit code is forwarded; if the child terminates by signal, the shim exits 1. There is no shim-owned protocol parsing, no session state and no target analysis.
 
@@ -41,9 +41,9 @@ The child is the MCP endpoint. stdout belongs to its JSON-RPC frames, one per li
 | Fact | Value |
 | --- | --- |
 | Package | `rea-agents` (morluto/rea) |
-| Version | `7.1.0` |
-| Entry | `npx -y rea-agents@7.1.0 mcp` |
-| Provenance | npm registry `rea-agents@7.1.0` and the `mcp.json` shipped at [morluto/rea](https://github.com/morluto/rea) |
+| Version | `7.2.0` |
+| Entry | `npx -y rea-agents@7.2.0 mcp` |
+| Provenance | npm registry `rea-agents@7.2.0` and the `mcp.json` shipped at [morluto/rea](https://github.com/morluto/rea) |
 
 The pin is a plain version constant in `bin/rea-shim.js`. Integrity comes from the published npm artifact under that exact version, not from a shim-held archive hash. There is no shim download, cache, marker or version table. `--doctor` prints the exact child command for inspection.
 
