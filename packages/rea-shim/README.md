@@ -64,7 +64,7 @@ npx -y rea-shim@latest
 
 One command starts the server: `npx -y rea-shim@latest`.
 
-With no argument the launcher resolves `rea-agents@7.1.0` with npx and serves it as a stdio JSON-RPC server. `--mcp` is accepted as an alias for the same entry. `--doctor` prints a read-only diagnostic; `--version` and `--help` print the version and usage.
+With no argument the launcher resolves `rea-agents@7.2.0` with npx and serves it as a stdio JSON-RPC server. `--mcp` is accepted as an alias for the same entry. `--doctor` prints a read-only diagnostic; `--version` and `--help` print the version and usage.
 
 The shim has no config file and no settings key. The pin and the child command are constants in `bin/rea-shim.js`. See the [guide](https://github.com/nathwn12/oc-collections/blob/main/packages/rea-shim/docs/GUIDE.md) for more.
 

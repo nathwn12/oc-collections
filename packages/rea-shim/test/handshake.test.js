@@ -15,8 +15,8 @@ const PROTOCOL_VERSION = '2025-06-18';
 const TIMEOUT_MS = 15000;
 const WINDOWS = process.platform === 'win32';
 const START = WINDOWS
-  ? /starting upstream: cmd\.exe \/d \/c npx -y rea-agents@7\.1\.0 mcp/
-  : /starting upstream: npx -y rea-agents@7\.1\.0 mcp/;
+  ? /starting upstream: cmd\.exe \/d \/c npx -y rea-agents@7\.2\.0 mcp/
+  : /starting upstream: npx -y rea-agents@7\.2\.0 mcp/;
 
 function temporary(t, prefix = 'rea-shim-handshake-') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
