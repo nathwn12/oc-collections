@@ -108,4 +108,6 @@ test('--doctor reports the pinned child resolved through ComSpec', () => {
   }
   assert.ok(result.stdout.includes('npx -y rea-agents@7.2.0 mcp'), 'doctor must name the pinned child: ' + result.stdout);
   assert.ok(result.stdout.includes('transport: stdio'), 'doctor must describe the transport: ' + result.stdout);
+  assert.ok(result.stdout.includes('cached:'), 'doctor must report the pinned-cache probe: ' + result.stdout);
+  assert.ok(result.stdout.includes('pin available'), 'doctor must describe pin mode: ' + result.stdout);
 });

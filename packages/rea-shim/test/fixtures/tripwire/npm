@@ -1,0 +1,3 @@
+#!/bin/sh
+: > "$TRIPWIRE_NPM_MARKER"
+exit 1
