@@ -1,7 +1,7 @@
 
 import { Plugin } from '@opencode/plugin';
 import { createClient } from "./ipc.mjs";
-import { resolveOpenedAtMemory, defaultStateFile } from "./epoch.mjs";
+import { resolveOpenedAt, defaultStateFile } from "./epoch.mjs";
 import { buildActivity, planAction, gateAfterAction, normalizeInterval } from "./presence.mjs";
 import { createState, applyEvent, selectSnapshot, revisionOf } from "./state.mjs";
 
@@ -183,13 +183,13 @@ export default Plugin.define({
         return () => {};
       }
 
-      const openedAt = resolveOpenedAtMemory({
+      const openedAt = resolveOpenedAt({
         now: () => clock(),
         uptime: epochUptime,
         pid: epochPid,
         stateFile: epochStateFile,
+        read: epochRead,
         write: epochWrite,
-        memoryStore: epochMemoryStore,
         trace,
       });
       const directory = ctx.location && typeof ctx.location.directory === 'string' && ctx.location.directory

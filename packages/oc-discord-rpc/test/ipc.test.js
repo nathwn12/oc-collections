@@ -9,6 +9,7 @@ import {
   setActivityPayload,
   pipeCandidates,
   createClient,
+  DEFAULT_HANDSHAKE_TIMEOUT_MS,
 } from '../src/ipc.mjs';
 
 const CLOSE_INVALID_CLIENT_ID = Buffer.from(
@@ -73,6 +74,7 @@ function harness(options = {}) {
     now: options.now || (() => 1000),
     log: options.log || ((...args) => logs.push(args)),
     minIntervalMs: options.minIntervalMs === undefined ? 1000 : options.minIntervalMs,
+    handshakeTimeoutMs: options.handshakeTimeoutMs,
     setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout,
   });
@@ -206,6 +208,46 @@ test('a socket error also moves the walk on', async () => {
   assert.equal(h.client.state().pipe, h.paths[1]);
 });
 
+test('a silent pipe times out the handshake and the walk reaches a later READY', async () => {
+  assert.equal(DEFAULT_HANDSHAKE_TIMEOUT_MS, 15000);
+  const h = harness({ handshakeTimeoutMs: 250 });
+  h.client.start();
+  await settle();
+  assert.equal(h.paths.length, 1);
+  assert.deepEqual(h.timers.delays(), [250]);
+  h.timers.fireAll();
+  await settle();
+  assert.equal(h.paths.length, 2);
+  assert.equal(h.client.state().status, 'connecting');
+  assert.match(h.client.state().lastError.message, /handshake timed out after 250ms/);
+  const socket = h.sockets[1];
+  socket.receive(encodeFrame(OP.FRAME, { evt: 'READY' }));
+  await settle();
+  assert.equal(h.client.state().status, 'ready');
+  assert.equal(h.client.state().pipe, h.paths[1]);
+  assert.equal(h.timers.count(), 0, 'READY clears the handshake timer');
+  h.timers.fireAll();
+  await settle();
+  assert.equal(h.client.state().status, 'ready');
+});
+
+test('a pipe that never connects also times out per attempt and exhausts to backoff', async () => {
+  const h = harness({ silent: true, handshakeTimeoutMs: 100 });
+  h.client.start();
+  await settle();
+  assert.equal(h.client.state().status, 'connecting');
+  const total = pipeCandidates().length;
+  for (let i = 0; i < total; i++) {
+    assert.deepEqual(h.timers.delays(), [100]);
+    h.timers.fireAll();
+    await settle();
+  }
+  assert.equal(h.paths.length, total);
+  assert.equal(h.client.state().attempts, total);
+  assert.equal(h.client.state().status, 'backoff');
+  assert.deepEqual(h.timers.delays(), [1000]);
+});
+
 test('an ERROR event stops the walk, records the message and backs off', async () => {
   const h = harness();
   h.client.start();
@@ -308,7 +350,7 @@ test('start() after a refusal clears it and retries from the first pipe', async 
   assert.equal(h.paths.length, 2);
   assert.equal(h.paths[1], h.paths[0]);
   assert.equal(h.sockets[1].frames()[0].op, OP.HANDSHAKE);
-  assert.equal(h.timers.count(), 0);
+  assert.deepEqual(h.timers.delays(), [DEFAULT_HANDSHAKE_TIMEOUT_MS]);
 });
 
 test('an inbound PING gets a PONG echoing the same payload bytes', async () => {

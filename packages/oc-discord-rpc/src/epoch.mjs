@@ -57,12 +57,10 @@ export function resolveOpenedAt(options = {}) {
   try { record = read(stateFile); } catch { record = null; }
 
   const stored = record && record.openedAt;
-  const storedPid = record && record.hostPid;
   const age = finite(stored) && finite(at) ? at - stored : NaN;
-  const sameHost = finite(storedPid) && storedPid === hostPid;
   let openedAt;
   let source;
-  if (sameHost && age >= 0 && age <= OPENED_AT_MAX_AGE_MS) {
+  if (age >= 0 && age <= OPENED_AT_MAX_AGE_MS) {
     openedAt = stored;
     source = 'persisted record';
   } else {

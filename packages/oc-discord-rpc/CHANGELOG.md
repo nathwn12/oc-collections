@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Pruned prose comments (4 in `test/controlled-pipe.test.js`). Dev pin `@opencode/plugin` moves `2.6.3` -> `2.6.6` (exact); peer `>=2.3.2 <3` unchanged. Keywords refreshed (generic `plugin` dropped). No presence or IPC behaviour changed.
+- The presence clock epoch now reads back the persisted state file (`~/.local/state/opencode/discord-rpc.json`) and survives a host restart within the existing 12-hour age cap, regardless of pid change; past the cap it re-anchors to host uptime. `resolveOpenedAtMemory` remains exported for compatibility but setup no longer uses it.
+
+### Fixed
+
+- Each pipe attempt in the sequential `discord-ipc-0..9` walk now has a 15000 ms handshake timeout (from attempt start until `READY`); a silent or never-connecting pipe is aborted and the walk continues to the next pipe, then backs off and re-walks as before.
 
 ## [0.5.1] - 2026-12-18
 

@@ -6,6 +6,7 @@ const MAX_PAYLOAD = 1024 * 1024;
 const PIPE_SLOTS = 10;
 const DEFAULT_MIN_INTERVAL_MS = 1000;
 const MAX_INTERVAL_MS = 30000;
+export const DEFAULT_HANDSHAKE_TIMEOUT_MS = 15000;
 const NO_PENDING = Symbol('no pending activity');
 const TERMINAL_CLOSE_CODES = Object.freeze([4000, 4001, 4002, 4003, 4004]);
 
@@ -128,12 +129,16 @@ export function createClient({
   now = Date.now,
   log = () => {},
   minIntervalMs = DEFAULT_MIN_INTERVAL_MS,
+  handshakeTimeoutMs = DEFAULT_HANDSHAKE_TIMEOUT_MS,
   setTimeout: schedule = globalThis.setTimeout,
   clearTimeout: cancel = globalThis.clearTimeout,
 } = {}) {
   const paths = pipeCandidates();
   const givenMin = Number(minIntervalMs);
   const min = Math.min(Math.max(givenMin > 0 ? givenMin : DEFAULT_MIN_INTERVAL_MS, 1), MAX_INTERVAL_MS);
+  const givenHandshake = Number(handshakeTimeoutMs);
+  const handshakeMs = givenHandshake > 0 && Number.isFinite(givenHandshake)
+    ? givenHandshake : DEFAULT_HANDSHAKE_TIMEOUT_MS;
 
   let status = 'stopped';
   let pipe = '';
@@ -144,6 +149,7 @@ export function createClient({
   let pending = NO_PENDING;
   let active = null;
   let timer = null;
+  let handshakeTimer = null;
   let index = 0;
   let delay = min;
   let halt = false;
@@ -163,7 +169,14 @@ export function createClient({
     safeLog('discord rpc:', message);
   }
 
+  function clearHandshakeTimer() {
+    if (handshakeTimer === null) return;
+    try { cancel(handshakeTimer); } catch {  }
+    handshakeTimer = null;
+  }
+
   function abortActive() {
+    clearHandshakeTimer();
     const socket = active;
     active = null;
     currentFail = () => {};
@@ -242,6 +255,7 @@ export function createClient({
     if (frame.op === OP.PONG) return;
     if (frame.op !== OP.FRAME || !frame.json || typeof frame.json !== 'object') return;
     if (frame.json.evt === 'READY') {
+      clearHandshakeTimer();
       delay = min;
       status = 'ready';
       halt = true;
@@ -302,6 +316,14 @@ export function createClient({
       abortActive();
     }
     currentAbort = stopAttempt;
+
+    clearHandshakeTimer();
+    try {
+      handshakeTimer = schedule(() => {
+        handshakeTimer = null;
+        fail(new Error('handshake timed out after ' + handshakeMs + 'ms'));
+      }, handshakeMs);
+    } catch (err) { noteError(err); }
 
     function onConnect() {
       try {
@@ -364,6 +386,7 @@ export function createClient({
       try {
         stopped = true;
         halt = true;
+        clearHandshakeTimer();
         if (timer !== null) {
           try { cancel(timer); } catch {  }
           timer = null;

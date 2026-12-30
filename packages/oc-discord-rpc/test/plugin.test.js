@@ -1248,49 +1248,43 @@ test('the persisted record lives in the host state home under ~/.local/state/ope
   assert.equal(OPENED_AT_MAX_AGE_MS, 12 * 60 * 60 * 1000);
 });
 
-test('a reload in the same process reuses the exact memory epoch', async (t) => {
+test('a reload in the same process reuses the exact persisted epoch', async (t) => {
   const stateFile = path.join(epochDir(t), 'discord-rpc.json');
-  const memoryStore = {};
   const start = 1795869962203;
-  const first = await bootEpoch({ stateFile, pid: 4242, uptime: () => 3, memoryStore }, start, t);
+  const first = await bootEpoch({ stateFile, pid: 4242, uptime: () => 3 }, start, t);
   const record1 = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   assert.equal(record1.openedAt, start - 3000);
   assert.equal(record1.hostPid, 4242);
-  assert.equal(record1.source, 'host uptime');
 
-  const second = await bootEpoch({ stateFile, pid: 4242, uptime: () => 30, memoryStore }, start + 60000, t);
+  const second = await bootEpoch({ stateFile, pid: 4242, uptime: () => 30 }, start + 60000, t);
   const record2 = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   assert.equal(record2.openedAt, record1.openedAt, 'the epoch is identical, not merely close');
   assert.equal(record2.hostPid, 4242);
   assert.equal(record2.updatedAt, start + 60000, 'reuse refreshes the live host stamp');
-  assert.equal(record2.source, 'process memory');
   assert.equal(second.rec.sends()[0].timestamps.start, first.rec.sends()[0].timestamps.start);
   assert.equal(second.rec.sends()[0].timestamps.start, Math.floor(record1.openedAt / 1000));
 });
 
-test('a different pid with a fresh record restarts the clock for the new host', async (t) => {
+test('a different pid with a fresh record keeps the clock across a host restart', async (t) => {
   const stateFile = path.join(epochDir(t), 'discord-rpc.json');
   const openedAt = 1795869962203 - 3000;
   fs.writeFileSync(stateFile, JSON.stringify({ openedAt, hostPid: 1111, updatedAt: openedAt }));
   const now = openedAt + 1000;
-  const uptime = 99;
-  const expected = now - uptime * 1000;
-  const { rec } = await bootEpoch({ stateFile, pid: 2222, uptime: () => uptime }, now, t);
+  const { rec } = await bootEpoch({ stateFile, pid: 2222, uptime: () => 99 }, now, t);
 
-  assert.equal(rec.sends()[0].timestamps.start, Math.floor(expected / 1000));
+  assert.equal(rec.sends()[0].timestamps.start, Math.floor(openedAt / 1000));
   const record = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-  assert.notEqual(record.openedAt, openedAt, 'a restart does not inherit the old epoch');
-  assert.equal(record.openedAt, expected);
+  assert.equal(record.openedAt, openedAt, 'a restart within the age cap keeps the epoch');
   assert.equal(record.hostPid, 2222, 'the record tracks the new host');
   assert.equal(record.updatedAt, now);
 });
 
-test('a fresh record with no host pid cannot pin the epoch to this host', async (t) => {
+test('a fresh record with no host pid is reused within the age cap', async (t) => {
   const stateFile = path.join(epochDir(t), 'discord-rpc.json');
   const now = 1795869962203;
   fs.writeFileSync(stateFile, JSON.stringify({ openedAt: now - 1000, updatedAt: now - 1000 }));
   const openedAt = resolveOpenedAt({ now: () => now, uptime: () => 3, pid: 9, stateFile });
-  assert.equal(openedAt, now - 3000, 'an incomplete record cannot prove a same-host reload');
+  assert.equal(openedAt, now - 1000);
 });
 
 test('a future-dated record with a matching pid re-derives instead of reusing it', async (t) => {
@@ -1400,23 +1394,24 @@ test('a fresh same-host record in ctx.storage reuses the exact epoch', async () 
   assert.deepEqual(storage.calls[1].record, { openedAt, hostPid: 4242, updatedAt: now });
 });
 
-test('a storage record from another pid or past the freshness window re-derives', async () => {
+test('a fresh storage record from another pid is reused; past the freshness window re-derives', async () => {
   const now = 1795869962203;
-  const records = [
-    { openedAt: now - 1000, hostPid: 1111, updatedAt: now - 1000 },
-    { openedAt: now - OPENED_AT_MAX_AGE_MS - 1, hostPid: 2222, updatedAt: now - OPENED_AT_MAX_AGE_MS - 1 },
-  ];
-  for (const record of records) {
-    const storage = fakeStorage(record);
-    const uptime = 7;
-    const resolved = await resolveOpenedAtWithStorage({
-      now: () => now, uptime: () => uptime, pid: 2222, storage,
-    });
-    assert.equal(resolved, now - uptime * 1000);
-    assert.deepEqual(storage.calls.at(-1).record, {
-      openedAt: resolved, hostPid: 2222, updatedAt: now,
-    });
-  }
+  const fresh = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 7, pid: 2222,
+    storage: fakeStorage({ openedAt: now - 1000, hostPid: 1111, updatedAt: now - 1000 }),
+  });
+  assert.equal(fresh, now - 1000);
+  const staleStorage = fakeStorage({
+    openedAt: now - OPENED_AT_MAX_AGE_MS - 1, hostPid: 2222,
+    updatedAt: now - OPENED_AT_MAX_AGE_MS - 1,
+  });
+  const resolved = await resolveOpenedAtWithStorage({
+    now: () => now, uptime: () => 7, pid: 2222, storage: staleStorage,
+  });
+  assert.equal(resolved, now - 7000);
+  assert.deepEqual(staleStorage.calls.at(-1).record, {
+    openedAt: resolved, hostPid: 2222, updatedAt: now,
+  });
 });
 
 test('a missing, malformed or throwing ctx.storage read with no raw record falls back to uptime', async (t) => {
@@ -1467,17 +1462,18 @@ test('a throwing ctx.storage set or remove never fails resolution', async () => 
   await tick();
 });
 
-test('setup prefers a seeded memory holder and mirrors it to the state file', async (t) => {
+test('setup ignores a seeded memory holder and anchors from the persisted resolver', async (t) => {
   const stateFile = path.join(epochDir(t), 'discord-rpc.json');
   const start = 1795869962203;
-  const openedAt = start - 4000;
-  const memoryStore = { openedAt, pid: 4242 };
+  const memoryStore = { openedAt: start - 4000, pid: 4242 };
   const { rec } = await bootEpoch(
     { stateFile, pid: 4242, uptime: () => 40, memoryStore }, start, t,
   );
-  assert.equal(rec.sends()[0].timestamps.start, Math.floor(openedAt / 1000));
+  const expected = start - 40000;
+  assert.equal(rec.sends()[0].timestamps.start, Math.floor(expected / 1000));
+  assert.equal(memoryStore.openedAt, start - 4000, 'the memory holder is not consulted');
   assert.deepEqual(JSON.parse(fs.readFileSync(stateFile, 'utf8')), {
-    openedAt, hostPid: 4242, updatedAt: start, source: 'process memory',
+    openedAt: expected, hostPid: 4242, updatedAt: start,
   });
 });
 
@@ -1521,22 +1517,18 @@ test('a never-resolving ctx.storage get is bounded and still migrates the raw re
   ], 'the raw record is migrated verbatim, then refreshed');
 });
 
-test('setup ignores a raw state-file epoch and mirrors the memory anchor instead', async (t) => {
+test('setup reads a fresh raw state-file epoch regardless of pid', async (t) => {
   const stateFile = path.join(epochDir(t), 'discord-rpc.json');
   const start = 1795869962203;
-  const staleOpenedAt = start - 4000;
-  fs.writeFileSync(stateFile, JSON.stringify({ openedAt: staleOpenedAt, hostPid: 4242, updatedAt: staleOpenedAt }));
-  const memoryStore = {};
+  const storedOpenedAt = start - 4000;
+  fs.writeFileSync(stateFile, JSON.stringify({ openedAt: storedOpenedAt, hostPid: 1111, updatedAt: storedOpenedAt }));
   const { rec } = await bootEpoch(
-    { stateFile, pid: 4242, uptime: () => 40, memoryStore }, start, t,
+    { stateFile, pid: 4242, uptime: () => 40 }, start, t,
   );
-  const expected = start - 40000;
-  assert.equal(rec.sends()[0].timestamps.start, Math.floor(expected / 1000),
-    'the raw file never supplies the anchor; process uptime does');
-  assert.equal(memoryStore.openedAt, expected);
+  assert.equal(rec.sends()[0].timestamps.start, Math.floor(storedOpenedAt / 1000));
   assert.deepEqual(JSON.parse(fs.readFileSync(stateFile, 'utf8')), {
-    openedAt: expected, hostPid: 4242, updatedAt: start, source: 'host uptime',
-  }, 'the mirror is overwritten with the memory anchor');
+    openedAt: storedOpenedAt, hostPid: 4242, updatedAt: start,
+  });
 });
 
 test('an injected read migrates into empty storage but never overrides a valid storage record', async (t) => {
@@ -1698,48 +1690,45 @@ test('rejecting epoch storage set, injected write and remove are traced, not swa
 
 test('first setup anchors from process uptime and stores openedAt with pid', async (t) => {
   const stateFile = path.join(epochDir(t), 'discord-rpc.json');
-  const memoryStore = {};
   const start = 1795869962203;
-  const { rec } = await bootEpoch({ stateFile, pid: 4242, uptime: () => 3, memoryStore }, start, t);
-  assert.equal(memoryStore.openedAt, start - 3000);
-  assert.equal(memoryStore.pid, 4242);
+  const { rec } = await bootEpoch({ stateFile, pid: 4242, uptime: () => 3 }, start, t);
+  assert.deepEqual(JSON.parse(fs.readFileSync(stateFile, 'utf8')), {
+    openedAt: start - 3000, hostPid: 4242, updatedAt: start,
+  });
   assert.equal(rec.sends()[0].timestamps.start, Math.floor((start - 3000) / 1000));
 });
 
-test('a fresh module instance sharing the memory holder reuses the identical openedAt', async (t) => {
+test('a fresh module instance sharing the state file reuses the identical openedAt', async (t) => {
   const stateFile = path.join(epochDir(t), 'discord-rpc.json');
-  const memoryStore = {};
   const start = 1795869962203;
-  const first = await bootEpoch({ stateFile, pid: 4242, uptime: () => 3, memoryStore }, start, t);
-  const second = await bootEpoch({ stateFile, pid: 4242, uptime: () => 30, memoryStore }, start + 60000, t);
+  const first = await bootEpoch({ stateFile, pid: 4242, uptime: () => 3 }, start, t);
+  const second = await bootEpoch({ stateFile, pid: 4242, uptime: () => 30 }, start + 60000, t);
   assert.equal(second.rec.sends()[0].timestamps.start, first.rec.sends()[0].timestamps.start);
   assert.equal(second.rec.sends()[0].timestamps.start, Math.floor((start - 3000) / 1000));
 });
 
-test('a cleared memory holder (restart) re-anchors to clock minus process uptime', async (t) => {
+test('a host restart with a new pid and fresh memory reuses the persisted openedAt', async (t) => {
   const stateFile = path.join(epochDir(t), 'discord-rpc.json');
   const start = 1795869962203;
-  const first = await bootEpoch({ stateFile, pid: 4242, uptime: () => 3, memoryStore: {} }, start, t);
+  const first = await bootEpoch({ stateFile, pid: 4242, uptime: () => 3 }, start, t);
   const restartedAt = start + 60000;
-  const second = await bootEpoch({ stateFile, pid: 5151, uptime: () => 2, memoryStore: {} }, restartedAt, t);
-  assert.equal(second.rec.sends()[0].timestamps.start, Math.floor((restartedAt - 2000) / 1000));
-  assert.notEqual(second.rec.sends()[0].timestamps.start, first.rec.sends()[0].timestamps.start);
+  const second = await bootEpoch({ stateFile, pid: 5151, uptime: () => 2 }, restartedAt, t);
+  assert.equal(second.rec.sends()[0].timestamps.start, first.rec.sends()[0].timestamps.start);
+  assert.equal(second.rec.sends()[0].timestamps.start, Math.floor((start - 3000) / 1000));
 });
 
-test('the mirror file carries source and is never read back', async (t) => {
+test('the persisted file is read back on the next setup and refreshed', async (t) => {
   const stateFile = path.join(epochDir(t), 'discord-rpc.json');
-  const memoryStore = {};
   const start = 1795869962203;
-  await bootEpoch({ stateFile, pid: 4242, uptime: () => 3, memoryStore }, start, t);
+  await bootEpoch({ stateFile, pid: 4242, uptime: () => 3 }, start, t);
   assert.deepEqual(JSON.parse(fs.readFileSync(stateFile, 'utf8')), {
-    openedAt: start - 3000, hostPid: 4242, updatedAt: start, source: 'host uptime',
+    openedAt: start - 3000, hostPid: 4242, updatedAt: start,
   });
-  fs.writeFileSync(stateFile, JSON.stringify({ openedAt: start - 999999, hostPid: 9999, updatedAt: start, source: 'host uptime' }));
-  const second = await bootEpoch({ stateFile, pid: 4242, uptime: () => 30, memoryStore }, start + 60000, t);
-  assert.equal(second.rec.sends()[0].timestamps.start, Math.floor((start - 3000) / 1000), 'tampered mirror cannot move the anchor');
-  const record2 = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-  assert.equal(record2.openedAt, start - 3000);
-  assert.equal(record2.source, 'process memory');
+  const second = await bootEpoch({ stateFile, pid: 5151, uptime: () => 30 }, start + 60000, t);
+  assert.equal(second.rec.sends()[0].timestamps.start, Math.floor((start - 3000) / 1000));
+  assert.deepEqual(JSON.parse(fs.readFileSync(stateFile, 'utf8')), {
+    openedAt: start - 3000, hostPid: 5151, updatedAt: start + 60000,
+  });
 });
 
 test('the default memory holder lives on globalThis under Symbol.for and resets when cleared', (t) => {
