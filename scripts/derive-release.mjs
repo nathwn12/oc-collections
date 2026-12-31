@@ -6,7 +6,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { ROOT } from "./workspace-plan.mjs"
-import { ALLOWED, compareVersions, parseTag, resolvePackage } from "./release-target.mjs"
+import { ALLOWED, parseTag, resolvePackage } from "./release-target.mjs"
 
 const TYPES = {
   feat: "minor",
@@ -57,6 +57,25 @@ export function highestTag(tags, name) {
     if (best === null || compareVersions(parsed.version, best.version) > 0) best = { tag, version: parsed.version }
   }
   return best
+}
+
+export function compareVersions(a, b) {
+  const pa = VERSION_RE.exec(String(a))
+  const pb = VERSION_RE.exec(String(b))
+  if (!pa) throw new Error(`"${a}" is not X.Y.Z`)
+  if (!pb) throw new Error(`"${b}" is not X.Y.Z`)
+  for (let i = 1; i <= 3; i++) {
+    const diff = Number(pa[i]) - Number(pb[i])
+    if (diff !== 0) return diff < 0 ? -1 : 1
+  }
+  return 0
+}
+
+export function selectBase(best, manifestVersion) {
+  if (!best || compareVersions(manifestVersion, best.version) > 0) {
+    return { version: manifestVersion, source: "manifest", ref: null }
+  }
+  return { version: best.version, source: "tag", ref: best.tag }
 }
 
 export function readTags(root = ROOT) {
@@ -144,6 +163,41 @@ function lockCellChanged(sha, dir, root, releasedVersion) {
   const version = lockCellVersion(sha, dir, root)
   const changed = version !== lockCellVersion(`${sha}^`, dir, root)
   return changed && (releasedVersion === null || version !== releasedVersion)
+}
+
+function manifestVersionAt(ref, dir, root) {
+  let raw
+  try {
+    raw = git(["show", `${ref}:${dir}/package.json`], root)
+  } catch {
+    return null
+  }
+  try {
+    return JSON.parse(raw).version ?? null
+  } catch {
+    return null
+  }
+}
+
+function findManifestBaseRef(dir, manifestVersion, root) {
+  let shas
+  try {
+    shas = git(["log", "--format=%H", "HEAD", "--", `${dir}/package.json`, LOCKFILE], root)
+      .split(/\r?\n/)
+      .map((sha) => sha.trim())
+      .filter(Boolean)
+  } catch {
+    return null
+  }
+  let earliest = null
+  for (const sha of shas) {
+    const lockIntroduces =
+      lockCellVersion(sha, dir, root) === manifestVersion && lockCellVersion(`${sha}^`, dir, root) !== manifestVersion
+    const manifestIntroduces =
+      manifestVersionAt(sha, dir, root) === manifestVersion && manifestVersionAt(`${sha}^`, dir, root) !== manifestVersion
+    if (lockIntroduces || manifestIntroduces) earliest = sha
+  }
+  return earliest
 }
 
 export function readOwnedCommits(baseRef, dir, root = ROOT, releasedVersion = null) {
@@ -251,7 +305,7 @@ export function evaluate(input) {
   const scope = paths && paths.length > 0 ? paths.join(", ") : dir
 
   if (baseSource === "manifest") {
-    notes.push(`no ${name}@X.Y.Z tag exists: base is the manifest version ${baseVersion}`)
+    notes.push(`base is the manifest version ${baseVersion}`)
   }
   if (classified.rejected.length > 0) {
     refusals.push(
@@ -333,9 +387,11 @@ export function runDerivation(name, prepare = false, root = ROOT) {
   const dir = path.relative(root, target.dir).split(path.sep).join("/")
   const tags = readTags(root)
   const best = highestTag(tags, name)
-  const baseVersion = best ? best.version : target.version
-  const baseSource = best ? "tag" : "manifest"
-  const baseRef = best ? best.tag : null
+  const base = selectBase(best, target.version)
+  const baseVersion = base.version
+  const baseSource = base.source
+  const baseRef =
+    base.source === "manifest" && best ? (findManifestBaseRef(dir, target.version, root) ?? best.tag) : base.ref
   const { range, paths, commits } = readOwnedCommits(baseRef, dir, root, baseVersion)
   const changelogPath = path.join(target.dir, "CHANGELOG.md")
   const changelog = fs.existsSync(changelogPath)
@@ -365,7 +421,9 @@ export function render(result) {
   const baseLabel =
     result.base.source === "tag"
       ? `base tag ${result.base.ref}`
-      : `base ${result.base.version} from the manifest (no <package>@X.Y.Z tag)`
+      : result.base.ref
+        ? `base ${result.base.version} from the manifest (range from ${/^[0-9a-f]+$/.test(result.base.ref) ? result.base.ref.slice(0, 7) : result.base.ref})`
+        : `base ${result.base.version} from the manifest (no <package>@X.Y.Z tag)`
   lines.push(`derive: package ${result.package} (${result.dir})`)
   lines.push(`derive: manifest version ${result.manifestVersion}`)
   lines.push(`derive: ${baseLabel}`)
@@ -624,6 +682,16 @@ const FIXTURES = [
     manifestVersion: "0.2.0",
     changelog: FIXTURE_CHANGELOG,
     expect: { ok: true, level: "minor", version: "0.2.0", note: "base is the manifest version 0.1.0" },
+  },
+  {
+    name: "manifest-ahead-of-tag",
+    baseVersion: "1.3.0",
+    baseSource: "manifest",
+    commits: [{ sha: "e2", subject: "fix: hold the tail after the manifest bump" }],
+    manifestVersion: "1.3.0",
+    changelog: FIXTURE_CHANGELOG,
+    prepare: true,
+    expect: { ok: true, level: "patch", version: "1.3.1", note: "base is the manifest version 1.3.0" },
   },
   {
     name: "docs-counts-and-ignore-lists",
@@ -940,6 +1008,47 @@ export function runFixtures() {
       console.log(`PASS ${fixture.name}: ${fixture.throws ? "refused" : "written"}`)
     }
   }
+  const BASE_CASES = [
+    {
+      name: "base-manifest-ahead",
+      best: { tag: "pkg@1.2.3", version: "1.2.3" },
+      manifestVersion: "1.3.0",
+      expect: { version: "1.3.0", source: "manifest", ref: null },
+    },
+    {
+      name: "base-tag-ahead",
+      best: { tag: "pkg@1.3.0", version: "1.3.0" },
+      manifestVersion: "1.2.3",
+      expect: { version: "1.3.0", source: "tag", ref: "pkg@1.3.0" },
+    },
+    {
+      name: "base-equal-prefers-tag",
+      best: { tag: "pkg@1.2.3", version: "1.2.3" },
+      manifestVersion: "1.2.3",
+      expect: { version: "1.2.3", source: "tag", ref: "pkg@1.2.3" },
+    },
+    {
+      name: "base-no-tag-uses-manifest",
+      best: null,
+      manifestVersion: "0.1.0",
+      expect: { version: "0.1.0", source: "manifest", ref: null },
+    },
+  ]
+  for (const fixture of BASE_CASES) {
+    total++
+    const actual = selectBase(fixture.best, fixture.manifestVersion)
+    const problems = []
+    if (actual.version !== fixture.expect.version || actual.source !== fixture.expect.source || actual.ref !== fixture.expect.ref) {
+      problems.push(`selectBase=${JSON.stringify(actual)}, expected ${JSON.stringify(fixture.expect)}`)
+    }
+    if (problems.length > 0) {
+      failures.push({ name: fixture.name, problems })
+      console.log(`FAIL ${fixture.name}: ${problems.join("; ")}`)
+    } else {
+      passed++
+      console.log(`PASS ${fixture.name}: ${actual.source} ${actual.version}`)
+    }
+  }
   const TAG_CASES = [
     { name: "tag-exists", tags: ["oc-talk@0.1.7", "v0.2.6"], tag: "oc-talk@0.1.7", expect: true },
     { name: "tag-absent", tags: ["oc-talk@0.1.7"], tag: "oc-talk@0.1.8", expect: false },
@@ -1103,6 +1212,46 @@ const GIT_CASES = [
       },
     ],
     expect: { "@nathwn12/janua": "0.2.0" },
+  },
+  {
+    name: "git-manifest-ahead-of-tag-counts-post-manifest-only",
+    commits: [
+      {
+        subject: "feat(janua): prepare the 0.2.0 manifest",
+        files: {
+          "packages/janua/package.json":
+            JSON.stringify({ name: "@nathwn12/janua", version: "0.2.0", publishConfig: { access: "public" } }, null, 2) + "\n",
+          [LOCKFILE]: fixtureLock((lock) => {
+            lock.workspaces["packages/janua"].version = "0.2.0"
+          }),
+        },
+      },
+      { subject: "fix(janua): hold the tail", files: { "packages/janua/index.js": "export const name = 4\n" } },
+    ],
+    expect: { "@nathwn12/janua": "0.2.1" },
+  },
+  {
+    name: "git-manifest-only-bump-earliest-introducing-commit",
+    commits: [
+      {
+        subject: "feat(janua): prepare the 0.2.0 manifest",
+        files: {
+          "packages/janua/package.json":
+            JSON.stringify({ name: "@nathwn12/janua", version: "0.2.0", publishConfig: { access: "public" } }, null, 2) + "\n",
+          [LOCKFILE]: fixtureLock(),
+        },
+      },
+      { subject: "fix(janua): hold the tail", files: { "packages/janua/index.js": "export const name = 5\n" } },
+      {
+        subject: "chore: sync the lockfile to 0.2.0",
+        files: {
+          [LOCKFILE]: fixtureLock((lock) => {
+            lock.workspaces["packages/janua"].version = "0.2.0"
+          }),
+        },
+      },
+    ],
+    expect: { "@nathwn12/janua": "0.2.1" },
   },
   {
     name: "git-ignores-a-lockfile-edit-with-no-cell",
