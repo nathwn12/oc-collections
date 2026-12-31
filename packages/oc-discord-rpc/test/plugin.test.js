@@ -92,6 +92,7 @@ const stepStarted = (id, model, at = 1) => ({
 });
 const tool = (id) => ev('session.tool.called', { sessionID: id, name: 'read', input: {} });
 const status = (id, kind) => ev('session.status', { sessionID: id, status: { type: kind } });
+const execution = (id, kind) => ev('session.execution.' + kind, { sessionID: id });
 
 async function boot(subscribe, options = {}, start = 1795869962203, hostAppName = 'OpenCode', extraCtx = {}) {
   const mod = await load();
@@ -322,6 +323,53 @@ test('revision moves on a model change but not on a tool call', async () => {
   ]);
   assert.equal(rec.sends().length, 2, 'tool and busy events publish no extra card');
   await cleanup();
+});
+
+test('execution lifecycle sets and clears busy without moving the card', async () => {
+  let state = applyEvent(createState(), created('s1'), 1);
+  state = applyEvent(state, selected('s1', 'first'), 2);
+  const before = revisionOf(state);
+  state = applyEvent(state, execution('s1', 'started'), 3);
+  assert.equal(state.sessions.get('s1').busy, true, 'execution started sets busy');
+  assert.equal(revisionOf(state), before, 'busy is informational, not card state');
+  assert.equal(selectSnapshot(state).model, 'first');
+  for (const kind of ['succeeded', 'failed', 'interrupted']) {
+    state = applyEvent(state, execution('s1', 'started'), 4);
+    state = applyEvent(state, status('s1', 'retry'), 5);
+    assert.equal(state.sessions.get('s1').busy, false);
+    assert.equal(state.sessions.get('s1').retrying, true);
+    state = applyEvent(state, execution('s1', kind), 6);
+    assert.equal(state.sessions.get('s1').busy, false, kind + ' clears busy');
+    assert.equal(state.sessions.get('s1').retrying, false, kind + ' clears retrying');
+    assert.equal(revisionOf(state), before, kind + ' leaves revision alone');
+    assert.equal(selectSnapshot(state).model, 'first');
+  }
+  const { rec, cleanup } = await boot([
+    created('s1'), selected('s1', 'first'),
+    execution('s1', 'started'), execution('s1', 'succeeded'),
+  ]);
+  assert.equal(rec.sends().length, 2, 'execution events publish no extra card');
+  await cleanup();
+});
+
+test('a background session execution lifecycle does not disturb the current card', async () => {
+  let state = applyEvent(createState(), created('s2'), 1);
+  state = applyEvent(state, created('s1'), 2);
+  state = applyEvent(state, selected('s1', 'parent-model'), 3);
+  const before = revisionOf(state);
+  state = applyEvent(state, execution('s2', 'started'), 4);
+  assert.equal(state.sessions.get('s2').busy, true);
+  assert.equal(state.currentID, 's1');
+  state = applyEvent(state, execution('s2', 'succeeded'), 5);
+  assert.equal(state.sessions.get('s2').busy, false);
+  assert.equal(state.sessions.get('s2').retrying, false);
+  assert.equal(state.currentID, 's1');
+  assert.equal(selectSnapshot(state).model, 'parent-model');
+  assert.equal(revisionOf(state), before);
+  state = applyEvent(state, execution('ghost', 'failed'), 6);
+  assert.equal(state.currentID, 's1', 'an unknown background terminal never becomes current');
+  assert.equal(selectSnapshot(state).model, 'parent-model');
+  assert.equal(revisionOf(state), before);
 });
 
 test('a throw in the subscription restarts it instead of escaping setup', async () => {
@@ -1632,7 +1680,9 @@ test('event.subscribe receives only the session types the card consumes', async 
     return scripted([])(opts);
   });
   assert.deepEqual(options.types.slice().sort(), [
-    'session.agent.selected', 'session.created', 'session.idle', 'session.model.selected',
+    'session.agent.selected', 'session.created', 'session.execution.failed',
+    'session.execution.interrupted', 'session.execution.started',
+    'session.execution.succeeded', 'session.idle', 'session.model.selected',
     'session.renamed', 'session.status', 'session.step.started',
   ]);
   assert.ok(options.signal instanceof AbortSignal);

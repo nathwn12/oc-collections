@@ -16,6 +16,8 @@ const DEFAULT_CATALOG_COOLDOWN_MS = 60 * 1000;
 const SESSION_EVENT_TYPES = [
   'session.created', 'session.renamed', 'session.agent.selected',
   'session.model.selected', 'session.step.started', 'session.status', 'session.idle',
+  'session.execution.started', 'session.execution.succeeded',
+  'session.execution.failed', 'session.execution.interrupted',
 ];
 const SWEEP_RETRY_DELAYS_MS = [2000, 5000, 15000, 60000];
 const SWEEP_RETRY_CAP = 12;
