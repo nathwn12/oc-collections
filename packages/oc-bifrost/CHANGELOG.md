@@ -5,6 +5,7 @@
 ### Changed
 
 - Pruned prose comments (3 comments, 22 lines, in `test/types/v1-contract.assert.ts` and `test/v1-contract.test.js`); the four `// @ts-expect-error` directives and the byte-identical vendored `rtk.ts` are kept. Dev pins move `@opencode/plugin` `2.6.3` -> `2.6.6` and `typescript` `^7.0.2` -> `^7.1.2`; peer `>=2.2.6 <3` unchanged. Keywords refreshed (9). No hook-bridge behaviour changed.
+- Refusal wording only (no bridge behaviour change): `config`, `auth`, and `provider` refusals now state that V2 destinations exist (per-domain transforms; `ctx.integration.transform` + integration APIs; `ctx.provider.transform` / `ctx.model.transform`) with different semantics and no one-to-one destination for the generic V1 hooks, instead of implying a direct map. The `command.execute.before` refusal now states that V2 command transforms register owned commands only (`CommandEditor.add`) and cannot intercept other commands, so a false bridge could bypass command guards.
 
 ## [1.7.11] - 2026-12-18
 

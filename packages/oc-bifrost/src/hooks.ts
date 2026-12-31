@@ -495,10 +495,10 @@ export async function registerV1Hooks(
   }
 
   const refused: Array<[string, string]> = [
-    ["config", "V1 global config mutation maps to per-domain transforms with different semantics"],
-    ["auth", "V1 auth hook maps to ctx.integration.transform + integration APIs"],
-    ["provider", "V1 provider hook maps to ctx.provider.transform / ctx.model.transform"],
-    ["command.execute.before", "no one-to-one global V2 hook; use command transforms or the prompt hook"],
+    ["config", "no one-to-one V2 destination for V1 global config mutation; per-domain transforms exist with different semantics"],
+    ["auth", "no one-to-one V2 destination for the generic V1 auth hook; ctx.integration.transform + integration APIs exist with different semantics"],
+    ["provider", "no one-to-one V2 destination for the generic V1 provider hook; ctx.provider.transform / ctx.model.transform exist with different semantics"],
+    ["command.execute.before", "no one-to-one global V2 hook; command transforms register owned commands only (CommandEditor.add) and cannot intercept other commands, so a bridge could bypass command guards"],
     ["experimental.provider.small_model", "no V2 equivalent"],
     ["experimental.compaction.autocontinue", "no V2 equivalent"],
     ["experimental.text.complete", "no V2 equivalent"],

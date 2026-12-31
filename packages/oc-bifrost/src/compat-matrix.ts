@@ -113,25 +113,25 @@ export const COMPAT_MATRIX: readonly MatrixRow[] = [
   {
     hook: "config",
     level: "unsupported",
-    v2: "per-domain transforms with different semantics",
+    v2: "no one-to-one V2 destination for V1 global config mutation; per-domain transforms exist with different semantics",
     test: "bridge: config is refused out loud",
   },
   {
     hook: "auth",
     level: "unsupported",
-    v2: "ctx.integration.transform + integration APIs",
+    v2: "no one-to-one V2 destination for the generic V1 auth hook; ctx.integration.transform + integration APIs exist with different semantics",
     test: "bridge: auth is refused out loud",
   },
   {
     hook: "provider",
     level: "unsupported",
-    v2: "ctx.provider.transform / ctx.model.transform",
+    v2: "no one-to-one V2 destination for the generic V1 provider hook; ctx.provider.transform / ctx.model.transform exist with different semantics",
     test: "bridge: provider is refused out loud",
   },
   {
     hook: "command.execute.before",
     level: "unsupported",
-    v2: "no one-to-one global V2 hook",
+    v2: "no one-to-one global V2 hook; command transforms register owned commands only (CommandEditor.add) and cannot intercept other commands, so a bridge could bypass command guards",
     test: "bridge: command.execute.before is refused out loud",
   },
   {
