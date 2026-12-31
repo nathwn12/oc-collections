@@ -352,6 +352,17 @@ test('execution lifecycle sets and clears busy without moving the card', async (
   await cleanup();
 });
 
+test('each execution terminal clears busy directly after started, with no retry pre-clear', () => {
+  for (const kind of ['succeeded', 'failed', 'interrupted']) {
+    let state = applyEvent(createState(), created('s1'), 1);
+    state = applyEvent(state, execution('s1', 'started'), 2);
+    assert.equal(state.sessions.get('s1').busy, true, kind + ': started sets busy');
+    state = applyEvent(state, execution('s1', kind), 3);
+    assert.equal(state.sessions.get('s1').busy, false, kind + ' clears busy');
+    assert.equal(state.sessions.get('s1').retrying, false, kind + ' clears retrying');
+  }
+});
+
 test('a background session execution lifecycle does not disturb the current card', async () => {
   let state = applyEvent(createState(), created('s2'), 1);
   state = applyEvent(state, created('s1'), 2);
