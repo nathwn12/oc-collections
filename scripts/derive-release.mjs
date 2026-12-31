@@ -165,6 +165,20 @@ function lockCellChanged(sha, dir, root, releasedVersion) {
   return changed && (releasedVersion === null || version !== releasedVersion)
 }
 
+function manifestVersionAt(ref, dir, root) {
+  let raw
+  try {
+    raw = git(["show", `${ref}:${dir}/package.json`], root)
+  } catch {
+    return null
+  }
+  try {
+    return JSON.parse(raw).version ?? null
+  } catch {
+    return null
+  }
+}
+
 function findManifestBaseRef(dir, manifestVersion, root) {
   let shas
   try {
@@ -175,11 +189,15 @@ function findManifestBaseRef(dir, manifestVersion, root) {
   } catch {
     return null
   }
+  let earliest = null
   for (const sha of shas) {
-    if (lockCellVersion(sha, dir, root) !== manifestVersion) continue
-    if (lockCellVersion(`${sha}^`, dir, root) !== manifestVersion) return sha
+    const lockIntroduces =
+      lockCellVersion(sha, dir, root) === manifestVersion && lockCellVersion(`${sha}^`, dir, root) !== manifestVersion
+    const manifestIntroduces =
+      manifestVersionAt(sha, dir, root) === manifestVersion && manifestVersionAt(`${sha}^`, dir, root) !== manifestVersion
+    if (lockIntroduces || manifestIntroduces) earliest = sha
   }
-  return null
+  return earliest
 }
 
 export function readOwnedCommits(baseRef, dir, root = ROOT, releasedVersion = null) {
@@ -1209,6 +1227,29 @@ const GIT_CASES = [
         },
       },
       { subject: "fix(janua): hold the tail", files: { "packages/janua/index.js": "export const name = 4\n" } },
+    ],
+    expect: { "@nathwn12/janua": "0.2.1" },
+  },
+  {
+    name: "git-manifest-only-bump-earliest-introducing-commit",
+    commits: [
+      {
+        subject: "feat(janua): prepare the 0.2.0 manifest",
+        files: {
+          "packages/janua/package.json":
+            JSON.stringify({ name: "@nathwn12/janua", version: "0.2.0", publishConfig: { access: "public" } }, null, 2) + "\n",
+          [LOCKFILE]: fixtureLock(),
+        },
+      },
+      { subject: "fix(janua): hold the tail", files: { "packages/janua/index.js": "export const name = 5\n" } },
+      {
+        subject: "chore: sync the lockfile to 0.2.0",
+        files: {
+          [LOCKFILE]: fixtureLock((lock) => {
+            lock.workspaces["packages/janua"].version = "0.2.0"
+          }),
+        },
+      },
     ],
     expect: { "@nathwn12/janua": "0.2.1" },
   },
