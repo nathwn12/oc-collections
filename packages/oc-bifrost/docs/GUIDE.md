@@ -36,10 +36,10 @@ The bridge loads as one V2 plugin. Everything else — your V1 plugins — is da
 | `experimental.session.compacting` | partial | `ctx.session.hook("compaction")` — `output.context` is appended to the system prompt; `output.prompt` is accepted and ignored, as the V2 result carries no prompt field. |
 | `client.session.children` | unsupported | V2 exposes no plugin-scoped child-session listing, and the plugin context carries no server address to ask over HTTP. |
 | `client.tui.showToast` | unsupported | A server plugin has no toast surface; `tui.toast.show` belongs to the TUI process. |
-| `config` | unsupported | V2 replaced one config hook with per-domain transforms of different semantics. |
-| `auth` | unsupported | V2 uses `ctx.integration.transform` plus the integration APIs. |
-| `provider` | unsupported | V2 uses `ctx.provider.transform` / `ctx.model.transform`. |
-| `command.execute.before` | unsupported | No one-to-one global V2 hook. |
+| `config` | unsupported | No one-to-one V2 destination for V1 global config mutation; per-domain transforms exist with different semantics. |
+| `auth` | unsupported | No one-to-one V2 destination for the generic V1 auth hook; `ctx.integration.transform` plus the integration APIs exist with different semantics. |
+| `provider` | unsupported | No one-to-one V2 destination for the generic V1 provider hook; `ctx.provider.transform` / `ctx.model.transform` exist with different semantics. |
+| `command.execute.before` | unsupported | No one-to-one global V2 hook; command transforms register owned commands only (`CommandEditor.add`) and cannot intercept other commands, so a bridge could bypass command guards. |
 | `experimental.provider.small_model` | unsupported | No V2 equivalent. |
 | `experimental.compaction.autocontinue` | unsupported | No V2 equivalent. |
 | `experimental.text.complete` | unsupported | No V2 equivalent. |

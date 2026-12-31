@@ -920,6 +920,33 @@ test("bridge: provider is refused out loud", async () => {
 
 test("bridge: command.execute.before is refused out loud", async () => {
   await assertRefused("command.execute.before")
+  const { ctx, registered } = fakeContext()
+  const reporter = createReporter("refuse-command-note", {})
+  await registerV1Hooks(ctx, { "command.execute.before": async () => {} }, reporter)
+  const report = reporter.reports.find((entry) => entry.hook === "command.execute.before")
+  assert.ok(report, "command.execute.before was never reported")
+  assert.equal(report.level, "unsupported")
+  assert.equal(registered.size, 0)
+  assert.match(report.note, /CommandEditor\.add/)
+  assert.match(report.note, /cannot intercept other commands/)
+  assert.match(report.note, /bypass command guards/)
+})
+
+test("bridge: auth/provider/config refusals name a destination without claiming a one-to-one map", async () => {
+  for (const [hook, pattern] of [
+    ["config", /per-domain transforms exist with different semantics/],
+    ["auth", /ctx\.integration\.transform \+ integration APIs exist with different semantics/],
+    ["provider", /ctx\.provider\.transform \/ ctx\.model\.transform exist with different semantics/],
+  ]) {
+    const { ctx } = fakeContext()
+    const reporter = createReporter(`refuse-note-${hook}`, {})
+    await registerV1Hooks(ctx, { [hook]: async () => {} }, reporter)
+    const report = reporter.reports.find((entry) => entry.hook === hook)
+    assert.ok(report, `${hook} was never reported`)
+    assert.equal(report.level, "unsupported")
+    assert.match(report.note, /no one-to-one V2 destination/)
+    assert.match(report.note, pattern)
+  }
 })
 
 test("bridge: small_model is refused out loud", async () => {

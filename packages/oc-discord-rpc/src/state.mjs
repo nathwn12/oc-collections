@@ -154,7 +154,8 @@ export function applyEvent(state, event, now) {
       && Boolean(splitModel(modelValue).model);
     const title = textOf(fieldOf(data, 'title'));
     const titleDiffers = title !== undefined && title !== next.title;
-    if (!existing || hasModel || titleDiffers || !currentID) currentID = id;
+    const isExecution = type.startsWith('session.execution.');
+    if (!isExecution && (!existing || hasModel || titleDiffers || !currentID)) currentID = id;
   }
 
   switch (type) {
@@ -190,6 +191,15 @@ export function applyEvent(state, event, now) {
       break;
     }
     case 'session.idle':
+      next.busy = false;
+      next.retrying = false;
+      break;
+    case 'session.execution.started':
+      next.busy = true;
+      break;
+    case 'session.execution.succeeded':
+    case 'session.execution.failed':
+    case 'session.execution.interrupted':
       next.busy = false;
       next.retrying = false;
       break;
