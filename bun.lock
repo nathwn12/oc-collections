@@ -149,7 +149,7 @@
     },
     "packages/rea-shim": {
       "name": "rea-shim",
-      "version": "0.5.8",
+      "version": "0.6.0",
       "bin": {
         "rea-shim": "bin/rea-shim.js",
       },

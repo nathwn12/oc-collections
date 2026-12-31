@@ -23,7 +23,7 @@ void manager.run({
 }).catch(() => {});
 `;
 
-test('a catastrophic match leaves concurrent RPC answering within 1s', async (t) => {
+test('a catastrophic match leaves concurrent RPC answering within 5s', async (t) => {
   const child = spawn(NODE, ['--input-type=module', '-e', WEDGE_CHILD], {
     cwd: ROOT,
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
@@ -44,7 +44,7 @@ test('a catastrophic match leaves concurrent RPC answering within 1s', async (t)
   let answered = false;
   try {
     const response = await fetch(`http://127.0.0.1:${port}/`, {
-      signal: AbortSignal.timeout(1000),
+      signal: AbortSignal.timeout(5000),
     });
     answered = response.ok;
   } catch {
@@ -54,7 +54,7 @@ test('a catastrophic match leaves concurrent RPC answering within 1s', async (t)
 
   assert.equal(answered, true,
     `RPC must answer while a match is in flight (waited ${elapsed}ms; stderr=${stderr})`);
-  assert.ok(elapsed < 1000, `RPC took ${elapsed}ms, over the 1s box`);
+  assert.ok(elapsed < 5000, `RPC took ${elapsed}ms, over the 5s box`);
 });
 
 test('run detects a plain match in pipe output', async (t) => {

@@ -1598,9 +1598,21 @@ describe("loopback panel and owner auth", { concurrency: false }, () => {
       maxDrift = Math.max(maxDrift, now - nextTick);
       nextTick = now + 100;
     }, 100);
+    let turns = 0;
+    let resolutionTurns = 0;
+    let spinning = false;
+    const spin = () => {
+      if (!spinning) return;
+      turns += 1;
+      setImmediate(spin);
+    };
     try {
       const pair = () => call(__test.handleAgent, { url: "/info?pair=1", ip: "198.51.100.80" });
+      spinning = true;
+      setImmediate(spin);
       const results = await Promise.all([pair(), pair()]);
+      spinning = false;
+      resolutionTurns = turns;
       for (const r of results) {
         assert.equal(r.statusCode, 200, "pairing info: " + r.body);
         const j = JSON.parse(r.body);
@@ -1617,12 +1629,14 @@ describe("loopback panel and owner auth", { concurrency: false }, () => {
       assert.equal(expired.statusCode, 200, "past-window pairing info: " + expired.body);
       const netstatCount = stubCount(counterDir, "netstat");
       const opencodeCount = stubCount(counterDir, "opencode");
-      assert.ok(maxDrift < 200, "100ms timer drift during stub resolution was " + maxDrift + "ms");
+      assert.ok(resolutionTurns >= 5, "upstream resolution stayed async: event loop turned " + resolutionTurns + " times during two sequential 250ms stub spawns (async spawn lets the loop turn many times; a sync/blocking resolution freezes turns at ~0-1)");
+      assert.ok(maxDrift < 1000, "100ms timer drift during stub resolution was " + maxDrift + "ms (bound 1000ms)");
       assert.equal(netstatWithin, 1, "single-flight plus negative cache hold netstat spawns to one per window");
       assert.equal(opencodeWithin, 1, "single-flight plus negative cache hold opencode spawns to one per window");
       assert.equal(netstatCount, 2, "past the injected negative TTL netstat resolves again");
       assert.equal(opencodeCount, 2, "past the injected negative TTL opencode resolves again");
     } finally {
+      spinning = false;
       clearInterval(iv);
       process.env[pathKey] = oldPath;
       delete process.env.STUB_SLEEP_MS;
