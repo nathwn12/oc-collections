@@ -10,8 +10,10 @@ the other.
 ## Tag
 
 Derive the next version before tagging: `node scripts/derive-release.mjs --all`
-lists each package's derived version from the commits since its highest tag.
-Tag the derived version at that commit and push the tag.
+lists each package's derived version from the commits since its highest tag
+or, when the manifest version is ahead of the highest tag, since the commit
+that introduced the manifest version. Tag the derived version at that commit
+and push the tag.
 
 Per package, in the npm-release job, in this order:
 
