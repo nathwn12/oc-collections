@@ -94,7 +94,7 @@ oc-collections/
 `-- .github/     workflows, templates and dependabot config
 ```
 
-A `<package>@<version>` tag releases that package to npm (`docs/RELEASE.md`); the GitHub Release upserts on the fixed `<package>` tag with the latest commit and date. History lives in `CHANGELOG.md`.
+A `<package>@<version>` tag releases that package to npm (`docs/RELEASE.md`). Plugin releases live on npm per package; the sole GitHub Release is the signed `oc-phone-link` APK. History lives in `CHANGELOG.md`.
 
 ## Status
 

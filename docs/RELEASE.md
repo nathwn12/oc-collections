@@ -1,11 +1,11 @@
 # Release lane
 
 A `<package>@<version>` tag is the release. `.github/workflows/release.yml`
-publishes that one package to npm; the `github-release` job in
-`.github/workflows/ci.yml` upserts the one GitHub Release per package on the
-fixed `<package>` tag, refreshing the latest commit and date in the body.
-The two workflows trigger independently on the tag push and neither needs
-the other.
+publishes that one package to npm. Plugin releases live on npm per package;
+no GitHub Release is created for them. The sole GitHub Release is the signed
+Android APK for `oc-phone-link`: one fixed `oc-phone-link-latest` release whose
+notes are amended and whose `oc-phone-link.apk` asset is replaced in place by
+`.github/workflows/android-apk.yml` when the signing secrets are present.
 
 ## Tag
 

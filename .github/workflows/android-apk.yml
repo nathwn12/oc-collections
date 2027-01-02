@@ -16,7 +16,7 @@ on:
         type: boolean
         default: true
       release_tag:
-        description: 'GitHub Release to attach to when it differs from the tag (blank uses the tag)'
+        description: 'APK GitHub Release tag to update (blank uses oc-phone-link-latest)'
         required: false
         type: string
         default: ''
@@ -69,18 +69,12 @@ jobs:
             echo "::error::tag ${TAG} belongs to ${name}; android-apk builds oc-phone-link only"
             exit 1
           fi
-          release_exists() {
-            gh release view "$1" --json tagName > /dev/null 2>&1
-          }
           if [ -n "${RELEASE_INPUT:-}" ]; then
             release="$RELEASE_INPUT"
             resolved_from="the release_tag input"
-          elif release_exists "$TAG"; then
-            release="$TAG"
-            resolved_from="the versioned release ${TAG}"
           else
-            release="$name"
-            resolved_from="the package name, because the versioned release ${TAG} does not exist"
+            release="oc-phone-link-latest"
+            resolved_from="the fixed APK release tag"
           fi
           {
             echo "tag=$TAG"
@@ -90,29 +84,6 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "tag ${TAG}: package ${name}, version ${version}"
           echo "release ${release} (resolved from ${resolved_from})"
-
-      - name: Wait for the GitHub Release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE: ${{ steps.target.outputs.release }}
-        run: |
-          set -euo pipefail
-          for attempt in $(seq 1 12); do
-            if gh release view "$RELEASE" --json tagName --jq .tagName > /dev/null 2>&1; then
-              echo "release ${RELEASE} exists (attempt ${attempt}/12)"
-              exit 0
-            fi
-            if [ "$attempt" -eq 1 ]; then
-              echo "::warning::release ${RELEASE} not found on the first attempt; waiting up to 2 minutes for the release to appear"
-            fi
-            echo "attempt ${attempt}/12: release ${RELEASE} not visible yet; waiting 10s"
-            if [ "$attempt" -lt 12 ]; then
-              sleep 10
-            fi
-          done
-          echo "::error::GitHub Release ${RELEASE} does not exist after 12 attempts (2 min); nothing was uploaded. It was resolved as ${RELEASE} by the release resolution in the Resolve step; re-run with the release_tag input set to the release name to use."
-          exit 1
 
       - name: Check the signing secrets
         id: signing
@@ -278,6 +249,37 @@ jobs:
           }
           Write-Host "APK ok: $size bytes, zip magic PK, sha256 $hash"
 
+      - name: Ensure the GitHub Release
+        if: steps.signing.outputs.ready == 'true' && env.DRY_RUN != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ steps.target.outputs.release }}
+          VERSION: ${{ steps.target.outputs.version }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          notes="${RUNNER_TEMP}/ocpl/release-notes.md"
+          sha256="$(cut -d' ' -f1 "${RUNNER_TEMP}/ocpl/SHA256SUMS.txt")"
+          cat > "$notes" <<EOF
+          # oc-phone-link@${VERSION}
+
+          Sideload the Android app. This is the only asset on this release.
+
+          - Package: app.ocphonelink
+          - Version: ${VERSION}
+          - File: oc-phone-link.apk
+          - SHA-256: ${sha256}
+          - Commit: ${COMMIT}
+
+          Verify the digest before installing. Any copy with a different SHA-256 is not this artifact.
+          EOF
+          if gh release view "$RELEASE" --json tagName > /dev/null 2>&1; then
+            gh release edit "$RELEASE" --title "oc-phone-link" --notes-file "$notes"
+          else
+            gh release create "$RELEASE" --target "$COMMIT" --title "oc-phone-link" --notes-file "$notes"
+          fi
+
       - name: Upload the APK to the GitHub Release
         if: steps.signing.outputs.ready == 'true'
         shell: bash
@@ -289,21 +291,21 @@ jobs:
           set -euo pipefail
           hash="$(cut -d' ' -f1 "${ASSET_DIR}/SHA256SUMS.txt")"
           if [ "$DRY_RUN" = "true" ]; then
-            echo "gh release upload \"${RELEASE}\" \"${ASSET_DIR}/oc-phone-link.apk\" \"${ASSET_DIR}/SHA256SUMS.txt\" --clobber"
+            echo "gh release upload \"${RELEASE}\" \"${ASSET_DIR}/oc-phone-link.apk\" --clobber"
             echo "sha256 ${hash}"
             echo "::notice::dry run: nothing uploaded to ${RELEASE}; oc-phone-link.apk sha256 ${hash}"
             exit 0
           fi
-          gh release upload "$RELEASE" "${ASSET_DIR}/oc-phone-link.apk" "${ASSET_DIR}/SHA256SUMS.txt" --clobber
+          gh release upload "$RELEASE" "${ASSET_DIR}/oc-phone-link.apk" --clobber
           gh release view "$RELEASE" --json assets --jq '.assets[].name' > "${ASSET_DIR}/release-assets.txt"
-          for asset in oc-phone-link.apk SHA256SUMS.txt; do
+          for asset in oc-phone-link.apk; do
             if ! grep -qx "$asset" "${ASSET_DIR}/release-assets.txt"; then
               echo "::error::${asset} is not listed on release ${RELEASE} after upload"
               exit 1
             fi
             echo "release ${RELEASE} lists ${asset}"
           done
-          echo "release ${RELEASE} carries oc-phone-link.apk (sha256 ${hash}) and SHA256SUMS.txt"
+          echo "release ${RELEASE} carries oc-phone-link.apk (sha256 ${hash})"
 
       - name: Write the run summary
         if: always()
