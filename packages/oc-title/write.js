@@ -206,7 +206,11 @@ export function createWriter(ctx, { options = {}, trace = () => {} } = {}) {
         return skipSeen(id, seq, "unchanged");
       }
       const next = marker && marker === effective ? marker : normalizeTitle(rec.title, effective, options);
-      if (stamped && !marker && effective !== "closed" && !reopen && hasCaps(bodyOf(rec.title))) {
+      const autoTitle = typeof meta?.autoTitle === "string" ? meta.autoTitle : undefined;
+      const manualRename = autoTitle !== undefined
+        ? rec.title !== autoTitle
+        : hasCaps(bodyOf(rec.title));
+      if (stamped && !marker && effective !== "closed" && !reopen && manualRename) {
         seen(id, seq);
         if (effective === "parked") {
           const result = await computeHint(id, rec, meta);
@@ -226,7 +230,7 @@ export function createWriter(ctx, { options = {}, trace = () => {} } = {}) {
       const hintResult = hintTrigger ? await computeHint(id, rec, meta) : undefined;
       const hintClaimed = hintResult ? claimHint(hintResult.key) : false;
       const base = meta ?? {};
-      const newMeta = { ...base, state: effective, at: Date.now() };
+      const newMeta = { ...base, state: effective, at: Date.now(), autoTitle: next };
       if (typeof seq === "number") newMeta.seq = seq;
       if (type) newMeta.via = type;
       if (effective === "closed") newMeta.closedVia = inferredClosedVia;

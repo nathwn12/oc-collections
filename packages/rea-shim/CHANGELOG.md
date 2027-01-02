@@ -12,6 +12,10 @@
 
 - Pruned prose comments in test fixtures (9 across three fixture files); keywords refreshed (`stdio` dropped, `cli` added; 12 kept). The launcher remains zero-dependency and the default bare path still resolves `rea-agents@7.2.0` with npx.
 
+### Fixed
+
+- `resolvePinned` passes its environment to the npm cache-root probe, so an injected env is honored; the guide records the 7.1.0 handshake as historical and notes the pin moved to 7.2.0 without claiming a 7.2.0 runtime handshake.
+
 ## [0.5.7] - 2026-12-17
 
 ### Changed

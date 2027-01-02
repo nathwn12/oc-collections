@@ -3,7 +3,8 @@ import plugin, { sleep as indexSleep } from "../index.js";
 import { createWriter, sleep as writeSleep } from "../write.js";
 import { bodyOf, cleanBody, normalizeTitle, stampPrefix, hasCaps } from "../title.js";
 import { deriveState, BUSY_STALE_MS } from "../state.js";
-import { LifecycleRpc, LIFECYCLE_METHOD, makeLifecycleHandler } from "../rpc.js";
+import { LifecycleRpc, LIFECYCLE_METHOD } from "../rpc.js";
+import { makeLifecycleHandler } from "../lifecycle.js";
 import { createFakeCtx, event } from "./fake-ctx.js";
 const stamped = (title, state, extra = {}) => ({ title, metadata: { "oc-title": { state, at: 1000, ...(extra.meta || {}) }, ...(extra.top || {}) }, ...(extra.rec || {}) });
 const updatesFor = (ctx, id) => ctx.updates.filter((u) => u.sessionID === id);
@@ -172,6 +173,20 @@ test("O2: RPC stamp folds unicode caps, drops controls, and caps the body", asyn
   expect(hasCaps(body)).toBe(false);
   expect(ctx.record("k").metadata["oc-title"].closedVia).toBe("rpc");
 });
+test("O4: a lowercase manual rename is preserved through autoTitle metadata", async () => {
+  const ctx = createFakeCtx();
+  ctx.seed("m-lower", { title: "active: old title" });
+  const writer = createWriter(ctx, {});
+  expect(["wrote", "metadata"]).toContain(await writer.enqueue("m-lower", "active", 1));
+  const record = ctx.record("m-lower");
+  expect(record.metadata["oc-title"].autoTitle).toBe("active: old title");
+  record.title = "my lowercase manual title";
+  const before = ctx.updates.length;
+  expect(await writer.enqueue("m-lower", "parked", 2)).toBe("manual rename");
+  expect(ctx.updates.length).toBe(before);
+  expect(record.title).toBe("my lowercase manual title");
+});
+
 test("O2: unicode-folded caps count as a manual rename on lifecycle events", async () => {
   const ctx = createFakeCtx();
   ctx.seed("l", stamped("active: ＡＢＣ title", "active"));

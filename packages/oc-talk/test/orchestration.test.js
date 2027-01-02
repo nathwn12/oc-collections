@@ -89,6 +89,7 @@ test('viewBoard filters by state/seam/session and pages with a cursor', () => {
 
   assert.equal(viewBoard(rows, { state: 'banana' }).error, 'bad_request');
   assert.equal(viewBoard(rows, { cursor: '-1' }).error, 'bad_request');
+  assert.equal(viewBoard(rows, { limit: 0 }).error, 'bad_request');
   assert.equal(viewBoard(rows, { limit: 'x' }).error, 'bad_request');
   assert.equal(viewBoard(rows).rows.length, 5);
 });

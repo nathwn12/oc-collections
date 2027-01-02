@@ -39,6 +39,10 @@ are attributed to the app repository's own changelog
 
 - Android app rebuilt in this repo under `packages/oc-phone-link/android` as app 2.5.0 (package `app.ocphonelink`), signed with a fresh key (`CN=OpenCode Link, OU=Personal, O=Personal, L=Local, ST=Local, C=US`; cert SHA-256 `25cce64238d15173d5995622c4ff05fd6f252046b1f903704fc242dcd6e06c6c`, SHA-1 `fdd8a1d71f7e06a2c2ecbc48276494a84eb96993`, MD5 `3205f10a610e5733effd341f59900abe`) because the 2.4.0 signing key is lost; `whitelist.json` cert pin updated and a 2.5.0 release digest prepended (2.4.0 entry kept). Users on 2.4.0 must uninstall and re-pair once with the PIN; PC-side PIN and device keys survive. No beacon wire change; `files[]` unchanged, so `android/` stays out of the npm tarball.
 
+### Fixed
+
+- Agent `/revoke` route id handling and malformed-body validation (`400 invalid`), port validation, guarded proxy and upstream listener errors, UDP bind host and `ctx.options.port`; npm `test` also runs `cli.test.mjs`; guide APK trust wording is explicit about verifying the published download against the whitelist; the package description now matches the README lead; dev pin moves to `2.7.0`.
+
 ## [2.5.2] - 2026-12-18
 
 ### Changed

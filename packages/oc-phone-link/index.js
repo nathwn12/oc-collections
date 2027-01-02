@@ -1,18 +1,12 @@
 import { Plugin } from "@opencode/plugin";
 import { startBeacon } from "./beacon.mjs";
 
+const validPort = (n) => Number.isInteger(n) && n >= 1 && n <= 65535;
+
 function portFrom(ctx) {
-  const raw = ctx && (ctx.port ?? ctx.server?.port ?? ctx.server?.url);
-  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) return raw;
-  if (typeof raw === "string" && raw.trim() !== "") {
-    const n = Number(raw);
-    if (Number.isFinite(n) && n > 0) return n;
-    try {
-      const u = new URL(raw);
-      const p = Number(u.port);
-      if (Number.isFinite(p) && p > 0) return p;
-    } catch {}
-  }
+  const raw = ctx && ctx.options && (ctx.options.port ?? ctx.options.upstreamPort);
+  if (validPort(raw)) return raw;
+  if (typeof raw === "string" && raw.trim() !== "" && validPort(Number(raw))) return Number(raw);
   return 0;
 }
 

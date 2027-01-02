@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Dev pin `@opencode/plugin` moves `2.6.3` -> `2.6.6` (exact), together with the version-gate test's pin literal; peer `>=2.3.2 <3` unchanged. Keywords refreshed (generic `plugin` dropped). No messaging behaviour changed; shipped and test sources had no prose comments to prune.
 
+### Added
+
+- V2 session transport: when the host exposes `ctx.session` (`list`, `get`, `context`, `synthetic`), messaging, inbox reads and synthetic delivery use those APIs directly; hosts without them keep the local service state-file fallback. `test/v2-session.test.js` covers the V2 path and child visibility.
+
+### Fixed
+
+- `talk_board` and `talk_claim` schemas now enumerate the three board states; oversized HTTP responses abort the request and notification port parsing falls back to the raw port; README command examples are plain bullets, the guide names the session lookup instead of raw routes, and the dev pin moves to `2.7.0`.
+
 ## [0.8.3] - 2026-12-18
 
 ### Changed

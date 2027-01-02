@@ -142,6 +142,16 @@ function escapesThenLine(line, delayMs) {
   ];
 }
 
+async function waitForExit(manager, sessionId, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const row = manager.list().sessions.find((session) => session.sessionId === sessionId);
+    if (!row || row.exited) return;
+    if (Date.now() >= deadline) throw new Error('session did not exit before timeout');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
 test('one stripped read waits past an escape-only chunk for the visible line', async (t) => {
   const manager = new SessionManager();
   t.after(() => manager.killAll());
@@ -151,7 +161,7 @@ test('one stripped read waits past an escape-only chunk for the visible line', a
     args: escapesThenLine('SECONDREAD', 400),
     description: 'escapes first then a visible line',
   });
-  const single = await manager.read(visible.sessionId, { waitMs: 5000 });
+  const single = await manager.read(visible.sessionId, { waitMs: 5000, match: 'SECONDREAD' });
   assert.match(single.data, /SECONDREAD/, 'one read with a wait must return the text behind the escapes');
   assert.ok(single.cursor > Buffer.byteLength(MODE_ESCAPES), 'the cursor must pass the escape bytes');
 
@@ -161,21 +171,33 @@ test('one stripped read waits past an escape-only chunk for the visible line', a
 
   const raw = manager.spawn({
     command: process.execPath,
-    args: escapesThenLine('LATE_TEXT', 1500),
-    description: 'escapes first and the text much later',
+    args: [
+      '-e',
+      `process.stdout.write(${JSON.stringify(MODE_ESCAPES)});`
+      + "process.stdin.once('data', () => { process.stdout.write('LATE_TEXT\\r\\n'); });",
+    ],
+    description: 'escapes first and the text on stdin',
   });
   const first = await manager.read(raw.sessionId, { stripAnsi: false, waitMs: 5000 });
   assert.ok(first.data.includes(MODE_ESCAPES), 'stripAnsi: false must return the escape bytes');
   assert.doesNotMatch(first.data, /LATE_TEXT/, 'stripAnsi: false must not wait for visible text');
+  manager.write(raw.sessionId, 'go');
+  const later = await manager.read(raw.sessionId, { cursor: first.cursor, stripAnsi: false, waitMs: 5000, match: 'LATE_TEXT' });
+  assert.match(later.data, /LATE_TEXT/);
 
   const tight = new SessionManager({ maxBufferBytes: 512 });
   t.after(() => tight.killAll());
   const capped = tight.spawn({
     command: process.execPath,
-    args: escapesThenLine('DROPPED-TAIL'.repeat(100), 300),
+    args: [
+      '-e',
+      `process.stdout.write(${JSON.stringify(MODE_ESCAPES)});`
+      + `setTimeout(() => process.stdout.write(${JSON.stringify('DROPPED-TAIL'.repeat(100) + '\\r\\n')}), 100);`,
+    ],
     description: 'escapes first then more text than the ring',
   });
-  const cut = await tight.read(capped.sessionId, { waitMs: 5000 });
+  await waitForExit(tight, capped.sessionId);
+  const cut = await tight.read(capped.sessionId, { cursor: 0, waitMs: 5000 });
   assert.ok(cut.dropped > 0, 'bytes the ring discarded before the read must be reported');
   assert.match(cut.data, /DROPPED-TAIL/);
   const replayed = await tight.read(capped.sessionId, { cursor: cut.cursor, waitMs: 200 });
@@ -329,4 +351,24 @@ test('list pages with limit and offset, newest last', async (t) => {
   assert.throws(() => manager.list({ limit: 0 }), (err) => err.code === 'invalid_args');
   assert.throws(() => manager.list({ limit: 201 }), (err) => err.code === 'invalid_args');
   assert.throws(() => manager.list({ offset: -1 }), (err) => err.code === 'invalid_args');
+});
+
+test('a live unterminated escape at the buffer limit makes progress instead of stalling', async (t) => {
+  const manager = new SessionManager();
+  t.after(() => manager.killAll());
+
+  const started = Date.now();
+  const result = await manager.run({
+    command: process.execPath,
+    args: ['-e', "process.stdout.write('\\x1b[' + '1'.repeat(999)); setInterval(() => {}, 1000)"],
+    timeoutMs: 800,
+    keep: true,
+  });
+  const elapsed = Date.now() - started;
+  assert.equal(result.bytes, 1001);
+  assert.equal(result.cursor, 1001, 'cursor advances past the unterminated escape');
+  assert.equal(result.data.length, 1001, 'the buffered text is returned exactly once');
+  assert.equal(result.data.startsWith('\x1b['), true);
+  assert.equal(result.timedOut, true);
+  assert.ok(elapsed < 2500, 'run does not stall on the incomplete sequence (' + elapsed + 'ms)');
 });

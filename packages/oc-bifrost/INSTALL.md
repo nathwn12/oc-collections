@@ -56,8 +56,8 @@ and its publish, so use a pin only to hold a known published release. State the 
 After adding the entry, **verify the resolved version — do not assume it**:
 
 ```sh
-opencode plugin check     # re-resolves online
 opencode plugin list      # shows what is actually loaded
+opencode plugin check     # reports published updates (exact pins and local paths are skipped)
 ```
 
 If the resolved version is wrong or stale, delete

@@ -300,7 +300,7 @@ export function createSessionReads(context: Plugin.Context) {
       if (tokens === undefined || input === undefined) continue;
       const cache = asRecord(tokens.cache);
       const used = input + (asCount(cache?.read) ?? 0) + (asCount(cache?.write) ?? 0);
-      if (used === 0) return undefined;
+      if (used === 0) continue;
       return { used, limit: contextLimit(model) };
     }
     return undefined;

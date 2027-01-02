@@ -38,6 +38,7 @@
   "files": [
     "index.js",
     "rpc.js",
+    "lifecycle.js",
     "refresh.js",
     "state.js",
     "title.js",
@@ -49,7 +50,7 @@
     "docs/GUIDE.md"
   ],
   "scripts": {
-    "check": "node --check index.js && node --check rpc.js && node --check refresh.js && node --check state.js && node --check title.js && node --check write.js && bun test .",
+    "check": "node --check index.js && node --check rpc.js && node --check lifecycle.js && node --check refresh.js && node --check state.js && node --check title.js && node --check write.js && bun test .",
     "test": "bun test .",
     "prepublishOnly": "node ../../scripts/check-version-cell.mjs . && bun run check"
   },
@@ -61,7 +62,7 @@
     "@opencode/plugin": ">=2.3.2 <3"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.6.7"
+    "@opencode/plugin": "2.7.0"
   },
   "peerDependenciesMeta": {
     "@opencode/plugin": {

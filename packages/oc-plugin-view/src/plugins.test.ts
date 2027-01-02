@@ -43,6 +43,12 @@ describe("installedPlugins", () => {
     expect(installedPlugins([selfByTarget, selfByPath, pkg, local])).toEqual([local, pkg])
   })
 
+  test("keeps lookalike entries that only contain the oc-plugin-view substring", () => {
+    const helper = plugin({ source: { type: "local", path: "/plugins/oc-plugin-view-helper.ts" } })
+    const lookalike = plugin({ source: { type: "package", target: "my-oc-plugin-view-ext" } })
+    expect(installedPlugins([helper, lookalike]).length).toBe(2)
+  })
+
   test("sorts case-insensitively by label", () => {
     const items = [
       plugin({ id: "zeta", source: { type: "package", target: "zeta" } }),

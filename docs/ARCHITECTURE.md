@@ -1,67 +1,40 @@
 # Architecture
 
-<!-- brain:start -->
+The catalog and ten released packages live in one npm-workspaces monorepo. Each package is self-contained: it installs alone from npm, ships its own README, guide, changelog and assets, and never imports another workspace at runtime.
 
-## Generated facts (do not edit between markers)
+## Layout
 
-project: Q-PROJECTS-PERSONAL-public-oc-collections
-root: Q:/PROJECTS/PERSONAL/public/oc-collections
-indexed_at: 2026-12-16T11:59:04Z
-nodes: 3250
-edges: 9043
+- `packages/` — one directory per published package. Each carries its own manifest, README front door and tests.
+- `scripts/` — repository gates and release automation; see [scripts/README.md](../scripts/README.md) for the file map.
+- `docs/` — maintainer map, this overview, migrations, release lane, ADRs and the docs-gate spec.
+- `llms.txt` — single-file catalog for AI agents.
+- `.github/` — CI, release, upstream-watch and dependency automation.
 
-### Packages by node count
+## Packages
 
-- packages/oc-bifrost: 1005
-- packages/oc-flight-deck: 980
-- packages/oc-harness-setup: 464
-- packages/rea-shim: 333
-- packages/janua: 132
-- packages/oc-talk: 113
-- packages/oc-discord-rpc
-- packages/oc-phone-link
-- packages/oc-plugin-view
-- packages/oc-title
-- scripts: 107
-- (root): 61
-- .github: 21
-- docs: 7
+| Package | Kind | Entry point | Runtime |
+| --- | --- | --- | --- |
+| oc-bifrost | plugin | `dist/index.js` | OpenCode V2 server; bridges V1 hooks or refuses explicitly |
+| oc-discord-rpc | plugin | `src/index.js` | OpenCode V2 server; Discord IPC presence |
+| oc-flight-deck | plugin | `dist/index.js`, `dist/tui/index.js` | OpenCode V2 server no-op + TUI sidebar |
+| oc-phone-link | plugin | `index.js` | OpenCode V2 server; beacon, TLS, tray |
+| oc-plugin-view | plugin | `dist/index.js`, `dist/tui.js` | OpenCode V2 server no-op + TUI sidebar |
+| oc-talk | plugin | `src/index.js` | OpenCode V2 server; cross-session messaging tools |
+| oc-title | plugin | `index.js`, `rpc.js` | OpenCode V2 server; lifecycle title writer + RPC |
+| janua | MCP server | `bin/janua.js` | stdio MCP; PTY sessions and MCP gateway |
+| oc-harness-setup | CLI | `bin/cli.js` | Node CLI; starter harness, doctor, evolve |
+| rea-shim | CLI | `bin/rea-shim.js` | Node launcher; MCP stdio shim for REA |
 
-### Languages by file count
+## Build and test flow
 
-- Markdown: 78
-- TypeScript: 78
-- JavaScript: 62
-- gitattributes: 4
-- PowerShell: 3
-- YAML: 3
-- JSON: 1
-- TOML: 1
+- `scripts/workspace-plan.mjs` is the single source of per-workspace check, build and test commands.
+- `scripts/workspace-run.mjs` runs that plan in parallel with an optional green cache.
+- `scripts/test-isolated.mjs` runs every workspace test in one temporary isolated environment with redirected user paths and a leak check.
+- `oc-flight-deck` and `oc-plugin-view` commit their compiled `dist/` entries and verify them with `check:dist`; `oc-bifrost` compiles at build time.
+- Release derivation and publication live in `scripts/derive-release.mjs` and `.github/workflows/release.yml`; see [RELEASE.md](RELEASE.md).
 
-### Entry points (184 total)
+## Contracts
 
-- Q-PROJECTS-PERSONAL-public-oc-collections.packages.janua.lib.ansi.stripAnsi
-- Q-PROJECTS-PERSONAL-public-oc-collections.packages.janua.lib.errors.describeCause
-- Q-PROJECTS-PERSONAL-public-oc-collections.packages.janua.lib.errors.invalidArgs
-- Q-PROJECTS-PERSONAL-public-oc-collections.packages.janua.lib.errors.sessionNotFound
-- Q-PROJECTS-PERSONAL-public-oc-collections.packages.janua.lib.errors.toolFailure
-- Q-PROJECTS-PERSONAL-public-oc-collections.packages.janua.lib.errors.toolSuccess
-- Q-PROJECTS-PERSONAL-public-oc-collections.packages.janua.lib.server.createServer
-- Q-PROJECTS-PERSONAL-public-oc-collections.packages.janua.lib.sessions.resolveSpawn
-- Q-PROJECTS-PERSONAL-public-oc-collections.packages.oc-bifrost.scripts.vendor-lib.gitBlobSha
-- Q-PROJECTS-PERSONAL-public-oc-collections.packages.oc-bifrost.scripts.vendor-lib.isValidRef
-- Q-PROJECTS-PERSONAL-public-oc-collections.packages.oc-bifrost.scripts.vendor-lib.renderProvenanceTable
-- Q-PROJECTS-PERSONAL-public-oc-collections.packages.oc-bifrost.scripts.vendor-lib.rewritePin
-- Q-PROJECTS-PERSONAL-public-oc-collections.packages.oc-bifrost.scripts.vendor-lib.sha256Hex
-- Q-PROJECTS-PERSONAL-public-oc-collections.packages.oc-bifrost.scripts.vendor-lib.validateVendorFile
-- Q-PROJECTS-PERSONAL-public-oc-collections.packages.oc-bifrost.scripts.vendor-update.main
-- Q-PROJECTS-PERSONAL-public-oc-collections.packages.oc-bifrost.src.archive.readTarGz
-- Q-PROJECTS-PERSONAL-public-oc-collections.packages.oc-bifrost.src.compat-matrix.matrixRow
-- Q-PROJECTS-PERSONAL-public-oc-collections.packages.oc-bifrost.src.config-file.parseBifrostJsonc
-- Q-PROJECTS-PERSONAL-public-oc-collections.packages.oc-bifrost.src.config-file.readBifrostFileConfig
-- Q-PROJECTS-PERSONAL-public-oc-collections.packages.oc-bifrost.src.config-file.resolveBifrostConfigDir
-- showing first 20 of 184 sorted by qualified_name
-
-source: graph index (codebase-memory-mcp)
-
-<!-- brain:end -->
+- The root README table is the static catalog: five columns, no version literals in version cells.
+- Every package README carries an npm-version badge, the official install command and the front-door section order enforced by `scripts/check-docs.mjs`.
+- The root manifest stays private and has no install-time lifecycle scripts.

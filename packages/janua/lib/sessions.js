@@ -1028,6 +1028,11 @@ export class SessionManager {
         return { data, cursor: slice.end, dropped, incomplete, truncated };
       }
 
+      if (heldBack === 0) {
+        data += stripAnsi(text);
+        return { data, cursor: slice.end, dropped, incomplete: false, truncated };
+      }
+
       return { data, cursor, dropped, incomplete: true, truncated };
     }
   }

@@ -33,6 +33,8 @@ Run from the repository root:
 ```sh
 bun install --frozen-lockfile
 bun run check
+bun run test:isolated
+bun run test:isolated:selftest
 bun run pack:check
 node scripts/workspace-run.mjs check --package <dir>
 pwsh -NoProfile -File scripts/check-index.ps1 --structural
@@ -43,8 +45,14 @@ git diff --check
 
 Direct workspace-runner checks use `--no-cache`; through a package manager set `OC_CHECK_CACHE=0`. Release rehearsal and registry verification commands live in [RELEASE.md](RELEASE.md).
 
+## Isolated test runs
+
+`node scripts/test-isolated.mjs [--serial] [--package <name>]` runs every workspace's `test` entry from [scripts/workspace-plan.mjs](../scripts/workspace-plan.mjs) inside one temporary root under `os.tmpdir()`, batching all packages instead of isolating each one separately. Each workspace gets its own `home`, `config`, `data`, `cache`, `state`, `tmp` and app data directories; child processes receive redirected `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `XDG_*`, `TMP`/`TEMP`, `JANUA_HOME`, `OC_PHONE_LINK_DATA_DIR`, `OPENCODE_CONFIG_DIR`, `npm_config_cache` and related repo-specific variables. The root is removed on exit. Child environments drop inherited test-runner context (`NODE_TEST_CONTEXT`, `NODE_TEST_WORKER_ID`) and `GIT_INDEX_FILE` so nested `node --test` runs execute instead of skipping. `node scripts/test-isolated.selftest.mjs` proves writes land in the root, outside writes are detected, unknown flags exit 2, and parent test-runner/Git index variables are stripped from child environments.
+
+Before and after the run, the script fingerprints a short list of real user scoped paths (OpenCode config and cache, phone-link and janua app data, and the real temp opencode directory) and fails if any changed or appeared. This is environment redirection plus a targeted leak check, not OS-level sandboxing; it does not block a child that hard-codes an absolute path outside those watched targets, and it does not cover repository working-tree writes. Unrelated processes writing to a watched path on the same host can also register as a leak. On Windows, do not treat it as a substitute for a VM when running untrusted code.
+
 ## Check status
 
-`bun run check` is the maintainer gate. `node scripts/docs-check.mjs --strict` is the separate phase-1 report-only check: its package `AGENTS.md` version-literal findings conflict with required manifest pins, so record them rather than weakening the index contract. [ADR 0001](adr/0001-vendor-docs-gate.yaml) owns that decision.
+`bun run check` is the maintainer gate. `node scripts/docs-check.mjs --report` is the separate phase-1 report-only check; `--strict` exits 1 on any finding and is not the CI gate. Its AGENTS.md version-literal findings conflict with required manifest pins, so record them rather than weakening the index contract. [ADR 0001](adr/0001-vendor-docs-gate.yaml) owns that decision.
 
-[ARCHITECTURE.md](ARCHITECTURE.md) is a dated generated reference, not the live inventory. [MIGRATIONS.md](MIGRATIONS.md) records package history.
+[ARCHITECTURE.md](ARCHITECTURE.md) is a short hand-written map, not a live inventory. [MIGRATIONS.md](MIGRATIONS.md) records package history. [scripts/README.md](../scripts/README.md) maps every script by job, and [llms.txt](../llms.txt) is the root agent catalog.

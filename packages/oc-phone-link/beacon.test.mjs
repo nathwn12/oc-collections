@@ -1142,6 +1142,31 @@ describe("loopback control API", { concurrency: false }, () => {
     assert.equal(JSON.parse(after.body).error, "pair");
   });
 
+  test("agent POST /revoke { id } revokes only the targeted key, not every key", async () => {
+    const otherHash = addOtherKey();
+    const id = otherHash.slice(0, 16);
+    const r = await agentOwnerPost("/revoke", { id: id.toUpperCase() });
+    assert.equal(r.statusCode, 200, String(r.body));
+    assert.deepEqual(JSON.parse(r.body), { ok: true, revoked: 1, keys: 1 });
+    assert.equal((await call(__test.handleAgent, { headers: keyHeaders(OTHER_KEY) })).statusCode, 401);
+    assert.equal((await call(__test.handleAgent, { headers: keyHeaders(KEY) })).statusCode, 200);
+  });
+
+  test("POST /revoke rejects malformed targets on both routes without revoking keys", async () => {
+    addOtherKey();
+    for (const body of [{ id: 123 }, { key: 123 }, { id: "xyz" }, { id: ["ab"] }, null]) {
+      const loop = await lbPost("/revoke", body);
+      assert.equal(loop.statusCode, 400, "loopback " + JSON.stringify(body) + " -> " + loop.body);
+      assert.deepEqual(JSON.parse(loop.body), { ok: false, error: "invalid" });
+      const agent = await agentOwnerPost("/revoke", body);
+      assert.equal(agent.statusCode, 400, "agent " + JSON.stringify(body) + " -> " + agent.body);
+      assert.deepEqual(JSON.parse(agent.body), { ok: false, error: "invalid" });
+    }
+    assert.equal(__test.getState().keys.length, 2, "no key was revoked");
+    assert.equal((await call(__test.handleAgent, { headers: keyHeaders(KEY) })).statusCode, 200);
+    assert.equal((await call(__test.handleAgent, { headers: keyHeaders(OTHER_KEY) })).statusCode, 200);
+  });
+
   test("POST /reset revokes all keys, rotates the code, keeps owner and keeps pausePairing", async () => {
     const st = __test.getState();
     const owner = st.owner;

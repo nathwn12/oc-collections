@@ -5,7 +5,7 @@ description: Wire a V1-era OpenCode plugin to run on the OpenCode V2 runtime usi
 
 # oc-bifrost — bridge a V1 plugin onto OpenCode V2
 
-Read `INSTALL.md` in the oc-bifrost repo and execute it. Summary of the contract:
+Read `INSTALL.md` in this package and execute it. Summary of the contract:
 
 ## The failure this fixes
 
@@ -22,7 +22,7 @@ Plugin must export a default definition with an id and an effect or setup functi
 3. Move the legacy plugin out of any discovered plugin directory — `.opencode/legacy/<name>.ts`. A V1 file left in `.opencode/plugins/` is rejected before the bridge can see it.
 4. Add the bridge to the config's `plugins` array — one entry; OpenCode resolves the package, no `npm i`:
    `{ "package": "@nathwn12/oc-bifrost", "options": { "plugins": ["<one specifier>"] } }`
-   The specifier is exactly one of three paths:
+   The specifier is exactly one of four paths:
    - `github:<owner>/<repo>[@<ref>][#<path>]` — **the advertised, default route**, by source (requires oc-bifrost 0.4.0 or later; releases 0.3.0 and below cannot mount it).
      The first fetch downloads a plugin from GitHub and EXECUTES it with the host process's full user
      rights — by source means trusting the publisher. A cold cache refuses by default and names both
@@ -30,7 +30,8 @@ Plugin must export a default definition with an id and an effect or setup functi
      environment. A warm, hash-verified cache then loads with no re-consent and no network; the mount
      report always prints the resolved commit, the digest, and the host-rights line. An offline cold
      cache fails closed and names the pre-warm path.
-   - `preset:rtk` - optional offline / no-fetch fallback, for air-gapped hosts (needs the `rtk` binary on `PATH`)
+   - a registry package - `pkg`, `@scope/pkg@range`, `pkg@latest`, optionally behind `npm:`, `pnpm:` or `bun:`
+   - `preset:rtk` - optional offline / no-fetch fallback, for air-gapped hosts (needs the `rtk` binary `>= 0.23.0` on `PATH`)
    - a local path - `./.opencode/legacy/<name>.ts` (project) or an absolute path (global)
    Option keys: `provision` - `"host"` (default) junctions a fetched snapshot's declared
    dependencies from the shared OpenCode npm cache (zero network), `"npm"` adds an

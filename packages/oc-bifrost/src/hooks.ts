@@ -144,6 +144,14 @@ export function hasKnownV1Hook(hooks: unknown): boolean {
   return KNOWN_V1_HOOK_KEYS.some((key) => key !== "tool" && typeof table[key] === "function")
 }
 
+function v1Model(model: unknown): unknown {
+  if (!model || typeof model !== "object") return model
+  const ref = model as Record<string, unknown>
+  if (typeof ref.modelID === "string") return model
+  if (typeof ref.id !== "string") return model
+  return { ...ref, modelID: ref.id }
+}
+
 export async function registerV1Hooks(
   ctx: OCContext,
   hooks: V1Hooks,
@@ -152,6 +160,19 @@ export async function registerV1Hooks(
   const cleanups: Array<() => void | Promise<void>> = []
   const table = hooks as unknown as Record<string, unknown>
   const toolDefinitions = validateToolMap(table.tool)
+
+  const refused: Array<[string, string]> = [
+    ["config", "no one-to-one V2 destination for V1 global config mutation; per-domain transforms exist with different semantics"],
+    ["auth", "no one-to-one V2 destination for the generic V1 auth hook; ctx.integration.transform + integration APIs exist with different semantics"],
+    ["provider", "no one-to-one V2 destination for the generic V1 provider hook; ctx.provider.transform / ctx.model.transform exist with different semantics"],
+    ["command.execute.before", "no one-to-one global V2 hook; command transforms register owned commands only (CommandEditor.add) and cannot intercept other commands, so a bridge could bypass command guards"],
+    ["experimental.provider.small_model", "no V2 equivalent"],
+    ["experimental.compaction.autocontinue", "no V2 equivalent"],
+    ["experimental.text.complete", "no V2 equivalent"],
+  ]
+  for (const [hook, note] of refused) {
+    if (table[hook] !== undefined) reporter.record(hook, "unsupported", note)
+  }
 
   const before = asHandler(table["tool.execute.before"])
   if (before) {
@@ -222,7 +243,7 @@ export async function registerV1Hooks(
         maxOutputTokens: options.maxTokens,
         options: {} as Record<string, unknown>,
       }
-      await chatParams({ sessionID: event.sessionID, model: event.model }, output)
+      await chatParams({ sessionID: event.sessionID, model: v1Model(event.model) }, output)
       const writeNumber = (field: string, option: string, value: unknown) => {
         if (value === undefined) return
         if (typeof value === "number" && Number.isFinite(value)) {
@@ -259,7 +280,7 @@ export async function registerV1Hooks(
     await ctx.session.hook("model.request", async (event) => {
       const base = event.headers ?? {}
       const output = { headers: { ...base } as Record<string, string> }
-      await chatHeaders({ sessionID: event.sessionID, model: event.model }, output)
+      await chatHeaders({ sessionID: event.sessionID, model: v1Model(event.model) }, output)
       event.headers = output.headers
     })
     reporter.record("chat.headers", "full", "session model.request headers")
@@ -387,7 +408,7 @@ export async function registerV1Hooks(
         typeof part === "string" ? part : ((part as { text?: unknown } | null | undefined)?.text as string | undefined) ?? "",
       )
       const output = { system: originalTexts }
-      await systemTransform({ sessionID: event.sessionID, model: event.model }, output)
+      await systemTransform({ sessionID: event.sessionID, model: v1Model(event.model) }, output)
       if (Array.isArray(output.system)) {
         if (output.system.length === originals.length) {
           event.system = output.system.map((text, index) =>
@@ -492,19 +513,6 @@ export async function registerV1Hooks(
       await dispose()
     })
     reporter.record("dispose", "full", "setup cleanup")
-  }
-
-  const refused: Array<[string, string]> = [
-    ["config", "no one-to-one V2 destination for V1 global config mutation; per-domain transforms exist with different semantics"],
-    ["auth", "no one-to-one V2 destination for the generic V1 auth hook; ctx.integration.transform + integration APIs exist with different semantics"],
-    ["provider", "no one-to-one V2 destination for the generic V1 provider hook; ctx.provider.transform / ctx.model.transform exist with different semantics"],
-    ["command.execute.before", "no one-to-one global V2 hook; command transforms register owned commands only (CommandEditor.add) and cannot intercept other commands, so a bridge could bypass command guards"],
-    ["experimental.provider.small_model", "no V2 equivalent"],
-    ["experimental.compaction.autocontinue", "no V2 equivalent"],
-    ["experimental.text.complete", "no V2 equivalent"],
-  ]
-  for (const [hook, note] of refused) {
-    if (table[hook] !== undefined) reporter.record(hook, "unsupported", note)
   }
 
   return { cleanups }

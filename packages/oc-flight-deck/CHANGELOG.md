@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Pruned prose comments (336 in `flight-deck.example.jsonc`, 3 in `src/tui/ticker.ts`, 11 in fixtures; example values unchanged). Dev pins move `@opencode/plugin` `2.6.3` -> `2.6.6`, `@opentui/core` / `@opentui/solid` `^0.9.17` -> `^0.9.19`, `@types/bun` `^1.4.5` -> `^1.5.0` and `typescript` `^7.0.2` -> `^7.1.2`; peers unchanged. Held for host compatibility: `solid-js` stays `1.9.21` (not the `2.0.6` major) and `string-width` stays `7.2.0` (not the `9.0.0` major, whose wider `⚠` breaks the width test). Keywords refreshed; the install-contract pin literal and `AGENTS.md` are aligned to `2.6.6`. Compiled `dist/` is unchanged; no sidebar behaviour changed.
 
+### Fixed
+
+- Style aliases canonicalize through `rowStyle`; the busy ticker runs independently of the status row and no longer pauses when `status` is hidden; context usage continues past a zero-input message; config parsing strips a BOM; the Go label strips control characters; lifetime totals flush retries once. Schema `$id` points at the repository raw URL, the example uses that `$schema`, `AGENTS.md` states only the real host dependency contract, `dist/` is rebuilt, the dev pin moves to `2.7.0`, and `solid-js` is a peer `>=1.9.12 <2`.
+
 ## [0.25.20] - 2026-12-18
 
 ### Changed

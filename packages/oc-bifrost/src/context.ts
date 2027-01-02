@@ -10,14 +10,19 @@ export interface ContextFacadeOptions {
 
 function toV1Message(message: unknown): { info: Record<string, unknown>; parts: unknown[] } {
   const source = (message ?? {}) as Record<string, unknown>
-  const { type, model, content, ...rest } = source
+  const { type, model, content, text, ...rest } = source
   const info: Record<string, unknown> = { ...rest, role: type }
   if (model && typeof model === "object") {
     const ref = model as { id?: unknown; providerID?: unknown }
     if (typeof ref.providerID === "string") info.providerID = ref.providerID
     if (typeof ref.id === "string") info.modelID = ref.id
   }
-  return { info, parts: Array.isArray(content) ? content : [] }
+  const parts = Array.isArray(content)
+    ? content
+    : typeof text === "string" && text !== ""
+      ? [{ type: "text", text }]
+      : []
+  return { info, parts }
 }
 
 function createClientFacade(ctx: OCContext, reporter: Reporter): unknown {

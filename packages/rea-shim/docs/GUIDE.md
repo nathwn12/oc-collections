@@ -62,7 +62,7 @@ There is no config file and no settings key. The pin and the child command are c
 
 ## Dependencies
 
-The shim resolves the pinned upstream with npx when the command runs; it ships no runtime dependency and no install hook. Upstream 7.1.0 starts its MCP server and answers `initialize` and tools/list without Ghidra or JDK variables: a controlled run through this shim on 2026-12-11 returned `serverInfo {"name":"rea","version":"7.1.0"}`, protocol `2025-06-18`, 285 tools and exit 0. Native analysis providers are configured through upstream `npx rea-agents setup`, and static JavaScript/.NET inspection needs no engine. The legacy `--mcp` flag was accepted by upstream 7.1.0; `mcp` is the documented entry. Upstream 7.1.0 declares the same Node range (`^22.23.4 || ^24.22.1 || >=26.12.1`) as this package (npm registry, checked 2026-12-11).
+The shim resolves the pinned upstream with npx when the command runs; it ships no runtime dependency and no install hook. A controlled run against upstream 7.1.0 on 2026-12-11 returned `serverInfo {"name":"rea","version":"7.1.0"}`, protocol `2025-06-18`, 285 tools and exit 0; the pin has since moved to 7.2.0 by registry metadata and the upstream watch, so re-run the live handshake before claiming 7.2.0 runtime results. Native analysis providers are configured through upstream `npx rea-agents setup`, and static JavaScript/.NET inspection needs no engine. The legacy `--mcp` flag was accepted by upstream 7.1.0; `mcp` is the documented entry. Upstream 7.1.0 declares the same Node range (`^22.23.4 || ^24.22.1 || >=26.12.1`) as this package (npm registry, checked 2026-12-11).
 
 ## Pinned mode
 
@@ -202,7 +202,7 @@ No administrator prompt, no scheduled task, no Start Menu or registry entry and 
 
 ## Verification
 
-`npm test` is an offline contract suite: a stub npx first on `PATH` drives the real CLI through `initialize` and tools/list and asserts stdout purity, byte-identical passthrough, exit-code forwarding, a read-only doctor and the absence of Craft Anything behavior. `npm run check` syntax-checks the shipped source. A controlled real-upstream handshake through the shim on 2026-12-11 (pinned `rea-agents@7.1.0`) returned `serverInfo {"name":"rea","version":"7.1.0"}`, protocol `2025-06-18`, 285 tools and exit 0; the token-free transcript is kept with the release evidence. The independent gate is recorded outside the package; a contract-suite pass is not a claim about any analysis target.
+`npm test` is an offline contract suite: a stub npx first on `PATH` drives the real CLI through `initialize` and tools/list and asserts stdout purity, byte-identical passthrough, exit-code forwarding, a read-only doctor and the absence of Craft Anything behavior. `npm run check` syntax-checks the shipped source. A historical controlled real-upstream handshake through the shim on 2026-12-11 (then pinned `rea-agents@7.1.0`) returned `serverInfo {"name":"rea","version":"7.1.0"}`, protocol `2025-06-18`, 285 tools and exit 0; the token-free transcript is kept with the release evidence. The independent gate is recorded outside the package; a contract-suite pass is not a claim about any analysis target.
 
 ## History
 

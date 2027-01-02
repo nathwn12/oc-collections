@@ -29,9 +29,10 @@ function findConfigFile(directory: string = globalConfigDirectory()): string | u
 }
 
 export function parseJsonc(text: string): unknown {
+  const clean = text.replace(/^\uFEFF/, "");
   const jsonc = (globalThis as { Bun?: { JSONC?: { parse?: (value: string) => unknown } } }).Bun?.JSONC;
-  if (typeof jsonc?.parse === "function") return jsonc.parse(text);
-  return JSON.parse(text);
+  if (typeof jsonc?.parse === "function") return jsonc.parse(clean);
+  return JSON.parse(clean);
 }
 
 export function loadConfigFile(directory: string = globalConfigDirectory()): FileConfig {

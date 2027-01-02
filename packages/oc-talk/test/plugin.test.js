@@ -498,6 +498,16 @@ test('a primary with no parentID key reaches another primary, and a child reache
   assertNoMessageIO(sibling.calls, 2);
 });
 
+test('a child querying a clashing title gets no unrelated candidate sessions', async () => {
+  const { tool } = await roleTool('talk_inbox');
+  const out = JSON.parse((await tool.execute({ session: 'child' }, roleContext('ses_child'))).content);
+  assert.equal(out.error, 'session_not_found');
+  const text = JSON.stringify(out.candidates || []);
+  assert.equal(text.includes('ses_sibling'), false);
+  assert.equal(text.includes('ses_child_other'), false);
+  assert.equal(text.includes('ses_other_parent'), false);
+});
+
 test('talk_inbox refuses a child that omits session, because the default target is the child itself', async () => {
   const { tool, calls } = await roleTool('talk_inbox');
   const out = JSON.parse((await tool.execute({}, roleContext('ses_child'))).content);
@@ -1193,22 +1203,18 @@ test('talk_inbox passes cancellation through wait and bounds its final read by t
   assert.ok(calls.filter((c) => c.args[0] === 'session.message.list').length < 3, 'no final read should run after cancellation');
 });
 
-test('talk_inbox final read cannot outlive the wait deadline', async () => {
+test('talk_inbox wait timeout reports timedOut:true without a read past the deadline', async () => {
   const mod = await load();
-  let newestReads = 0;
-  let finalSignal;
+  let polls = 0;
+  let postReads = 0;
   mod.setApiRunner(async (args, opts) => {
     if (args[0] === 'session.get') return sessionResponse(args);
     if (args.includes('limit=1')) {
-      newestReads++;
-      return { ok: true, json: { data: [{ id: newestReads === 1 ? 'old' : 'fresh-idle', type: 'idle' }] } };
+      polls++;
+      return { ok: true, json: { data: [{ id: 'old', type: 'user' }] } };
     }
-    finalSignal = opts.signal;
-    return new Promise((resolve) => {
-      const finish = () => resolve({ ok: false, code: 'timeout', detail: 'aborted' });
-      if (opts.signal.aborted) finish();
-      else opts.signal.addEventListener('abort', finish, { once: true });
-    });
+    postReads++;
+    return { ok: true, json: { data: [] } };
   });
   const { ctx, added } = host();
   await mod.default.setup(ctx);
@@ -1217,9 +1223,13 @@ test('talk_inbox final read cannot outlive the wait deadline', async () => {
     { session: 'ses_a', wait: 0.05 },
     CALLER,
   )).content);
-  assert.equal(out.error, 'timeout');
-  assert.equal(finalSignal.aborted, true);
-  assert.ok(Date.now() - started < 200, 'final read must be interrupted at the wait deadline');
+  assert.equal(out.error, undefined);
+  assert.equal(out.sessionID, 'ses_a');
+  assert.equal(out.timedOut, true);
+  assert.deepEqual(out.messages, []);
+  assert.equal(postReads, 0, 'no final read runs after the wait deadline');
+  assert.equal(polls <= 3, true, 'only bounded poll reads ran: ' + polls);
+  assert.ok(Date.now() - started < 250, 'the wait is bounded by its deadline');
 });
 
 test('waitForIdle bounds an in-flight read by its deadline', async () => {
@@ -1369,13 +1379,16 @@ test('a reload re-registers tools: setup twice leaves exactly one live registrat
   assert.equal(viaSetup.registrations[1].disposed, 0);
 });
 
-test('setup resolves to void and leaves exactly one live registration', async () => {
+test('setup returns an unload cleanup that disposes its live registration', async () => {
   const mod = await load();
   const { ctx, registrations } = reloadHost();
-  assert.equal(await mod.default.setup(ctx), undefined);
+  const cleanup = await mod.default.setup(ctx);
+  assert.equal(typeof cleanup, 'function');
   assert.equal(registrations.length, 1, 'setup must register');
   assert.deepEqual(registrations[0].added.map((t) => t.name), TOOLS);
   assert.equal(registrations[0].disposed, 0, 'the registration is live after setup');
+  await cleanup();
+  assert.equal(registrations[0].disposed, 1, 'cleanup disposes the registration');
 });
 
 test('two host locations each keep their own live registration', async () => {

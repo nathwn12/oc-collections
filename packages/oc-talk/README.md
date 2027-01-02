@@ -29,17 +29,12 @@ Config file: `~/.config/opencode/opencode.jsonc`.
 
 Send a message, then read the session:
 
-```text
-talk_send { "session": "build lane", "text": "Run the tests and report failures." }
-→ { "id": "msg_0f3c…", "sessionID": "ses_9a1…", "from": { "sessionID": "ses_caller", "title": "dispatcher" }, "replyTo": "ses_caller", "delivered": true }
-
-talk_inbox { "session": "ses_caller" }
-→ { "sessionID": "ses_caller", "messages": [ … ] }
-```
+- Call `talk_send` with `{"session":"build lane","text":"Run the tests and report failures."}`. It returns `{"id":"msg_0f3c…","sessionID":"ses_9a1…","title":"build lane","from":{"sessionID":"ses_caller","title":"dispatcher"},"replyTo":"ses_caller","delivered":true,"delivery":"steer"}`.
+- Call `talk_inbox` with `{"session":"ses_caller"}`. It returns `{"sessionID":"ses_caller","messages":[…]}`.
 
 The message enters the peer as synthetic session input: it schedules the peer, is filed in its inbox as `type: synthetic`, and never renders as a user turn. The text carries an envelope with the sender id, sender title and reply target; the same fields ride in `metadata.ocTalk`. Metadata is not guaranteed to reach the model, so the envelope lives in the text.
 
-The plugin reads the harness service state and needs no other config. The [guide](https://github.com/nathwn12/oc-collections/blob/main/packages/oc-talk/docs/GUIDE.md) covers board coordination.
+The plugin uses the host's `ctx.session` APIs and needs no other config; hosts without them fall back to the local OpenCode service state file. The [guide](https://github.com/nathwn12/oc-collections/blob/main/packages/oc-talk/docs/GUIDE.md) covers board coordination.
 
 ## Tools
 
@@ -57,9 +52,8 @@ All other targets are refused, including siblings and another parent's child. A 
 ## Requirements
 
 - Node `^22.23.4 || ^24.22.1 || >=26.12.1`.
-- OpenCode V2 with @opencode/plugin >=2.3.2 <3.
+- OpenCode V2 host with `@opencode/plugin` >=2.3.2 <3 exposing `ctx.session` (list, get, context, synthetic). Hosts without it fall back to the local OpenCode service state file. No telemetry.
 - Any platform the host runs on.
-- The harness's own local service with a readable state file. No network, no telemetry.
 
 ## Status
 

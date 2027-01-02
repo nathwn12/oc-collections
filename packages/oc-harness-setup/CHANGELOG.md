@@ -6,6 +6,10 @@
 
 - Pruned prose comments (26 in `opencode.jsonc`, 3 in `scripts/harness-doctor.mjs` and 3 in `test/doctor-v2.test.js`); shipped config values unchanged. No dependencies to move (zero-dependency by design). Keywords corrected: false `typescript` and vague `tooling` dropped, `cli` and `ai-coding-agent` added. No setup, journal or doctor behaviour changed.
 
+### Fixed
+
+- `evolve` defaults a missing title to the id and a missing description to `Evolved <kind> <id>`; permission amendment handles single-line and empty `permissions` arrays; the doctor parses trailing commas string-aware and handles a BOM, preserves exit codes `0`/`1`/`2` and reports secret-guard failures as exit 1; `--from` validates JSONC before writing; the pre-evolve backup keeps the first original; README documents `setup --ci` and the uninstall preview.
+
 ## [1.1.7] - 2026-12-17
 
 ### Fixed

@@ -21,9 +21,9 @@ export function resolveBifrostConfigDir(
   homeDirectory = os.homedir(),
 ): string {
   const override = env.OPENCODE_CONFIG_DIR
-  if (override) return override
+  if (override && path.isAbsolute(override)) return override
   const xdg = env.XDG_CONFIG_HOME
-  const base = xdg ?? path.join(homeDirectory, ".config")
+  const base = xdg && path.isAbsolute(xdg) ? xdg : path.join(homeDirectory, ".config")
   return path.join(base, "opencode")
 }
 
@@ -39,6 +39,7 @@ export function resolveBifrostConfigPath(
 }
 
 export function parseBifrostJsonc(text: string): unknown {
+  text = text.replace(/^\uFEFF/, "");
   let stripped = ""
   let inString = false
   let escaped = false
@@ -115,29 +116,42 @@ export function parseBifrostJsonc(text: string): unknown {
   return JSON.parse(out)
 }
 
-export function readBifrostFileConfig(configPath?: string): BifrostOptions {
+export function readBifrostFileConfig(
+  configPath?: string,
+  onIssue?: (issue: string) => void,
+): BifrostOptions {
   const target = configPath ?? resolveBifrostConfigPath()
+  const issue = (message: string) => {
+    try { onIssue?.(`[oc-bifrost] ${target}: ${message}`) } catch {}
+  }
   let raw: string
   try {
     raw = fs.readFileSync(target, "utf8")
-  } catch {
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code
+    if (code !== "ENOENT") issue(`could not be read (${code ?? "error"}); using defaults`)
     return {}
   }
   try {
     const parsed = parseBifrostJsonc(raw) as Record<string, unknown> | null
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {}
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      issue("must contain a JSON object; using defaults")
+      return {}
+    }
     const out: BifrostOptions = {}
     for (const key of FILE_KEYS) {
       const value = parsed[key]
       if (value === undefined) continue
       if (key === "plugins") {
         if (Array.isArray(value)) out.plugins = value as BifrostOptions["plugins"]
+        else issue("plugins must be an array; ignoring it")
         continue
       }
       ;(out as Record<string, unknown>)[key] = value
     }
     return out
-  } catch {
+  } catch (error) {
+    issue(`could not be parsed (${(error as Error).message}); using defaults`)
     return {}
   }
 }
@@ -156,8 +170,7 @@ export function resolveBifrostOptions(
     const value = own !== undefined ? own : fallback
     if (value !== undefined) merged[key] = value
   }
-  const ownPlugins = fromOptions.plugins ?? []
-  merged.plugins = ownPlugins.length > 0 ? fromOptions.plugins : fromFile.plugins
+  merged.plugins = fromOptions.plugins !== undefined ? fromOptions.plugins : fromFile.plugins
   if (merged.plugins === undefined) delete merged.plugins
   return merged as BifrostOptions
 }

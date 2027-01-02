@@ -227,3 +227,11 @@ test('closed rows from other sessions are capped and the newest survive', async 
   assert.ok(!closed.some((row) => row.seam === 's0'));
   assert.ok(parsed.rows.some((row) => row.seam === 'fresh'));
 });
+
+test('claim creates a missing board directory before locking', async () => {
+  const dir = tmp();
+  const file = path.join(dir, '.nstack', 'board.yaml');
+  const result = await claim(file, (rows) => plan(rows, { caller: 'ses_a', seam: 'parser', state: 'active' }));
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(fs.existsSync(file), true);
+});

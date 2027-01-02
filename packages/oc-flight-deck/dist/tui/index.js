@@ -2510,6 +2510,10 @@ function createLifetimeTotals(options = {}) {
       mergeFromDisk();
       writeAll(JSON.stringify(Object.fromEntries(stored)));
     } catch {
+      if (!disposed) {
+        timer = setTimeout(flush, Math.max(flushIntervalMs, 1000));
+        timer.unref?.();
+      }
       return;
     }
     dirty = false;
@@ -2596,7 +2600,7 @@ var DEFAULT_STYLE = {
   }
 };
 function rowStyle(style, field) {
-  return style.rows.overrides[field] ?? style.rows.wildcard;
+  return style.rows.overrides[canonicalField(field)] ?? style.rows.wildcard;
 }
 function themeColor(color, theme) {
   const text = theme.text;
@@ -2826,7 +2830,7 @@ function readGoLabel(value, fallback, path, issues) {
     issues.push(`${path} must be a string; using the default`);
     return fallback;
   }
-  const text = value.trim();
+  const text = normalizeText(value, path, issues);
   if (text.length === 0) {
     issues.push(`${path} must not be empty; using the default`);
     return fallback;
@@ -3495,10 +3499,11 @@ function findConfigFile(directory = globalConfigDirectory()) {
   return;
 }
 function parseJsonc(text) {
+  const clean = text.replace(/^\uFEFF/, "");
   const jsonc = globalThis.Bun?.JSONC;
   if (typeof jsonc?.parse === "function")
-    return jsonc.parse(text);
-  return JSON.parse(text);
+    return jsonc.parse(clean);
+  return JSON.parse(clean);
 }
 function loadConfigFile(directory = globalConfigDirectory()) {
   const source = findConfigFile(directory);
@@ -5141,7 +5146,7 @@ function createSessionReads(context) {
       const cache = asRecord2(tokens.cache);
       const used = input + (asCount2(cache?.read) ?? 0) + (asCount2(cache?.write) ?? 0);
       if (used === 0)
-        return;
+        continue;
       return {
         used,
         limit: contextLimit(model)
@@ -5715,8 +5720,8 @@ var tui_default = Plugin.define({
       const location = locationOf(context);
       const session = context.data.session.get(sessionID);
       const isBusy = busy(sessionID);
-      const paused = wants("status") ? pausedOf(sessionID) : false;
-      spinnerNeeded = wants("status") && isBusy === true && !paused;
+      const paused = pausedOf(sessionID);
+      spinnerNeeded = isBusy === true && !paused;
       const turns = wants("turns") ? messagesOf(sessionID).filter((entry) => asRecord2(entry)?.["type"] === "user").length : undefined;
       const wantsUsage = wants("spend") || wants("lifetime") || wants("tokens") || wants("cache") || wants("reasoning");
       const ownCost = wantsUsage ? sessionCost(sessionID, session) : undefined;

@@ -8,6 +8,8 @@
 
 - Daemon slice: `janua serve` owns sessions on a local socket (a Windows named pipe, a Unix domain socket elsewhere) and `janua list`, `janua attach <name>` and `janua stop` are clients of it, so a session survives a client restart and several clients can read one session. A stale socket is cleaned on start, a second daemon on a live endpoint is refused (`daemon_already_running`), a missing daemon is `daemon_not_running`, and a protocol-version mismatch is `version_skew`.
 
+- Gateway spawns `.cmd` shims through `cmd.exe` with an argument array on Windows and advertises protocol `2025-11-25`; gateway inputs are capped. Session reads advance and return text when a live unterminated escape sequence fills the read window, so `run` and `read` no longer stall on it. Added regression tests for `.cmd` spawn and the unterminated-escape window; README shows tool-call examples and the shipped terminals skill.
+
 ## [0.6.8] - 2026-12-16
 
 - MCP skills (SEP-2640): serve the package's skills folder via `@modelcontextprotocol/server` `loadSkills`/`attach`, add `skills/terminals/SKILL.md`, and ship `skills/` in the npm package.

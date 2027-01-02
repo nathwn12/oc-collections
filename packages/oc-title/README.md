@@ -36,7 +36,7 @@ Open a session. Its title follows the session lifecycle:
 
 Verify it: open a new session and its title reads `active: <text>`; park the session and the prefix changes to `parked: <text>`. The session metadata carries the same state as `oc-title: { state, at }`.
 
-The `oc_title_refresh` tool rewrites only that scope, from the session's latest user request or an explicit `scope` argument. The full scope rules are in the [guide](https://github.com/nathwn12/oc-collections/blob/main/packages/oc-title/docs/GUIDE.md).
+The `oc_title_refresh` tool rewrites only that scope, from the session's latest user request or an explicit `scope` argument; an explicit `session` may only name the calling session (its failure shape is `{"ok":false,"reason":"…"}`). The full scope rules are in the [guide](https://github.com/nathwn12/oc-collections/blob/main/packages/oc-title/docs/GUIDE.md).
 
 ## Requirements
 

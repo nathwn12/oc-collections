@@ -4,6 +4,7 @@ import { counts, installedPlugins, labelOf, statusLabel, type InstalledPlugin } 
 export function SidebarPlugins(props: {
   context: Plugin.Context
   items: InstalledPlugin[]
+  error?: string
   open: boolean
   onToggle: () => void
 }) {
@@ -14,7 +15,7 @@ export function SidebarPlugins(props: {
 
   return (
     <box>
-      {items.length > 0 ? (
+      {items.length > 0 || props.error ? (
         <box>
           <box flexDirection="row" gap={1}>
             {items.length > 2 ? (
@@ -36,7 +37,14 @@ export function SidebarPlugins(props: {
           {items.length <= 2 || open
             ? items.map((item) => {
                 const failed = () => item.state.status === "failed"
-                const openList = () => props.context.keymap.dispatch("plugins.list")
+                const openList = () => {
+                  const keymap = props.context.keymap
+                  if (typeof keymap.commands === "function") {
+                    const available = keymap.commands()
+                    if (!Array.isArray(available) || !available.some((command) => command && command.id === "plugins.list")) return
+                  }
+                  keymap.dispatch("plugins.list")
+                }
                 return (
                   <box flexDirection="row" gap={1} minWidth={0}>
                     <text
@@ -73,6 +81,11 @@ export function SidebarPlugins(props: {
                 )
               })
             : null}
+          {props.error ? (
+            <text fg={theme.text.feedback.error.base} wrapMode="none" truncate>
+              {props.error}
+            </text>
+          ) : null}
         </box>
       ) : null}
     </box>
@@ -83,7 +96,7 @@ export default Plugin.define({
   id: "oc-plugin-view",
   setup(context) {
     const [state, update] = context.storage.memory("plugins", {
-      initial: { items: [] as InstalledPlugin[] },
+      initial: { items: [] as InstalledPlugin[], error: "" },
     })
     const [view, updateView] = context.storage.store("view", { initial: { open: true } })
 
@@ -104,9 +117,17 @@ export default Plugin.define({
           if (disposed || id !== generation) return
           update((draft) => {
             draft.items = installedPlugins(result.data)
+            draft.error = ""
           })
         })
-        .catch((error) => console.warn("Failed to load plugins for the sidebar", error))
+        .catch((error) => {
+          if (disposed || id !== generation) return
+          update((draft) => {
+            draft.items = []
+            draft.error = "Plugins unavailable"
+          })
+          console.warn("Failed to load plugins for the sidebar", error)
+        })
     }
 
     load()
@@ -115,8 +136,9 @@ export default Plugin.define({
       append: "sidebar.content",
       render: () => {
         const items = state.items
+        const error = state.error
         const open = view.open
-        return <SidebarPlugins context={context} items={items} open={open} onToggle={toggle} />
+        return <SidebarPlugins context={context} items={items} error={error} open={open} onToggle={toggle} />
       },
     })
 

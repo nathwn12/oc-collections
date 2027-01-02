@@ -11,7 +11,7 @@ Current requirement: OpenCode V2 with @opencode/plugin >=2.3.2 <3 (see README Re
 
 ## Tools
 
-- `talk_send` — deliver one message by `session` (id `ses_...` or unique title; never `session_id`). It admits `POST /api/session/{id}/synthetic`, reports `{id, sessionID, title, from, replyTo, delivered, delivery, deliveryReason}` — including the resolved `sessionID` — and accepts an optional `wait` that polls until that session idles, not a fixed delay, returning only messages newer than the send. Queue delivery was removed: `delivery: "steer"` is the only accepted value and `delivery: "queue"` is a typed `bad_request`. A leading `[steer]` or `STEER:` is stripped.
+- `talk_send` — deliver one message by `session` (id `ses_...` or unique title; never `session_id`). It admits a synthetic message through `ctx.session.synthetic`, reports `{id, sessionID, title, from, replyTo, delivered, delivery, deliveryReason}` — including the resolved `sessionID` — and accepts an optional `wait` that polls until that session idles, not a fixed delay, returning only messages newer than the send. Queue delivery was removed: `delivery: "steer"` is the only accepted value and `delivery: "queue"` is a typed `bad_request`. A leading `[steer]` or `STEER:` is stripped.
 - `talk_inbox` — read any session's messages as `{id, role, text, tools, time}`, newest first, default 20, including synthetic peer mail. `session` (never `session_id`) defaults to the calling session; `since` keeps only newer messages, `type` filters, `wait` blocks until the session idles again, and opaque `cursor` tokens from a previous read are reused rather than reconstructed. Unknown or ambiguous titles return the candidate list as data, never a guess.
 The messaging tools work across sessions, subagents and agents: a reply is a real synthetic message back to the sender. The optional board pair is documented below; it is not part of the default surface.
 
@@ -67,7 +67,7 @@ contract stay compatible with older boards. The file's `heartbeat` and `leaseUnt
 
 Another session may take a held seam only with an explicit
 `talk_claim { "seam": "...", "takeover": true, "reason": "..." }` **and** all four
-of these hold: the liveness check names that holder, the service answered
+of these hold: the liveness check names that holder, the session lookup answered
 `session_not_found` for it (a `backend_unavailable`, `timeout` or `backend_error`
 answer is not proof the holder is gone), the lease has expired, and a reason is
 recorded on the row. A live lessor is never stolen, a row with no lease is never

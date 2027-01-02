@@ -1,10 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { januaEnv } from './janua-home.js';
+import { McpGateway } from '../lib/gateway.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const BIN = join(here, '..', 'bin', 'janua.js');
@@ -236,4 +239,22 @@ test('protocol errors map to mcp_call_failed and bad starts mount nothing', asyn
   );
 
   await client.callTool({ name: 'mcp_stop', arguments: { name: 'alpha' } });
+});
+
+test('mcp_start launches a Windows .cmd shim through cmd.exe', { skip: process.platform !== 'win32' }, async (t) => {
+  const dir = fs.mkdtempSync(join(os.tmpdir(), 'janua-cmd-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(join(dir, 'fake-mcp.cmd'), `@echo off\r\n"${process.execPath}" "${FIXTURE}" %*\r\n`);
+  const gateway = new McpGateway();
+  t.after(async () => {
+    await gateway.killAll().catch(() => {});
+  });
+  await gateway.start({
+    name: 'cmdshim',
+    command: 'fake-mcp',
+    env: { PATH: dir + ';' + (process.env.PATH || '') },
+  });
+  const result = await gateway.call({ server: 'cmdshim', tool: 'echo', arguments: { text: 'hi' } });
+  const text = (result.content ?? []).filter((part) => part.type === 'text').map((part) => part.text).join('');
+  assert.match(text, /fake:echo:hi/);
 });

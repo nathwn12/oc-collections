@@ -35,13 +35,12 @@ For the `janua run` CLI without an MCP client, install the package with `npm i @
 
 Start a session, write to it, and read the answer in later calls:
 
-```jsonc
-{"command":"node","args":["--interactive"],"name":"scratch-repl","title":"scratch-repl"}
-// -> {"sessionId":"c91d...","pid":3312,"reused":false}
-{"sessionId":"scratch-repl","data":"const answer = 42"}       // pty_write
-{"sessionId":"scratch-repl","cursor":0,"waitMs":1000}         // pty_read
-{"sessionId":"scratch-repl"}                                   // pty_kill
-```
+1. `pty_spawn` with `{"command":"node","args":["--interactive"],"name":"scratch-repl","title":"scratch-repl"}` returns `{"sessionId":"c91d...","pid":3312,"reused":false}`.
+2. `pty_write` with `{"sessionId":"scratch-repl","data":"const answer = 42"}` sends the line.
+3. `pty_read` with `{"sessionId":"scratch-repl","cursor":0,"waitMs":1000}` returns the new output.
+4. `pty_kill` with `{"sessionId":"scratch-repl"}` ends it.
+
+A shipped MCP skill (`skills/terminals/SKILL.md`) teaches the same flow when your client loads skills.
 
 For one-shot work, use `janua run -- node -v`, `janua run --json --match "FAIL|failing" -- npm test`, `janua run --timeout 30000 -- node slow.js` or `janua run --tty -- node --interactive`. `run` writes stdout with no added newline and exits with the child's code. A match or timeout kills the process tree; `--tty` uses a real PTY and pipes are the default.
 

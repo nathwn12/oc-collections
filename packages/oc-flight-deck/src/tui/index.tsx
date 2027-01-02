@@ -194,8 +194,8 @@ export default Plugin.define({
       const location = locationOf(context);
       const session = context.data.session.get(sessionID) as SessionLike | undefined;
       const isBusy = busy(sessionID);
-      const paused = wants("status") ? pausedOf(sessionID) : false;
-      spinnerNeeded = wants("status") && isBusy === true && !paused;
+      const paused = pausedOf(sessionID);
+      spinnerNeeded = isBusy === true && !paused;
 
       const turns = wants("turns")
         ? messagesOf(sessionID).filter((entry) => asRecord(entry)?.["type"] === "user").length

@@ -24,6 +24,7 @@ export interface RegistryMeta {
   entry: string
   installedBy: string
   fetchedAt: string
+  sha256?: string
 }
 
 export interface RegistryResolveOptions {
@@ -348,9 +349,19 @@ export async function resolveRegistryPlugin(
         `A cached artifact is never silently replaced; delete the cache directory to re-install`,
       )
     }
+    if (warm.name !== spec.name || !PACKAGE_NAME_PATTERN.test(warm.name)) {
+      fail(
+        `refusing to load the cached copy at ${safe(cacheDir)}: it records package "${safe(warm.name)}", not "${safe(spec.name)}". ` +
+        `A cached artifact is never silently replaced; delete the cache directory to re-install`,
+      )
+    }
     const entry = normalizeStoredEntry(warm.entry)
     assertSafeRelativePath(entry)
-    const packageDir = path.join(cacheDir, "node_modules", ...warm.name.split("/"))
+    const packageDir = path.resolve(cacheDir, "node_modules", ...warm.name.split("/"))
+    const relativePackage = path.relative(cacheDir, packageDir)
+    if (relativePackage === "" || relativePackage.startsWith("..") || path.isAbsolute(relativePackage)) {
+      fail(`refusing to load: the recorded package path escapes the cache directory; delete the cache directory to re-install`)
+    }
     const entryFile = path.resolve(packageDir, entry)
     if (path.relative(packageDir, entryFile) === "" || path.relative(packageDir, entryFile).startsWith("..")) {
       fail(`refusing to load: the recorded entry path (${safe(warm.entry)}) escapes the installed package; delete the cache directory to re-install`)
@@ -363,6 +374,17 @@ export async function resolveRegistryPlugin(
     }
     if (stats.isSymbolicLink() || !stats.isFile()) {
       fail(`refusing to load: the cached entry file at ${safe(entryFile)} is not a regular file; delete the cache directory to re-install`)
+    }
+    if (typeof warm.sha256 === "string" && warm.sha256 !== "") {
+      let actual = ""
+      try {
+        actual = createHash("sha256").update(fs.readFileSync(entryFile)).digest("hex")
+      } catch (error) {
+        fail(`refusing to load: the cached entry file at ${safe(entryFile)} is unreadable (${safe((error as Error).message)}); delete the cache directory to re-install`)
+      }
+      if (actual !== warm.sha256) {
+        fail(`refusing to load: the cached entry file at ${safe(entryFile)} fails its recorded sha256 check; delete the cache directory to re-install`)
+      }
     }
     return { url: pathToFileURL(entryFile).href, cacheDir, meta: warm, fetched: false, manager: spec.manager }
   }
@@ -387,7 +409,14 @@ export async function resolveRegistryPlugin(
     if (typeof manifest.version === "string" && manifest.version !== "") version = manifest.version
   } catch {
   }
+  let entrySha256: string | undefined
+  try {
+    entrySha256 = createHash("sha256").update(fs.readFileSync(entryFile)).digest("hex")
+  } catch {
+    entrySha256 = undefined
+  }
   const meta: RegistryMeta = {
+    ...(entrySha256 !== undefined ? { sha256: entrySha256 } : {}),
     source: "registry",
     bare: spec.bare,
     name: spec.name,

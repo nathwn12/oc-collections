@@ -583,6 +583,35 @@ test('the catalogue display name wins on details and reasoning keeps its own lin
   await cleanup();
 });
 
+test('the catalogue is requested with the V2 ModelListInput shape', async () => {
+  let seen = 'unset';
+  const { cleanup } = await boot([created('s1', { model: { id: 'm1', providerID: 'opencode-go' } })], {}, undefined, 'OpenCode', {
+    location: { directory: 'Q:\\proj' },
+    model: { list: async (input) => { seen = input; return [{ id: 'm1', providerID: 'opencode-go', name: 'M' }]; } },
+  });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(seen, { location: { directory: 'Q:\\proj' } });
+  await cleanup();
+});
+
+test('a failed catalogue fetch respects the cooldown before retrying', async () => {
+  let calls = 0;
+  const p = pushable();
+  const { mod, cleanup } = await boot([], {}, undefined, 'OpenCode', {
+    model: { list: async () => { calls++; throw new Error('down'); } },
+    event: { subscribe: p.subscribe },
+  });
+  mod.__setCatalogCooldown(1000);
+  try {
+    for (let i = 0; i < 5; i++) p.push(created('s1', { model: { id: 'm' + i, providerID: 'opencode-go' } }));
+    await tick(); await tick(); await tick();
+    assert.equal(calls, 1, 'one attempt inside the cooldown');
+  } finally {
+    mod.__setCatalogCooldown(undefined);
+    await cleanup();
+  }
+});
+
 test('one provider snapshot serves every model with a single RPC', async () => {
   const rows = [
     { id: 'm1', modelID: 'm1', providerID: 'opencode-go', name: 'Model One' },
@@ -752,13 +781,12 @@ test('twenty providers cap both catalogue maps and a re-request still resolves',
   let calls = 0;
   const { mod, rec, cleanup } = await bootSeams({}, p.subscribe, {}, {
     model: {
-      list: async (provider) => {
+      list: async () => {
         calls++;
-        const index = Number(provider.slice(1));
-        return [{
-          id: 'm' + index, modelID: 'm' + index, providerID: provider,
+        return Array.from({ length: 20 }, (_, index) => ({
+          id: 'm' + index, modelID: 'm' + index, providerID: 'p' + index,
           name: 'Provider ' + index + ' Model',
-        }];
+        }));
       },
     },
   });
@@ -1299,6 +1327,20 @@ async function bootEpoch(env, start, t, extraCtx = {}) {
   t.after(() => cleanup());
   return { mod, rec };
 }
+
+test('setup prefers ctx.storage for the opened-at epoch', async (t) => {
+  const stateFile = path.join(epochDir(t), 'discord-rpc.json');
+  const start = 1795869962203;
+  let stored;
+  const storage = {
+    async get() { return stored; },
+    async set(_key, value) { stored = value; },
+    async remove() { stored = undefined; },
+  };
+  await bootEpoch({ stateFile, pid: 1, uptime: () => 3 }, start, t, { storage });
+  assert.equal(stored.openedAt, start - 3000);
+  assert.equal(fs.existsSync(stateFile), false, 'no stray state file when ctx.storage is available');
+});
 
 test('the persisted record lives in the host state home under ~/.local/state/opencode', () => {
   const file = defaultStateFile();

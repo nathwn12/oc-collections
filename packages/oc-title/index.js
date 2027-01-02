@@ -2,7 +2,8 @@ import { Plugin } from "@opencode/plugin";
 import { normalizeTitle, stateOf, stateMarkerOf, STATES } from "./title.js";
 import { STATE_FOR, SESSION_EVENT_TYPES, sessionIDOf, seqOf, deriveState, isChild, isClosedRecord, isArchived } from "./state.js";
 import { createWriter, sleep } from "./write.js";
-import { LifecycleRpc, makeLifecycleHandler, callerSessionID } from "./rpc.js";
+import { LifecycleRpc } from "./rpc.js";
+import { makeLifecycleHandler, callerSessionID } from "./lifecycle.js";
 import { scopeFromMessage, newestUserMessage, createdOf } from "./refresh.js";
 export { sleep };
 const CLEANUP_TIMEOUT_MS = 2000;
@@ -62,7 +63,7 @@ export default Plugin.define({
           input: {
             type: "object",
             properties: {
-              session: { type: "string", description: "Session id to refresh; defaults to the calling session" },
+              session: { type: "string", description: "Must be omitted or equal the calling session; another session cannot be refreshed" },
               scope: { type: "string", description: "Explicit scope text; defaults to the latest user request in the session" },
             },
             additionalProperties: false,

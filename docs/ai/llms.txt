@@ -1,13 +1,30 @@
----
-project: oc-collections
-one_line: Install OpenCode plugins, MCP servers and CLIs one package at a time
-stack: [TypeScript, JavaScript]
-status: draft
-since: 2026-10
-capabilities: []
-limits: []
-updated: 2026-12-16
-draft: true
----
+# oc-collections for AI agents
 
-OpenCode plugins, MCP servers and CLIs that install one at a time, one folder each.
+> OpenCode plugins, MCP servers and CLIs that install one at a time. Same catalog as the root llms.txt.
+
+## Install rules
+
+- Plugins: `opencode plugin add <package>` writes global config and reloads live. Wire manually with `{"plugins":["<package>"]}` in `~/.config/opencode/opencode.jsonc`, or `{"plugins":[{"package":"<package>","options":{}}]}` for options.
+- MCP servers: `opencode mcp add <name> -- npx -y <package>` (add `--global` for all projects).
+- CLIs: run the documented `npx --yes <package> ...` command.
+- Read each package README and guide before changing config or calling tools.
+
+## Packages
+
+- [oc-bifrost](../packages/oc-bifrost/README.md): plugin. Run V1-era OpenCode plugins on V2 with explicit bridge/partial/refusal verdicts. Install: `opencode plugin add @nathwn12/oc-bifrost`. Options: `plugins`, `trustRemote` (opt-in for GitHub snapshots), `provision`. Skill: `packages/oc-bifrost/skills/oc-bifrost/SKILL.md`.
+- [oc-discord-rpc](../packages/oc-discord-rpc/README.md): plugin. Discord Rich Presence card with model name and session clock. Install: `opencode plugin add oc-discord-rpc`. Options: `appId`, `enabled`, `minIntervalMs`, `largeImage`, `buttons`, `appName`.
+- [oc-flight-deck](../packages/oc-flight-deck/README.md): plugin (TUI). Sidebar cost, token, cache, context, speed and quota telemetry. Install: `opencode plugin add oc-flight-deck`. Config file plus JSON schema: `packages/oc-flight-deck/flight-deck.schema.json`.
+- [oc-phone-link](../packages/oc-phone-link/README.md): plugin. Drive OpenCode from an Android phone on the same Wi-Fi via beacon, pinned TLS and pair code. Install: `opencode plugin add oc-phone-link`. CLI: `oc-phone-link status | code | reset`. Guide: `packages/oc-phone-link/docs/GUIDE.md`.
+- [oc-plugin-view](../packages/oc-plugin-view/README.md): plugin (TUI). Sidebar list of loaded server plugins with Active/Error state. Install: `opencode plugin add oc-plugin-view`.
+- [oc-talk](../packages/oc-talk/README.md): plugin. Cross-session messaging tools `talk_send` and `talk_inbox`, with opt-in board tools `talk_board` and `talk_claim`. Install: `opencode plugin add oc-talk`. Access matrix is parent-child/parent-parent only.
+- [oc-title](../packages/oc-title/README.md): plugin. Keeps session titles in `active:`, `parked:`, `closed:` lifecycle form and registers tool `oc_title_refresh`. Install: `opencode plugin add oc-title`.
+- [janua](../packages/janua/README.md): MCP server. Persistent terminal sessions (`pty_spawn`, `pty_write`, `pty_read`, `pty_resize`, `pty_kill`, `pty_list`) and MCP gateway (`mcp_start`, `mcp_list`, `mcp_call`, `mcp_stop`). Install: `opencode mcp add janua -- npx -y @nathwn12/janua`. CLI: `janua run -- <command>`.
+- [oc-harness-setup](../packages/oc-harness-setup/README.md): CLI (Windows). Consent-first OpenCode starter with agents, skills, playbooks, references and a 19-law doctor. Plan first: `npx --yes oc-harness-setup setup --dry-run`; a human runs interactive `setup`.
+- [rea-shim](../packages/rea-shim/README.md): CLI/MCP launcher. Pinned REA MCP server via npx, with `pin`/`bare` modes and `--doctor`. Install: `opencode mcp add rea -- npx -y rea-shim@latest`.
+
+## Limits and safety
+
+- Exact host floors and Node ranges live in each package.json; do not assume a lower floor than the manifest declares.
+- `oc-harness-setup` asks for confirmation before writing; `--ci` and `--dry-run` are print-only.
+- `oc-phone-link` needs `openssl` for first TLS mint and a matching app build; verify APK digests against `whitelist.json`.
+- `oc-bifrost` refuses remote GitHub snapshots unless `trustRemote` is explicitly enabled.

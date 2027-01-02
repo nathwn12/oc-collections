@@ -1,5 +1,5 @@
 {
-  "$schema": "./flight-deck.schema.json",
+  "$schema": "https://raw.githubusercontent.com/nathwn12/oc-collections/main/packages/oc-flight-deck/flight-deck.schema.json",
 
 
   "refresh": 100,

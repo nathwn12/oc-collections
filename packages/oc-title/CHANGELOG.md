@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Dev pin `@opencode/plugin` moves `2.6.3` -> `2.6.6` (exact); peer `>=2.3.2 <3` unchanged. Keywords refreshed (generic `plugin` dropped). No title, tool or RPC behaviour changed; sources had no prose comments to prune.
 
+### Fixed
+
+- `oc_title_refresh` still refuses an explicit `session` that is not the calling session, while the RPC `stampLifecycle` method now documents the real V2 call context: the host's authenticated RPC route supplies only `signal` and `error`, so the dead caller-id check is gone and `state: "closed"` is accepted for a stamped session id while any other state is `invalid_state`. The `./rpc` export now carries only the contract (`LifecycleRpc`, method and id constants); handler helpers live in `lifecycle.js`. Manual-rename protection compares the current title with the last auto title recorded in `oc-title` metadata (`autoTitle`), so lowercase manual renames are preserved; older records without `autoTitle` fall back to the caps heuristic.
+- Dev pin `@opencode/plugin` moves to `2.7.0`; README, guide and the tool schema describe the caller-only `session` rule.
+
 ## [0.5.1] - 2026-12-18
 
 ### Changed

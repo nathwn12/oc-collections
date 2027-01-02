@@ -20,7 +20,7 @@ Setup checks your host, finds your config dir, collects the files and prints a p
 
 ## Use it
 
-Run `setup` to install the starter, then answer `y` at the plan. The pack puts ten agents on one routing table, seven skills behind seven commands, five playbooks behind `/playbook`, and twelve on-demand references loaded one at a time from an index. Every agent gets a trigger, an owned path set and a check, so a verdict never comes from the author. Each run ends on the doctor gate: a 19-law check names the failing law and its fix. Each written path is journaled with a SHA-256 hash. `setup --uninstall` previews first, then restores journaled originals, removes journaled files, and keeps unjournaled files. A 2.0/2.1 host warns before installing; a 1.x host is refused before anything is written.
+Run `setup` to install the starter, then answer `y` at the plan. The pack puts ten agents on one routing table, seven skills behind seven commands, five playbooks behind `/playbook`, and twelve on-demand references loaded one at a time from an index. Every agent gets a trigger, an owned path set and a check, so a verdict never comes from the author. Each run ends on the doctor gate: a 19-law check names the failing law and its fix. Each written path is journaled with a SHA-256 hash. `setup --uninstall --dry-run` previews first; then `setup --uninstall` restores journaled originals, removes journaled files, and keeps unjournaled files. A 2.0/2.1 host warns before installing; a 1.x host is refused before anything is written.
 
 - `/playbook` matches a task to one of five procedures and copies its steps into the todo before work starts.
 - `evolve` turns a repeated workflow into a skill, command, agent or playbook.
@@ -38,6 +38,7 @@ There is no config file to edit by hand. Your model, provider, keys, plugins and
 | `setup --from <id>` | Start at that stage and run to the end. |
 | `setup --ask` | Ask whether to keep your existing config values when an install-owned key collides, then ask "Install the playbooks?"; both default to yes. |
 | `setup --allow-downgrade` | Proceed when the prior manifest is newer than this package; without it, setup aborts before writing. |
+| `setup --ci` | Print the plan and manifest summary, refuse to mutate, exit `0` (agent-safe print-only run). |
 | `evolve <kind> <id>` | Write an artifact from its template, add its required companions, run the doctor and report the verdict. |
 | `--dry-run` | Print the plan without writing. |
 | `setup --uninstall` | Preview with `--dry-run`/`--ci`, then restore journaled originals and remove journaled files; `--purge-backups` also deletes backup siblings. |

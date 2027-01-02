@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Each pipe attempt in the sequential `discord-ipc-0..9` walk now has a 15000 ms handshake timeout (from attempt start until `READY`); a silent or never-connecting pipe is aborted and the walk continues to the next pipe, then backs off and re-walks as before.
 - Execution lifecycle events are now subscribed and applied (`session.execution.started` sets busy; `session.execution.succeeded`/`failed`/`interrupted` clear busy and retrying) alongside the legacy `session.status`/`session.idle` handling, which stays subscribed for hosts that still emit it. Execution events never move the current-session card or its revision, and a background session's execution events never become current. Busy/retrying flags remain informational state with no card effect.
 
+### Fixed
+
+- Model catalogue refresh uses the V2 `ctx.model.list({ location: { directory } })` shape and filters to local providers, failed refreshes honor a cooldown and recover on a later fetch, opened-at persistence is wired through `ctx.storage`, child sessions are detected through `parentId`, and the guide states the true epoch wording. Dev pin moves to `2.7.0`.
+
 ## [0.5.1] - 2026-12-18
 
 ### Changed

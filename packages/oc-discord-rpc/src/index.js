@@ -1,7 +1,7 @@
 
 import { Plugin } from '@opencode/plugin';
 import { createClient } from "./ipc.mjs";
-import { resolveOpenedAt, defaultStateFile } from "./epoch.mjs";
+import { resolveOpenedAt, resolveOpenedAtWithStorage, defaultStateFile } from "./epoch.mjs";
 import { buildActivity, planAction, gateAfterAction, normalizeInterval } from "./presence.mjs";
 import { createState, applyEvent, selectSnapshot, revisionOf } from "./state.mjs";
 
@@ -185,13 +185,14 @@ export default Plugin.define({
         return () => {};
       }
 
-      const openedAt = resolveOpenedAt({
+      const openedAt = await resolveOpenedAtWithStorage({
         now: () => clock(),
         uptime: epochUptime,
         pid: epochPid,
         stateFile: epochStateFile,
         read: epochRead,
         write: epochWrite,
+        storage: ctx && ctx.storage,
         trace,
       });
       const directory = ctx.location && typeof ctx.location.directory === 'string' && ctx.location.directory
@@ -234,7 +235,7 @@ export default Plugin.define({
       catalogSizes = () => ({ catalogs: catalogs.size, catalogAttempts: catalogAttempts.size });
       function capCatalogCaches() {
         evictOldest(catalogs, (value) => value.fetchedAt);
-        evictOldest(catalogAttempts, (value) => value);
+        evictOldest(catalogAttempts, (value) => value.at);
       }
       let nameRevision = 0;
       let lastSentActivity = null;
@@ -316,14 +317,17 @@ export default Plugin.define({
 
         const nowMs = clock();
         const fetchedAt = snapshot && snapshot.fetchedAt;
-        const attemptedAt = catalogAttempts.get(provider);
+        const attempt = catalogAttempts.get(provider);
+        const attemptedAt = attempt && Number.isFinite(attempt.at) ? attempt.at : undefined;
+        const sinceFailure = attempt && attempt.failed && Number.isFinite(attemptedAt) ? nowMs - attemptedAt : Infinity;
+        const coolingDown = sinceFailure < catalogCooldownMs;
         const age = Number.isFinite(fetchedAt) ? nowMs - fetchedAt : Infinity;
-        const sinceAttempt = Number.isFinite(attemptedAt) ? nowMs - attemptedAt : Infinity;
         const expired = age >= catalogTtlMs;
-        const cooledMiss = age >= catalogCooldownMs && sinceAttempt >= catalogCooldownMs;
         if (!expired) {
           if (name) return name;
-          if (!cooledMiss) return undefined;
+          if (coolingDown || age < catalogCooldownMs) return undefined;
+        } else if (coolingDown) {
+          return name;
         }
         if (fetching.has(provider)) return name;
 
@@ -333,7 +337,8 @@ export default Plugin.define({
           try {
             let listed;
             const outcome = await bounded(async () => {
-              listed = await (provider ? ctx.model.list(provider) : ctx.model.list());
+              const input = directory ? { location: { directory } } : {};
+              listed = await ctx.model.list(input);
             }, catalogTimeoutMs);
             if (!outcome.ok) throw new Error('timed out after ' + catalogTimeoutMs + 'ms');
             rows = Array.isArray(listed) ? listed
@@ -341,7 +346,7 @@ export default Plugin.define({
               : Array.isArray(listed && listed.items) ? listed.items : [];
             if (!rows.length) throw new Error('empty catalogue response');
           } catch (err) {
-            catalogAttempts.set(provider, clock());
+            catalogAttempts.set(provider, { at: clock(), failed: true });
             capCatalogCaches();
             trace('catalogue refresh failed: ' + (err && err.message ? err.message : String(err)));
             return;
@@ -349,7 +354,7 @@ export default Plugin.define({
             fetching.delete(provider);
           }
           catalogs.set(provider, { rows, fetchedAt: clock() });
-          catalogAttempts.set(provider, clock());
+          catalogAttempts.set(provider, { at: clock(), failed: false });
           capCatalogCaches();
           trace('catalogue fetched ' + rows.length + ' rows for ' + (provider || 'all providers'));
           if (!controller.signal.aborted) {
@@ -473,6 +478,7 @@ export default Plugin.define({
 
       async function sweep(scoped = true) {
         if (!ctx.session || typeof ctx.session.list !== 'function') return null;
+        if (state.currentID || hasModel()) return state.currentID ?? null;
         try {
           let listed;
           const outcome = await bounded(async () => {
@@ -502,7 +508,7 @@ export default Plugin.define({
             const rowDirectory = normalizeDirectory(row.location && row.location.directory);
             if (wanted && rowDirectory && wanted !== rowDirectory) continue;
 
-            if (textOf(row.parentID) ?? textOf(row.parent_id)) continue;
+            if (textOf(row.parentID) ?? textOf(row.parent_id) ?? textOf(row.parentId)) continue;
             const time = row.time && typeof row.time === 'object' ? row.time : {};
             const at = typeof time.updated === 'number' ? time.updated
               : typeof time.created === 'number' ? time.created : 0;

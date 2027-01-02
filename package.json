@@ -16,15 +16,17 @@
     "packages/*"
   ],
   "overrides": {
-    "cross-spawn": "^7.1.1",
+    "cross-spawn": "^7.1.2",
     "tar": "^7.5.24"
   },
   "scripts": {
     "preflight": "node scripts/preflight.mjs",
-    "check": "node scripts/check-vocabulary.mjs && node scripts/check-launchers.mjs && pwsh -NoProfile -File scripts/check-index.ps1 --structural && pwsh -NoProfile -File scripts/check-index.selftest.ps1 && node scripts/check-docs.mjs && node scripts/check-docs.selftest.mjs && node scripts/check-host-deps.mjs && node scripts/check-host-deps.mjs --selftest && node scripts/workspace-run.mjs check",
+    "check": "node scripts/check-vocabulary.mjs && node scripts/check-launchers.mjs && pwsh -NoProfile -File scripts/check-index.ps1 --structural && pwsh -NoProfile -File scripts/check-index.selftest.ps1 && node scripts/check-docs.mjs && node scripts/check-docs.selftest.mjs && node scripts/check-readme-contract.mjs && node scripts/check-readme-contract.mjs --selftest && node scripts/check-host-deps.mjs && node scripts/check-host-deps.mjs --selftest && node scripts/workspace-run.mjs check",
     "build": "node scripts/workspace-run.mjs build",
     "test": "node scripts/workspace-run.mjs test",
     "test:scripts": "node scripts/mcp-conformance.mjs --node packages/janua/bin/janua-cli.js && node scripts/check-launcher.selftest.mjs && node --test scripts/check-version-cell.test.mjs scripts/preflight.test.mjs scripts/release-target.test.mjs scripts/release-target.pbt.test.mjs scripts/set-version.test.mjs scripts/workspace-plan.test.mjs",
+    "test:isolated": "node scripts/test-isolated.mjs",
+    "test:isolated:selftest": "node scripts/test-isolated.selftest.mjs",
     "pack:check": "bun run check && bun run build && node scripts/pack-check.mjs",
     "cleanroom": "node scripts/cleanroom.mjs",
     "cleanroom:check": "node scripts/cleanroom.mjs --check",

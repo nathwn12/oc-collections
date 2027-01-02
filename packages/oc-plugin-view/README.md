@@ -16,7 +16,7 @@ Install with the official OpenCode command, then restart OpenCode:
 opencode plugin add oc-plugin-view
 ```
 
-List this package before any other sidebar TUI plugin to keep its Plugins section above other rows:
+List this package before any other sidebar TUI plugin to keep its Plugins section above other rows.
 
 ### Wire it yourself
 

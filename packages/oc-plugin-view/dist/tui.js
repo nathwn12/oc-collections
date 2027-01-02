@@ -8,9 +8,26 @@ function labelOf(plugin) {
   return id ?? plugin.source.target ?? plugin.source.path ?? "plugin";
 }
 var SELF_NAME = "oc-plugin-view";
+function selfId(value) {
+  return value === SELF_NAME || value === SELF_NAME + ".host";
+}
+function selfTarget(value) {
+  if (typeof value !== "string")
+    return false;
+  if (value === SELF_NAME || value.startsWith(SELF_NAME + "@"))
+    return true;
+  return value.split(/[\\/]+/).some((segment) => segment === SELF_NAME);
+}
+function selfPath(value) {
+  if (typeof value !== "string")
+    return false;
+  if (value.split(/[\\/]+/).some((segment) => segment === SELF_NAME))
+    return true;
+  const base = value.split(/[\\/]+/).pop() ?? "";
+  return base.replace(/\.[^.]+$/, "") === SELF_NAME;
+}
 function isSelf(plugin) {
-  const candidates = [plugin.id, plugin.source.target, plugin.source.path];
-  return candidates.some((value) => typeof value === "string" && value.includes(SELF_NAME));
+  return selfId(plugin.id) || selfTarget(plugin.source?.target) || selfPath(plugin.source?.path);
 }
 function installedPlugins(items) {
   return items.filter((item) => (item.source.type === "package" || item.source.type === "local") && !isSelf(item)).sort((left, right) => {
@@ -46,7 +63,7 @@ function SidebarPlugins(props) {
   const open = props.open;
   const totals = counts(items);
   return /* @__PURE__ */ jsx("box", {
-    children: items.length > 0 ? /* @__PURE__ */ jsxs("box", {
+    children: items.length > 0 || props.error ? /* @__PURE__ */ jsxs("box", {
       children: [
         /* @__PURE__ */ jsxs("box", {
           flexDirection: "row",
@@ -83,7 +100,15 @@ function SidebarPlugins(props) {
         }),
         items.length <= 2 || open ? items.map((item) => {
           const failed = () => item.state.status === "failed";
-          const openList = () => props.context.keymap.dispatch("plugins.list");
+          const openList = () => {
+            const keymap = props.context.keymap;
+            if (typeof keymap.commands === "function") {
+              const available = keymap.commands();
+              if (!Array.isArray(available) || !available.some((command) => command && command.id === "plugins.list"))
+                return;
+            }
+            keymap.dispatch("plugins.list");
+          };
           return /* @__PURE__ */ jsxs("box", {
             flexDirection: "row",
             gap: 1,
@@ -118,6 +143,12 @@ function SidebarPlugins(props) {
               })
             ]
           });
+        }) : null,
+        props.error ? /* @__PURE__ */ jsx("text", {
+          fg: theme.text.feedback.error.base,
+          wrapMode: "none",
+          truncate: true,
+          children: props.error
         }) : null
       ]
     }) : null
@@ -127,7 +158,7 @@ var tui_default = Plugin.define({
   id: "oc-plugin-view",
   setup(context) {
     const [state, update] = context.storage.memory("plugins", {
-      initial: { items: [] }
+      initial: { items: [], error: "" }
     });
     const [view, updateView] = context.storage.store("view", { initial: { open: true } });
     const toggle = () => {
@@ -146,8 +177,17 @@ var tui_default = Plugin.define({
           return;
         update((draft) => {
           draft.items = installedPlugins(result.data);
+          draft.error = "";
         });
-      }).catch((error) => console.warn("Failed to load plugins for the sidebar", error));
+      }).catch((error) => {
+        if (disposed || id !== generation)
+          return;
+        update((draft) => {
+          draft.items = [];
+          draft.error = "Plugins unavailable";
+        });
+        console.warn("Failed to load plugins for the sidebar", error);
+      });
     };
     load();
     const unsubscribe = context.data.on("plugin.updated", load);
@@ -155,10 +195,12 @@ var tui_default = Plugin.define({
       append: "sidebar.content",
       render: () => {
         const items = state.items;
+        const error = state.error;
         const open = view.open;
         return /* @__PURE__ */ jsx(SidebarPlugins, {
           context,
           items,
+          error,
           open,
           onToggle: toggle
         });

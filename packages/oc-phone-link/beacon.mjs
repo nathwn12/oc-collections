@@ -29,6 +29,7 @@ const PROXY_PORT = p_(41340);
 const LOOPBACK_PORT = p_(41339);
 const EXPOSED_PORT = p_(41341);
 const OPENCODE_PORT = 28894;
+const validPort = (n) => Number.isInteger(n) && n >= 1 && n <= 65535;
 const PROBE = "OC_PHONE_LINK/1";
 const STATE_VERSION = 6;
 const DEVICE_ID_MAX = 128;
@@ -487,6 +488,17 @@ function resetKeysAndCode() {
   return { ok: true, pairCode: state.pairCode };
 }
 
+function revokeTarget(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false };
+  if (body.id !== undefined && typeof body.id !== "string") return { ok: false };
+  if (body.key !== undefined && typeof body.key !== "string") return { ok: false };
+  const id = typeof body.id === "string" ? body.id.trim().toLowerCase() : "";
+  const key = typeof body.key === "string" ? body.key.trim().toLowerCase() : "";
+  if (id && !/^[0-9a-f]{1,64}$/.test(id)) return { ok: false };
+  if (key && !/^[0-9a-f]{1,64}$/.test(key)) return { ok: false };
+  return { ok: true, id, key };
+}
+
 function revoke(target) {
   const before = state.keys.slice();
   let id = "";
@@ -699,7 +711,7 @@ async function resolvePort() {
       let p = 0;
       let source = "default";
       const envPort = Number(process.env.OC_PHONE_LINK_UPSTREAM || 0);
-      if (envPort > 0) {
+      if (validPort(envPort)) {
         p = envPort;
         source = "env";
       } else {
@@ -708,10 +720,10 @@ async function resolvePort() {
         else {
           const s = await runAsync(["service", "status"]);
           const m = s.out.match(/:(\d+)\s*$/m);
-          if (m) { p = Number(m[1]); source = "opencode service status"; }
+          if (m && validPort(Number(m[1]))) { p = Number(m[1]); source = "opencode service status"; }
         }
       }
-      portCache = { at: Date.now(), port: p || OPENCODE_PORT, ttl: p ? PORT_POS_TTL_MS : portNegTtlMs };
+      portCache = { at: Date.now(), port: validPort(p) ? p : OPENCODE_PORT, ttl: validPort(p) ? PORT_POS_TTL_MS : portNegTtlMs };
       log("upstream port", portCache.port, "source", source);
       return portCache.port;
     } finally {
@@ -837,7 +849,7 @@ function readBody(req) {
   return new Promise((resolve) => {
     let raw = "";
     let done = false;
-    const parse = () => { try { return JSON.parse(raw || "{}"); } catch { return {}; } };
+    const parse = () => { try { return JSON.parse(raw || "{}"); } catch { return null; } };
     const finish = (value) => {
       if (done) return;
       done = true;
@@ -851,7 +863,7 @@ function readBody(req) {
     timer.unref?.();
     const onData = (c) => {
       raw += c;
-      if (raw.length > BODY_CAP) { try { req.destroy?.(); } catch {} finish({}); }
+      if (raw.length > BODY_CAP) { try { req.destroy?.(); } catch {} finish(null); }
     };
     if (req instanceof Readable && typeof req[Symbol.asyncIterator] === "function") {
       (async () => {
@@ -1145,8 +1157,16 @@ async function upgradeProxy(req, clientSocket, head, sockets) {
 }
 
 async function upstreamState(cb) {
-  const resolvedPort = await resolvePort();
-  const sock = connect({ host: "127.0.0.1", port: resolvedPort, timeout: UPSTREAM_PROBE_MS });
+  let resolvedPort = OPENCODE_PORT;
+  let sock;
+  try {
+    resolvedPort = await resolvePort();
+    sock = connect({ host: "127.0.0.1", port: resolvedPort, timeout: UPSTREAM_PROBE_MS });
+  } catch (e) {
+    log("upstream probe failed", e.message);
+    cb("down", resolvedPort);
+    return;
+  }
   let done = false;
   const finish = (stateName) => {
     if (done) return;
@@ -1212,7 +1232,7 @@ async function handleAgent(req, res, opts) {
       }, AUTH_BODY_TIMEOUT_MS);
       if (timer.unref) timer.unref();
       const b = await readBody(req);
-      const code = typeof b.code === "string" ? b.code : "";
+      const code = typeof b?.code === "string" ? b.code : "";
       if (!validPairCode(code)) {
         noteAuthFail(ip);
         log("pair rejected", ip);
@@ -1282,12 +1302,13 @@ async function handleAgent(req, res, opts) {
         if (req.resume) req.resume();
         return json(req, res, 403, { ok: false, error: "owner-only" });
       }
-      const b = await readBody(req);
-      const r = revoke({ key: typeof b.key === "string" ? b.key : null });
+      const target = revokeTarget(await readBody(req));
+      if (!target.ok) return json(req, res, 400, { ok: false, error: "invalid" });
+      const r = revoke({ id: target.id, key: target.key });
       if (!r.saved) return json(req, res, 500, { ok: false, error: "save-failed", revoked: false, keys: r.keys });
       return json(req, res, 200, { ok: true, revoked: r.revoked, keys: r.keys });
     }
-    return proxy(req, res);
+    return await proxy(req, res);
   } catch (e) {
     log("handler error", e.message);
     if (!res.headersSent) json(req, res, 500, { ok: false });
@@ -1334,7 +1355,9 @@ async function handleLoopback(req, res) {
     if (req.method === "GET" && url.pathname === "/status") {
       const urls = proxyUrls();
       const devices = (state.keys || []).map(deviceView);
-      const upstream = await new Promise((resolve) => upstreamState((s) => resolve(s === "up")));
+      const upstream = await new Promise((resolve) => {
+        upstreamState((s) => resolve(s === "up")).catch(() => resolve(false));
+      });
       return loopJson(res, 200, {
         ok: true,
         version: VERSION,
@@ -1355,7 +1378,7 @@ async function handleLoopback(req, res) {
       }
       if (url.pathname === "/pairing") {
         const b = await readBody(req);
-        if (typeof b.enabled !== "boolean") return loopJson(res, 400, { ok: false, error: "invalid" });
+        if (typeof b?.enabled !== "boolean") return loopJson(res, 400, { ok: false, error: "invalid" });
         const before = state.pausePairing;
         state.pausePairing = !b.enabled;
         if (!saveState(state)) {
@@ -1380,8 +1403,9 @@ async function handleLoopback(req, res) {
         return loopJson(res, 200, { ok: true, pairCode: state.pairCode });
       }
       if (url.pathname === "/revoke") {
-        const b = await readBody(req);
-        const r = revoke({ id: b.id, key: b.key });
+        const target = revokeTarget(await readBody(req));
+        if (!target.ok) return loopJson(res, 400, { ok: false, error: "invalid" });
+        const r = revoke({ id: target.id, key: target.key });
         if (!r.saved) return loopJson(res, 500, { ok: false, error: "save-failed", revoked: false, keys: r.keys });
         return loopJson(res, 200, { ok: true, revoked: r.revoked, keys: r.keys });
       }
@@ -1486,7 +1510,8 @@ export function startBeacon(opts) {
     try { prev(); } catch (e) { log("previous beacon stop failed", e.message); }
     globalThis[G] = null;
   }
-  optsPort = Number(opts && opts.port) || 0;
+  const requestedPort = Number(opts && opts.port);
+  optsPort = validPort(requestedPort) ? requestedPort : 0;
   const loaded = loadState();
   if (!loaded.ok) {
     log("state unavailable, refusing to serve:", loaded.error);
@@ -1524,7 +1549,8 @@ export function startBeacon(opts) {
       discoveryRequest(rinfo);
       try { udp.send(payload(), rinfo.port, rinfo.address); } catch (e) { log("reply fail", e.message); }
     });
-    udp.bind(UDP_PORT, "0.0.0.0", () => { udp.setBroadcast(true); log("udp listening", UDP_PORT); });
+    const udpHost = BIND_HOST === "0.0.0.0" ? "0.0.0.0" : BIND_HOST;
+    udp.bind(UDP_PORT, udpHost, () => { udp.setBroadcast(true); log("udp listening", UDP_PORT, "bind", udpHost); });
 
     announce = setInterval(() => {
       if (!udpOk) return;
@@ -1540,14 +1566,23 @@ export function startBeacon(opts) {
     if (announce.unref) announce.unref();
   }
 
-  const https = createHttpsServer({ key: tls.key, cert: tls.cert }, (req, res) => { handleAgent(req, res); });
+  const failServe = (tag) => (err) => { log(tag + " request failed", err && err.message ? err.message : String(err)); };
+  const https = createHttpsServer({ key: tls.key, cert: tls.cert }, (req, res) => { handleAgent(req, res).catch(failServe("agent")); });
   https.maxConnections = MAX_CONNECTIONS;
-  const proxyServer = createHttpsServer({ key: tls.key, cert: tls.cert }, (req, res) => { proxy(req, res); });
+  const proxyServer = createHttpsServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    proxy(req, res).catch((err) => {
+      failServe("proxy")(err);
+      try {
+        if (!res.headersSent) json(req, res, 502, { ok: false, error: "upstream" });
+        else res.end();
+      } catch {}
+    });
+  });
   proxyServer.maxConnections = MAX_CONNECTIONS;
   proxyServer.requestTimeout = 0;
   proxyServer.headersTimeout = 60000;
   proxyServer.on("upgrade", (req, socket, head) => upgradeProxy(req, socket, head, upgradeSockets));
-  const loopback = createHttpServer((req, res) => { handleLoopback(req, res); });
+  const loopback = createHttpServer((req, res) => { handleLoopback(req, res).catch(failServe("loopback")); });
   loopback.maxConnections = MAX_CONNECTIONS;
 
   const servers = [];
@@ -1585,14 +1620,15 @@ export function startBeacon(opts) {
       retry = timer;
       retryTimers.add(timer);
     });
-    srv.listen(portNum, host);
+    try { srv.listen(portNum, host); }
+    catch (err) { log(tag + " listen failed", err.message); try { srv.close(); } catch {} }
   };
   listen(https, HTTPS_PORT, BIND_HOST, "https");
   listen(proxyServer, PROXY_PORT, BIND_HOST, "proxy");
   listen(loopback, LOOPBACK_PORT, "127.0.0.1", "loopback");
 
   if (process.env.OC_PHONE_LINK_TRANSPORT === "tunnel") {
-    const exposed = createHttpServer((req, res) => { handleAgent(req, res, { exposed: true }); });
+    const exposed = createHttpServer((req, res) => { handleAgent(req, res, { exposed: true }).catch(failServe("exposed")); });
     exposed.maxConnections = MAX_CONNECTIONS;
     let exposedTracked = false;
     exposed.on("listening", () => {

@@ -23,9 +23,25 @@ export function labelOf(plugin: InstalledPlugin): string {
 
 const SELF_NAME = "oc-plugin-view"
 
+function selfId(value: unknown): boolean {
+  return value === SELF_NAME || value === SELF_NAME + ".host"
+}
+
+function selfTarget(value: unknown): boolean {
+  if (typeof value !== "string") return false
+  if (value === SELF_NAME || value.startsWith(SELF_NAME + "@")) return true
+  return value.split(/[\\/]+/).some((segment) => segment === SELF_NAME)
+}
+
+function selfPath(value: unknown): boolean {
+  if (typeof value !== "string") return false
+  if (value.split(/[\\/]+/).some((segment) => segment === SELF_NAME)) return true
+  const base = value.split(/[\\/]+/).pop() ?? ""
+  return base.replace(/\.[^.]+$/, "") === SELF_NAME
+}
+
 function isSelf(plugin: InstalledPlugin): boolean {
-  const candidates = [plugin.id, plugin.source.target, plugin.source.path]
-  return candidates.some((value) => typeof value === "string" && value.includes(SELF_NAME))
+  return selfId(plugin.id) || selfTarget(plugin.source?.target) || selfPath(plugin.source?.path)
 }
 
 export function installedPlugins(items: readonly InstalledPlugin[]): InstalledPlugin[] {

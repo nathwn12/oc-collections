@@ -12,7 +12,8 @@
 
 ## Scope & routing
 
-- `packages/<name>/AGENTS.md` travels with its package: read it before changing that package's manifest.
+- Read the package's own guidance before changing its manifest: `packages/<name>/AGENTS.md` where present; `packages/oc-harness-setup/AGENTS.md` is the shipped starter contract, so its maintainer guidance is `packages/oc-harness-setup/CONTRIBUTING.md`. Otherwise start from the package README, changelog and guide.
+- Tests that touch user-scoped state run in one batched isolated environment: `bun run test:isolated` (or `node scripts/test-isolated.mjs --serial --package <name>`); prove the harness with `bun run test:isolated:selftest`.
 
 ## Reporting
 

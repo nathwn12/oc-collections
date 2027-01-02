@@ -14,7 +14,7 @@ const require = createRequire(import.meta.url);
 const { version: PACKAGE_VERSION } = require('../package.json');
 
 
-export const GATEWAY_PROTOCOL_VERSION = '2025-06-18';
+export const GATEWAY_PROTOCOL_VERSION = '2025-11-25';
 export const DEFAULT_START_TIMEOUT_MS = 15000;
 export const DEFAULT_CALL_TIMEOUT_MS = 60000;
 
@@ -326,12 +326,14 @@ export class McpGateway {
 
     const env = mergeEnv(extraEnv);
     const plan = resolveSpawn(command, args, { env });
+    const spawnArgs = Array.isArray(plan.args) ? plan.args : [plan.args];
     let child;
     try {
-      child = spawn(plan.file, plan.args, {
+      child = spawn(plan.file, spawnArgs, {
         env,
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
+        ...(plan.viaShell ? { windowsVerbatimArguments: true } : {}),
       });
     } catch (err) {
       throw startFailed(name, command, describeCause(err));

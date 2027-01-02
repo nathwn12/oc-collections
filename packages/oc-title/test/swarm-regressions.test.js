@@ -3,7 +3,8 @@ import plugin from "../index.js";
 import { createWriter } from "../write.js";
 import { normalizeTitle, bodyOf, cleanBody, stampPrefix, stateOf, isClosedTitle, hasCaps, foldText } from "../title.js";
 import { isChild } from "../state.js";
-import { LIFECYCLE_METHOD, makeLifecycleHandler } from "../rpc.js";
+import { LIFECYCLE_METHOD } from "../rpc.js";
+import { makeLifecycleHandler } from "../lifecycle.js";
 import { createFakeCtx, event } from "./fake-ctx.js";
 
 const stamped = (title, state = "active", metaExtra = {}) => ({
@@ -221,7 +222,7 @@ test("fix5 B3 RPC caller-less seal: absent caller seals closed only (session-clo
   ctx.seed("victim2", stamped("active: victim scope", "active"));
   const handler = makeLifecycleHandler(createWriter(ctx, {}));
   const refused = await handler[LIFECYCLE_METHOD]({ session: "victim2", state: "active" }, rpcContext(null));
-  expect(refused.type).toBe("forbidden");
+  expect(refused.type).toBe("invalid_state");
   expect(updatesFor(ctx, "victim2").length).toBe(0);
   expect(ctx.record("victim2").title).toBe("active: victim scope");
   expect(ctx.record("victim2").metadata["oc-title"].state).toBe("active");
@@ -232,13 +233,16 @@ test("fix5 B3 RPC caller-less seal: absent caller seals closed only (session-clo
   await ctx.cleanup();
 });
 
-test("fix5 B3 RPC fail-closed: mismatched caller is refused", async () => {
+test("fix5 B3 RPC context carries no caller identity: closed seals, other states are invalid_state", async () => {
   const ctx = createFakeCtx();
   ctx.seed("victim3", stamped("active: victim scope", "active"));
   const handler = makeLifecycleHandler(createWriter(ctx, {}));
-  const out = await handler[LIFECYCLE_METHOD]({ session: "victim3", state: "closed" }, rpcContext("attacker"));
-  expect(out.type).toBe("forbidden");
+  const active = await handler[LIFECYCLE_METHOD]({ session: "victim3", state: "active" }, rpcContext("attacker"));
+  expect(active.type).toBe("invalid_state");
   expect(updatesFor(ctx, "victim3").length).toBe(0);
+  const sealed = await handler[LIFECYCLE_METHOD]({ session: "victim3", state: "closed" }, rpcContext("attacker"));
+  expect(sealed.ok).toBe(true);
+  expect(ctx.record("victim3").title).toBe("closed: victim scope");
   await ctx.cleanup();
 });
 
@@ -451,7 +455,7 @@ test("bare install: oc_title_refresh works as the session itself and refuses cal
   await ctx.cleanup();
 });
 
-test("bare install: stampLifecycle in-process works as the session itself and caller-less-closed, and refuses mismatched callers", async () => {
+test("bare install: stampLifecycle ignores the V2 RPC context and seals only state closed", async () => {
   const ctx = createFakeCtx();
   ctx.seed("bare-rpc-self", stamped("active: self scope", "active"));
   ctx.seed("bare-rpc-seal", stamped("active: seal scope", "active"));
@@ -463,9 +467,12 @@ test("bare install: stampLifecycle in-process works as the session itself and ca
   const seal = await handler[LIFECYCLE_METHOD]({ session: "bare-rpc-seal", state: "closed" }, undefined);
   expect(seal.ok).toBe(true);
   expect(ctx.record("bare-rpc-seal").title).toBe("closed: seal scope");
-  const mismatched = await handler[LIFECYCLE_METHOD]({ session: "bare-rpc-victim", state: "closed" }, { sessionID: "other" });
-  expect(mismatched.type).toBe("forbidden");
+  const active = await handler[LIFECYCLE_METHOD]({ session: "bare-rpc-victim", state: "active" }, { sessionID: "other" });
+  expect(active.type).toBe("invalid_state");
   expect(updatesFor(ctx, "bare-rpc-victim").length).toBe(0);
   expect(ctx.record("bare-rpc-victim").title).toBe("active: victim scope");
+  const mismatched = await handler[LIFECYCLE_METHOD]({ session: "bare-rpc-victim", state: "closed" }, { sessionID: "other" });
+  expect(mismatched.ok).toBe(true);
+  expect(ctx.record("bare-rpc-victim").title).toBe("closed: victim scope");
   await ctx.cleanup();
 });

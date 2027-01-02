@@ -152,7 +152,31 @@ function parseJsonc(text) {
     out += c;
     i++;
   }
-  return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
+  let stripped = '';
+  let commaInString = false;
+  let commaEscape = false;
+  for (let i = 0; i < out.length; i++) {
+    const c = out[i];
+    if (commaInString) {
+      stripped += c;
+      if (commaEscape) commaEscape = false;
+      else if (c === '\\') commaEscape = true;
+      else if (c === '"') commaInString = false;
+      continue;
+    }
+    if (c === '"') {
+      commaInString = true;
+      stripped += c;
+      continue;
+    }
+    if (c === ',') {
+      let j = i + 1;
+      while (j < out.length && /\s/.test(out[j])) j += 1;
+      if (out[j] === '}' || out[j] === ']') continue;
+    }
+    stripped += c;
+  }
+  return JSON.parse(stripped.replace(/^\uFEFF/, ''));
 }
 
 function onPath(name) {
@@ -1268,15 +1292,14 @@ const result = {
   notApplied,
   backup: '',
   secretGuard: secretGuardOk,
-  exitCode,
+  exitCode: secretGuardOk ? exitCode : 1,
 };
 
 const out = (line = '') => process.stdout.write(`${line}\r\n`);
 
 if (json) {
   out(JSON.stringify(result, null, 2).split('\n').join('\r\n'));
-  if (!secretGuardOk) process.exit(1);
-  process.exit(exitCode);
+  process.exit(secretGuardOk ? exitCode : 1);
 }
 
 
@@ -1318,6 +1341,5 @@ if (secretGuardOk) {
 } else {
   out('Secret hygiene: SELF-TEST FAILED - the guard did not refuse a secret path; treat this run as untrusted.');
 }
-out(`Doctor verdict: ${exitCode === 0 ? 'clean' : exitCode === 2 ? 'drift' : 'real regression'} (exit ${exitCode})`);
-if (!secretGuardOk) process.exit(1);
-process.exit(exitCode);
+out(`Doctor verdict: ${secretGuardOk ? (exitCode === 0 ? 'clean' : exitCode === 2 ? 'drift' : 'real regression') : 'untrusted (secret guard self-test failed)'} (exit ${secretGuardOk ? exitCode : 1})`);
+process.exit(secretGuardOk ? exitCode : 1);

@@ -295,3 +295,27 @@ test('omitted body keeps a short TODO marker', async (t) => {
   assert.equal(code, 0);
   assert.ok(h.read(under(h, 'commands', 'new-thing.md')).includes('TODO: add the procedure.'));
 });
+
+test('evolve defaults title to id and description when omitted', async (t) => {
+  const h = harness(t);
+  const code = await h.evolve(options(h, { kind: 'skill', id: 'min-x', title: undefined, description: undefined }));
+  assert.equal(code, 0, h.lines.join('\n'));
+  const text = h.read(under(h, 'skills', 'min-x', 'SKILL.md'));
+  assert.match(text, /^# min-x$/m);
+  assert.match(text, /description: "Evolved skill min-x"/);
+});
+
+test('evolve skill amends single-line empty and populated permissions arrays without corrupting JSON', async (t) => {
+  for (const original of [
+    '{\n  "permissions": []\n}\n',
+    '{"permissions":[{"action":"shell","resource":"x","effect":"allow"}]}\n',
+  ]) {
+    const h = harness(t);
+    h.put(under(h, 'opencode.jsonc'), original);
+    const code = await h.evolve(options(h, { kind: 'skill', id: 'single-line' }));
+    assert.equal(code, 0, h.lines.join('\n'));
+    const parsed = JSON.parse(h.read(under(h, 'opencode.jsonc')));
+    assert.ok(Array.isArray(parsed.permissions));
+    assert.ok(parsed.permissions.some((entry) => entry.resource === 'single-line' && entry.action === 'skill'));
+  }
+});

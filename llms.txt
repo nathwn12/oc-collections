@@ -1,0 +1,33 @@
+# oc-collections
+
+> OpenCode plugins, MCP servers and CLIs that install one at a time, one folder each.
+
+- Repository: https://github.com/nathwn12/oc-collections
+- Full agent catalog: [docs/ai/llms.txt](docs/ai/llms.txt)
+- NPM publisher: https://www.npmjs.com/~nathwn12
+
+## Install
+
+- Plugin: `opencode plugin add <package>`
+- MCP: `opencode mcp add <name> -- npx -y <package>` (add `--global` for every project)
+- CLI: `npx --yes <package> <command>`
+
+## Packages
+
+- [oc-bifrost](packages/oc-bifrost/README.md) — plugin; V1 plugin bridge for OpenCode V2; `opencode plugin add @nathwn12/oc-bifrost`
+- [oc-discord-rpc](packages/oc-discord-rpc/README.md) — plugin; Discord Rich Presence; `opencode plugin add oc-discord-rpc`
+- [oc-flight-deck](packages/oc-flight-deck/README.md) — plugin; sidebar session telemetry; `opencode plugin add oc-flight-deck`
+- [oc-phone-link](packages/oc-phone-link/README.md) — plugin; Android control on same Wi-Fi; `opencode plugin add oc-phone-link`
+- [oc-plugin-view](packages/oc-plugin-view/README.md) — plugin; sidebar loaded-plugin list; `opencode plugin add oc-plugin-view`
+- [oc-talk](packages/oc-talk/README.md) — plugin; cross-session messaging tools; `opencode plugin add oc-talk`
+- [oc-title](packages/oc-title/README.md) — plugin; lifecycle session titles; `opencode plugin add oc-title`
+- [janua](packages/janua/README.md) — MCP server; persistent terminals and MCP gateway; `opencode mcp add janua -- npx -y @nathwn12/janua`
+- [oc-harness-setup](packages/oc-harness-setup/README.md) — Windows CLI starter; `npx --yes oc-harness-setup setup`
+- [rea-shim](packages/rea-shim/README.md) — CLI/MCP launcher; `opencode mcp add rea -- npx -y rea-shim@latest`
+
+## Docs
+
+- [Catalog table](README.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Maintainer map](docs/MAINTAINING.md)
+- [Release lane](docs/RELEASE.md)

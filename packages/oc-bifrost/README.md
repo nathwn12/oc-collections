@@ -10,7 +10,7 @@
 
 ## Install
 
-Install with the official OpenCode command, then restart OpenCode:
+Install with the official OpenCode command; config reloads live, and `/reload` forces it.
 
 ```sh
 opencode plugin add @nathwn12/oc-bifrost
@@ -25,13 +25,13 @@ Add the bridge entry to `~/.config/opencode/opencode.jsonc` yourself — OpenCod
   "plugins": [
     {
       "package": "@nathwn12/oc-bifrost",
-      "options": { "plugins": ["github:obra/superpowers"], "trustRemote": true }
+      "options": { "plugins": ["github:obra/superpowers"] }
     }
   ]
 }
 ```
 
-The command installs and registers the bridge; set `options` to mount a V1 plugin.
+The command installs and registers the bridge; set `options` to mount a V1 plugin. A cold GitHub snapshot refuses until you opt in with `"trustRemote": true` (or `OC_BIFROST_TRUST=github`) for a publisher you trust, because that code runs with your user rights.
 
 ## Use it
 

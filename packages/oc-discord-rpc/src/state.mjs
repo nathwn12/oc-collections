@@ -83,7 +83,7 @@ function preferredCurrent(sessions, excludeID) {
   let bestID;
   let bestScore = -Infinity;
   for (const [key, row] of sessions) {
-    if (key === excludeID || !row || row.parentID) continue;
+    if (key === excludeID || !row || row.parentID || row.parentId) continue;
     const score = (row.model ? 1000000 : 0) + row.lastSeen;
     if (score > bestScore) { bestScore = score; bestID = key; }
   }
@@ -137,7 +137,7 @@ export function applyEvent(state, event, now) {
   }
 
   const existing = sessions.get(id);
-  const rawParent = textOf(fieldOf(data, 'parentID')) ?? textOf(fieldOf(data, 'parent_id'));
+  const rawParent = textOf(fieldOf(data, 'parentID')) ?? textOf(fieldOf(data, 'parent_id')) ?? textOf(fieldOf(data, 'parentId'));
   const parentID = rawParent ?? existing?.parentID;
   const next = { ...(existing ?? blankRecord(id, seen)), lastSeen: seen };
   let currentID = previous.currentID;

@@ -122,18 +122,20 @@ function scanRoot(root, best) {
   return found;
 }
 
-function npmCacheRoot() {
+function npmCacheRoot(env = process.env) {
   try {
     const result = process.platform === 'win32'
-      ? spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'npm', 'config', 'get', 'cache'], {
+      ? spawnSync(env.ComSpec || 'cmd.exe', ['/d', '/c', 'npm', 'config', 'get', 'cache'], {
         encoding: 'utf8',
         windowsHide: true,
         timeout: 10000,
+        env,
       })
       : spawnSync('npm', ['config', 'get', 'cache'], {
         encoding: 'utf8',
         windowsHide: true,
         timeout: 10000,
+        env,
       });
     if (result.error || result.status !== 0 || typeof result.stdout !== 'string') return null;
     const lines = result.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -157,7 +159,7 @@ function resolvePinned(env = process.env) {
   const home = env.USERPROFILE || env.HOME;
   if (home) best = scanRoot(path.join(home, '.npm'), best);
   if (best) return best;
-  const cache = npmCacheRoot();
+  const cache = npmCacheRoot(env);
   if (!cache) return null;
   return scanRoot(cache, best);
 }

@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import plugin from "../index.js";
 import { createWriter } from "../write.js";
 import { stampPrefix } from "../title.js";
-import { LifecycleRpc, LIFECYCLE_METHOD, LIFECYCLE_RPC_ID, callerSessionID, makeLifecycleHandler } from "../rpc.js";
+import { LifecycleRpc, LIFECYCLE_METHOD, LIFECYCLE_RPC_ID } from "../rpc.js";
+import { makeLifecycleHandler } from "../lifecycle.js";
 import { createFakeCtx } from "./fake-ctx.js";
 
 const stamped = (title, state = "active", extra = {}) => ({
@@ -85,14 +86,6 @@ test("after a stamp, closed is final for lifecycle events and refresh", async ()
   await ctx.cleanup();
 });
 
-test("callerSessionID reads the caller identity the fail-closed checks require", () => {
-  expect(callerSessionID({ sessionID: "s1" })).toBe("s1");
-  expect(callerSessionID({ caller: { sessionID: "s2" } })).toBe("s2");
-  expect(callerSessionID({ location: { session: { id: "s3" } } })).toBe("s3");
-  expect(callerSessionID({})).toBeNull();
-  expect(callerSessionID({ sessionID: 7 })).toBeNull();
-});
-
 test("session-close seal shape: caller-less closed stamps closed with undefined context", async () => {
   const ctx = ctxFor("s", stamped("active: sample title", "active"));
   const handler = makeLifecycleHandler(createWriter(ctx, {}));
@@ -113,15 +106,14 @@ test("session-close seal shape: caller-less closed stamps closed with empty cont
   await ctx.cleanup();
 });
 
-test("session-close seal shape: mismatched caller is forbidden for closed with no writes", async () => {
+test("RPC ignores context identity: closed is accepted and other states are invalid_state", async () => {
   const ctx = ctxFor("s", stamped("active: sample title", "active"));
   const handler = makeLifecycleHandler(createWriter(ctx, {}));
-  const out = await handler[LIFECYCLE_METHOD]({ session: "s", state: "closed" }, { sessionID: "other" });
-  expect(out.type).toBe("forbidden");
-  expect((await handler[LIFECYCLE_METHOD]({ session: "s", state: "active" }, { sessionID: "other" })).type).toBe("forbidden");
+  expect((await handler[LIFECYCLE_METHOD]({ session: "s", state: "active" }, { sessionID: "other" })).type).toBe("invalid_state");
   expect(ctx.updates.length).toBe(0);
-  expect(ctx.record("s").title).toBe("active: sample title");
-  expect(ctx.record("s").metadata["oc-title"].state).toBe("active");
+  const out = await handler[LIFECYCLE_METHOD]({ session: "s", state: "closed" }, { sessionID: "other" });
+  expect(out.ok).toBe(true);
+  expect(ctx.record("s").title).toBe("closed: sample title");
   await ctx.cleanup();
 });
 
@@ -129,8 +121,8 @@ test("session-close seal shape: caller-less active is refused with no writes", a
   const ctx = ctxFor("s", stamped("active: sample title", "active"));
   const handler = makeLifecycleHandler(createWriter(ctx, {}));
   const out = await handler[LIFECYCLE_METHOD]({ session: "s", state: "active" }, undefined);
-  expect(out.type).toBe("forbidden");
-  expect((await handler[LIFECYCLE_METHOD]({ session: "s", state: "parked" }, {})).type).toBe("forbidden");
+  expect(out.type).toBe("invalid_state");
+  expect((await handler[LIFECYCLE_METHOD]({ session: "s", state: "parked" }, {})).type).toBe("invalid_state");
   expect(ctx.updates.length).toBe(0);
   expect(ctx.record("s").title).toBe("active: sample title");
   expect(ctx.record("s").metadata["oc-title"].state).toBe("active");

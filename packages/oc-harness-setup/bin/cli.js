@@ -1447,7 +1447,7 @@ const STAGE_BODIES = {
   },
   verify: (ctx) => {
     ctx.doctorResult = runDoctor(ctx.configDir);
-    return ctx.doctorResult.code !== 0 ? 1 : undefined;
+    return ctx.doctorResult.code !== 0 ? ctx.doctorResult.code : undefined;
   },
   report: (ctx) => {
     console.log();
@@ -1506,6 +1506,7 @@ async function setup(opts) {
       if (fromIdx > registry.ids.indexOf('plan')) {
         Object.assign(ctx, derivePlanInputs(ctx.configDir));
         assertNotDowngrade(ctx.prior, opts);
+        validateJsoncInputs(ctx.configDir, ctx.backupPath);
       }
     }
     let code;
@@ -1564,7 +1565,11 @@ function recordEvolveWrites(configDir) {
       };
       if (w.original !== null && w.original !== undefined) {
         entry.prevHash = priorEntry && priorEntry.prevHash ? priorEntry.prevHash : sha256Text(w.original);
-        entry.evolveBackup = backupCopy(rel, w.original);
+        const existingBackup = priorEntry && priorEntry.evolveBackup
+          && existsSync(path.resolve(String(priorEntry.evolveBackup)))
+          ? String(priorEntry.evolveBackup)
+          : null;
+        entry.evolveBackup = existingBackup || backupCopy(rel, w.original);
       } else {
         if (!priorEntry || !priorEntry.prevHash) delete entry.prevHash;
         delete entry.evolveBackup;

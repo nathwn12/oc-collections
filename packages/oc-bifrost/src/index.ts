@@ -30,7 +30,7 @@ import {
   type RegistrySpec,
 } from "./registry.js"
 import { wireTui } from "./wire-tui.js"
-import { readBifrostFileConfig, resolveBifrostOptions } from "./config-file.js"
+import { readBifrostFileConfig, resolveBifrostConfigDir, resolveBifrostOptions } from "./config-file.js"
 import { createCorrelationId, log } from "./log.js"
 import type { BifrostOptions, OCContext, PluginEntry } from "./types.js"
 
@@ -42,10 +42,32 @@ export { compareTags, pinnedNote, freshnessEnabled, checkFreshness } from "./fre
 export type { FreshnessResult } from "./freshness.js"
 
 function normalizeEntries(options: BifrostOptions | undefined): Array<{ spec: string; options?: Record<string, unknown> }> {
-  const raw = options?.plugins ?? []
-  return raw.map((entry: PluginEntry) =>
-    typeof entry === "string" ? { spec: entry } : { spec: entry.spec, options: entry.options },
-  )
+  const raw: unknown = options?.plugins
+  if (raw === undefined) return []
+  if (!Array.isArray(raw)) {
+    console.warn("[oc-bifrost] options.plugins must be an array of plugin specs; ignoring it")
+    return []
+  }
+  const entries: Array<{ spec: string; options?: Record<string, unknown> }> = []
+  for (const entry of raw) {
+    if (typeof entry === "string") {
+      if (entry.trim() !== "") entries.push({ spec: entry })
+      else console.warn("[oc-bifrost] ignoring an empty plugin entry in options.plugins")
+      continue
+    }
+    if (entry !== null && typeof entry === "object" && !Array.isArray(entry)) {
+      const record = entry as Partial<PluginEntry> & { spec?: unknown; options?: unknown }
+      if (typeof record.spec === "string" && record.spec.trim() !== "") {
+        const options = record.options
+        if (options === undefined || (options !== null && typeof options === "object" && !Array.isArray(options))) {
+          entries.push({ spec: record.spec, options: options as Record<string, unknown> | undefined })
+          continue
+        }
+      }
+    }
+    console.warn("[oc-bifrost] ignoring an invalid plugin entry in options.plugins")
+  }
+  return entries
 }
 
 export function githubCacheRoot(
@@ -130,16 +152,20 @@ export default Plugin.define({
   id: "oc.bifrost",
   async setup(ctx) {
     const context = ctx as unknown as OCContext
+    const correlationId = createCorrelationId()
+    const sink = createReportSink({ env: process.env })
+    const configIssues: string[] = []
     const options = resolveBifrostOptions(
       (context.options ?? {}) as BifrostOptions,
-      readBifrostFileConfig(),
+      readBifrostFileConfig(undefined, (issue) => configIssues.push(issue)),
     )
+    for (const issue of configIssues) {
+      const line = log("warn", "bridge.config_issue", { correlationId, detail: issue })
+      sink.write(line)
+    }
     const entries = normalizeEntries(options)
     const cleanups: Array<() => void | Promise<void>> = []
     const directory = context.location?.directory ?? process.cwd()
-    const correlationId = createCorrelationId()
-
-    const sink = createReportSink({ env: process.env })
 
     const scan = scanStrandedV1({ directory })
     const stranded = scan.files
@@ -313,7 +339,7 @@ export default Plugin.define({
         wireTuiEnabled(options.wireTui, process.env)
       ) {
         const treeDir = path.join(gh.cacheDir, "tree")
-        const cliJsonPath = options.cliJsonPath ?? path.join(os.homedir(), ".config", "opencode", "cli.json")
+        const cliJsonPath = options.cliJsonPath ?? path.join(resolveBifrostConfigDir(process.env), "cli.json")
         try {
           const wired = await wireTui(treeDir, cliJsonPath, {
             treeFamily: githubCacheRepoPrefix(resolved.spec),

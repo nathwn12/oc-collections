@@ -4,6 +4,7 @@ import { log } from "./log.js"
 export interface Reporter {
   readonly id: string
   readonly correlationId?: string
+  readonly strict?: boolean
   record(hook: string, level: SupportLevel, note?: string): void
   warn(message: string): void
   readonly reports: HookReport[]

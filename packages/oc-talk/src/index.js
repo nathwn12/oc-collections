@@ -5,6 +5,7 @@ import { BOARD_FIELDS, BOARD_STATES, claim, defaultBoardFile, plan, readBoard } 
 import { viewBoard } from './board-view.mjs';
 import { broadcastPlan } from './broadcast.mjs';
 import { call as httpCall } from './transport.mjs';
+import { createSessionRunner } from './v2-session.mjs';
 
 const READ_DEFAULT_LIMIT = 20;
 const READ_MAX_LIMIT = 100;
@@ -182,6 +183,21 @@ function nearMisses(sessions, query) {
   return hits.concat(rest).slice(0, 5).map((s) => ({ id: s.id, title: s.title }));
 }
 
+async function callerVisibility(callerID, signal) {
+  if (typeof callerID !== "string" || !ID_RE.test(callerID)) return null;
+  let lookup;
+  try { lookup = await getSession(callerID, { signal }); }
+  catch { return null; }
+  if (signal && signal.aborted) return null;
+  const caller = lookup && lookup.ok && lookup.session;
+  if (!caller || caller.id !== callerID || !usableParentID(caller.parentID)) return null;
+  return (row) => {
+    const parentID = row.parentID ?? "";
+    if (!usableParentID(parentID)) return false;
+    return caller.parentID ? row.id === caller.parentID : parentID === "" || parentID === caller.id;
+  };
+}
+
 async function resolveTarget(session, scan = scanSessions, get = getSession, opts = {}) {
   if (typeof session !== 'string' || !session) {
     return { ok: false, error: 'bad_request', reason: 'session must be a session id or title substring' };
@@ -198,7 +214,13 @@ async function resolveTarget(session, scan = scanSessions, get = getSession, opt
   const scanned = await scan(session, opts);
   if (opts.signal && opts.signal.aborted) return { ok: false, error: 'cancelled', reason: 'request cancelled' };
   if (!scanned.ok) return { ok: false, error: scanned.code, reason: 'search failed: ' + scanned.detail };
-  const hits = scanned.sessions.filter((s) => s.title.includes(session));
+  let sessions = scanned.sessions;
+  let hits = sessions.filter((s) => s.title.includes(session));
+  if (hits.length !== 1 && opts.callerID) {
+    const allow = await callerVisibility(opts.callerID, opts.signal);
+    sessions = allow ? sessions.filter(allow) : [];
+    hits = sessions.filter((s) => s.title.includes(session));
+  }
   if (scanned.truncated && hits.length > 0) {
     return {
       ok: false,
@@ -214,7 +236,7 @@ async function resolveTarget(session, scan = scanSessions, get = getSession, opt
       ok: false,
       error: 'session_not_found',
       reason: 'no session title contains "' + session + '"' + (scanned.truncated ? ' (search truncated at ' + scanned.pages + ' pages)' : ''),
-      candidates: nearMisses(scanned.sessions, session),
+      candidates: nearMisses(sessions, session),
       truncated: scanned.truncated || undefined,
     };
   }
@@ -261,8 +283,9 @@ function messageRow(m) {
 }
 
 function envelopeText(text, callerID, callerTitle) {
+  const safeTitle = String(callerTitle ?? "").replace(/[\r\n\t]+/g, " ").replace(/"/g, "'").slice(0, 120);
   return (
-    ENVELOPE_PREFIX + callerID + ' "' + callerTitle + '"\n' +
+    ENVELOPE_PREFIX + callerID + ' "' + safeTitle + '"\n' +
     'Reply with talk_send(session="' + callerID + '", text="...").\n\n' +
     text
   );
@@ -382,6 +405,8 @@ async function ensureTools(ctx) {
   const resolveBoard = () => boardFileOverride || optionFile || defaultBoardFile(canonical || installDir);
   const transform = ctx && ctx.tool && ctx.tool.transform;
   if (typeof transform !== 'function') return null;
+  const sessionRunner = createSessionRunner(ctx);
+  if (sessionRunner) apiRunner = sessionRunner;
   const key = locationKey(ctx);
   await dropRegistration(key);
   const registration = await transform((tools) => {
@@ -417,10 +442,10 @@ async function ensureTools(ctx) {
         const route = classifyDelivery(args.text, args.delivery);
         if (!route.text) return fail('bad_request', 'text is only a delivery marker, so there is nothing to deliver');
         const signal = context && context.signal;
-        const t = await resolveTarget(args.session, scanSessions, getSession, { signal });
+        const callerID = context && typeof context.sessionID === 'string' && context.sessionID ? context.sessionID : '';
+        const t = await resolveTarget(args.session, scanSessions, getSession, { signal, callerID });
         if (signal && signal.aborted) return fail('cancelled', 'request cancelled');
         if (!t.ok) return fail(t.error, t.reason, t.candidates, t.truncated);
-        const callerID = context && typeof context.sessionID === 'string' && context.sessionID ? context.sessionID : '';
         const access = await authorizeTarget(callerID, t, signal);
         if (!access.ok) return access.response;
         const callerTitle = access.caller.title || '';
@@ -529,7 +554,7 @@ async function ensureTools(ctx) {
           return fail('bad_request', 'since must be a message id or a cursor');
         }
         const signal = context && context.signal;
-        const t = await resolveTarget(target, scanSessions, getSession, { signal });
+        const t = await resolveTarget(target, scanSessions, getSession, { signal, callerID: caller });
         if (signal && signal.aborted) return fail('cancelled', 'request cancelled');
         if (!t.ok) return fail(t.error, t.reason, t.candidates, t.truncated);
         const access = await authorizeTarget(caller, t, signal);
@@ -556,11 +581,16 @@ async function ensureTools(ctx) {
               return fail(waited.code, 'wait failed: ' + waited.detail);
             }
             out.timedOut = waited.timedOut;
+            if (waited.timedOut) {
+              out.sessionID = t.id;
+              out.messages = [];
+              return done(out);
+            }
           }
           const isMessageID = args.since !== undefined && /^msg_/.test(args.since);
           const listArgs = ['session.message.list', '--param', 'sessionID=' + t.id, '--param', 'limit=' + limit];
           if (args.type !== undefined) listArgs.push('--param', 'type=' + args.type);
-          const r = await runApi(listArgs, { signal: readSignal });
+          const r = await runApi(listArgs, { signal });
           if (!r.ok) {
             if (r.code === 'session_not_found') return fail('session_not_found', 'session ' + t.id + ' is gone: ' + r.detail);
             return fail(r.code, 'read failed: ' + r.detail);
@@ -617,7 +647,7 @@ async function ensureTools(ctx) {
       input: {
         type: 'object',
         properties: {
-          state: { type: 'string', description: 'Only rows in this state (active, parked, closed)' },
+          state: { type: 'string', enum: [...BOARD_STATES], description: 'Only rows in this state (active, parked, closed)' },
           seam: { type: 'string', description: 'Only rows for this seam' },
           session: { type: 'string', description: 'Only rows held by this session' },
           limit: { type: 'integer', description: 'Page size; ignored without cursor' },
@@ -658,7 +688,7 @@ async function ensureTools(ctx) {
         properties: {
           seam: { type: 'string', description: 'The seam to claim; one row per session per seam' },
           ticket: { type: 'string', description: 'Optional ticket written to the row' },
-          state: { type: 'string', description: 'Row state, default active (also parked or closed)' },
+          state: { type: 'string', enum: [...BOARD_STATES], description: 'Row state, default active (also parked or closed)' },
           takeover: { type: 'boolean', description: 'Take over another session expired lease; needs reason' },
           reason: { type: 'string', description: 'Why this takeover is justified; recorded on the row' },
         },
@@ -719,5 +749,6 @@ export default Plugin.define({
   id: 'oc-talk',
   async setup(ctx) {
     await ensureTools(ctx);
+    return () => dropRegistration(locationKey(ctx));
   },
 });

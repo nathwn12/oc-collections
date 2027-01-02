@@ -78,6 +78,17 @@ test("facade: session.messages returns the V1 envelope with tokens", async () =>
   assert.deepEqual(message.parts, assistant.content, "V2 content becomes the V1 parts array")
 })
 
+test("facade: V2 user text becomes a V1 text part", async () => {
+  const user = { id: "msg_u1", type: "user", text: "hello there", time: { created: 500 } }
+  const { client } = facadeFor({ messages: [user] })
+  const response = await client.session.messages({ path: { id: "ses_main" } })
+  const message = response.data[0]
+  assert.equal(message.info.role, "user")
+  assert.equal(message.info.id, "msg_u1")
+  assert.equal("text" in message.info, false)
+  assert.deepEqual(message.parts, [{ type: "text", text: "hello there" }])
+})
+
 test("facade: session.messages refuses loudly without a V2 context read", async () => {
   const { client, lines } = facadeFor({ context: false })
 

@@ -112,6 +112,10 @@ export function createLifetimeTotals(options: LifetimeTotalsOptions = {}): Lifet
       mergeFromDisk();
       writeAll(JSON.stringify(Object.fromEntries(stored)));
     } catch {
+      if (!disposed) {
+        timer = setTimeout(flush, Math.max(flushIntervalMs, 1000));
+        (timer as { unref?: () => void }).unref?.();
+      }
       return;
     }
     dirty = false;

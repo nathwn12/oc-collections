@@ -24,8 +24,8 @@ export function viewBoard(rows, opts = {}) {
   let limit = null;
   if (o.limit !== undefined && o.limit !== null && o.limit !== '') {
     limit = Number(o.limit);
-    if (!Number.isInteger(limit) || limit < 0) {
-      return { error: 'bad_request', reason: 'limit must be a non-negative integer' };
+    if (!Number.isInteger(limit) || limit < 1) {
+      return { error: 'bad_request', reason: 'limit must be a positive integer' };
     }
     limit = Math.min(limit, VIEW_MAX_LIMIT);
   }

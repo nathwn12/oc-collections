@@ -1,3 +1,4 @@
+import { canonicalField } from "./stat-fields.js";
 
 const TextAttributes = {
   NONE: 0,
@@ -47,7 +48,7 @@ export const DEFAULT_STYLE: StyleConfig = {
 };
 
 export function rowStyle(style: StyleConfig, field: string): LineStyle {
-  return style.rows.overrides[field] ?? style.rows.wildcard;
+  return style.rows.overrides[canonicalField(field)] ?? style.rows.wildcard;
 }
 
 export interface ThemeLike {

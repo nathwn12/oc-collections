@@ -7,6 +7,10 @@
 - Pruned prose comments (3 comments, 22 lines, in `test/types/v1-contract.assert.ts` and `test/v1-contract.test.js`); the four `// @ts-expect-error` directives and the byte-identical vendored `rtk.ts` are kept. Dev pins move `@opencode/plugin` `2.6.3` -> `2.6.6` and `typescript` `^7.0.2` -> `^7.1.2`; peer `>=2.2.6 <3` unchanged. Keywords refreshed (9). No hook-bridge behaviour changed.
 - Refusal wording only (no bridge behaviour change): `config`, `auth`, and `provider` refusals now state that V2 destinations exist (per-domain transforms; `ctx.integration.transform` + integration APIs; `ctx.provider.transform` / `ctx.model.transform`) with different semantics and no one-to-one destination for the generic V1 hooks, instead of implying a direct map. The `command.execute.before` refusal now states that V2 command transforms register owned commands only (`CommandEditor.add`) and cannot intercept other commands, so a false bridge could bypass command guards.
 
+### Fixed
+
+- File config: invalid entries are diagnosed instead of crashing, an explicit `plugins: []` overrides the config file, file issues and BOM are surfaced and stripped, config directories must be absolute, `preset:rtk` resolves `where` on Windows and requires `rtk >= 0.23.0`, refused hooks are prechecked before any registration, `wireTui` uses `resolveBifrostConfigDir`, and the registry warm path validates names and paths with optional sha256. V1 hook adapters map V2 `{ id }` model refs to `{ modelID }` and derive user text parts from plain text; the README no longer shows `trustRemote: true` as a default, the skill lists four source kinds, `INSTALL.md` covers bridge-owned single-file local plugins and `plugin check` semantics, and the dev pin moves to `2.7.0`.
+
 ## [1.7.11] - 2026-12-18
 
 ### Changed

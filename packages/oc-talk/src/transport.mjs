@@ -35,7 +35,7 @@ function serviceEndpoint() {
   } catch {
     published = null;
   }
-  const port = published ? Number(published.port) : Number(raw && raw.port);
+  const port = Number(published && published.port) || Number(raw && raw.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535 || typeof password !== 'string' || !password) {
     return { error: { ok: false, code: 'backend_unavailable', detail: 'opencode service state carries no usable url and password' } };
   }
@@ -112,6 +112,8 @@ function attempt(method, pathname, opts) {
           if (received > MAX_RESPONSE_BYTES) {
             oversized = true;
             finish({ ok: false, code: 'backend_error', detail: 'response exceeded ' + MAX_RESPONSE_BYTES + ' bytes' });
+            try { res.destroy(); } catch {}
+            try { req.destroy(); } catch {}
             return;
           }
           chunks.push(c);

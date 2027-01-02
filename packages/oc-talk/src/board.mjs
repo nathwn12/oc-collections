@@ -182,6 +182,8 @@ function lockToken(lock) {
 
 async function withLock(file, fn) {
   const lock = file + '.lock';
+  try { fs.mkdirSync(path.dirname(lock), { recursive: true }); }
+  catch (err) { return { ok: false, error: 'board_unwritable', reason: 'cannot create ' + path.dirname(lock) + ': ' + String((err && err.code) || err) }; }
   const token = process.pid + ':' + Date.now() + ':' + Math.random().toString(36).slice(2);
   const started = Date.now();
   let handle = null;

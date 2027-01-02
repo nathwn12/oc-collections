@@ -109,8 +109,8 @@ The bridge has no CLI of its own. These are the host commands that verify it, an
 
 | Command | What it returns |
 | --- | --- |
-| `opencode plugin check` | Whether every configured plugin loads. Run it first: a specifier the host cannot resolve fails here, before the bridge sees it. |
-| `opencode plugin list` | The loaded plugins, including `@nathwn12/oc-bifrost`. |
+| `opencode plugin check` | Reports whether newer published versions exist for configured package plugins; exact pins and local paths are skipped. It does not load or resolve plugins. |
+| `opencode plugin list` | The loaded plugins, including `@nathwn12/oc-bifrost`; use this to check load state. |
 | `opencode debug paths` | The config, cache and state roots, which is how you find the file this guide names. |
 
 After a restart, the check you care about is the mount report, not the exit status of either command:

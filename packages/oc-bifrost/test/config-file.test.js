@@ -144,7 +144,7 @@ test("config-file: precedence is defaults < file < options, key by key", () => {
   assert.deepEqual(resolveBifrostOptions({ plugins: ["preset:other"] }, file).plugins, [
     "preset:other",
   ])
-  assert.deepEqual(resolveBifrostOptions({ plugins: [] }, file).plugins, ["preset:rtk"])
+  assert.deepEqual(resolveBifrostOptions({ plugins: [] }, file).plugins, [])
   const merged = resolveBifrostOptions({ strict: false }, file)
   assert.equal(merged.strict, false)
   assert.equal(merged.verbose, false)

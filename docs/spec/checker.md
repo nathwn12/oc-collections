@@ -14,25 +14,17 @@ is a separate pinned offline `lychee` action in
 [.github/workflows/ci.yml](../../.github/workflows/ci.yml) `docs` job, not part of the Node tool. A broken internal link fails that step.
 
 Config: [docs-check.json](../../docs-check.json) pins version 0.2.1 and checker SHA-256
-`5f470817bb3e544fa5b07f01ac1e199ac61ba0e9564c9a7eafc508edf3579423`;
+`2150c2a5ec1360696fcfc66b6c1326932d96ec06dd80de5ab13252c1154bc485`;
 `node scripts/docs-check.mjs --print-hash` prints the hash of the script actually running.
 
 ## Expected report-only findings
 
-None fails the phase-1 report job. Run on 2026-11-29, `node scripts/docs-check.mjs --report`
-printed 10 findings, all `forbidden` semver-literal matches in the README index
-version cells (README.md:17 through :26, one per released row), ending with
-`10 findings (report)` and exit 0. The six findings at fixed AGENTS.md lines
-this page listed when written on 2026-11-26 no longer describe the report; a
-line list is not the contract, because the index table moves.
+None fails the phase-1 report job. Run on 2027-01-02, `node scripts/docs-check.mjs --report`
+printed 1 finding: a `forbidden` semver-literal match in `packages/oc-flight-deck/AGENTS.md`
+where the maintainer note names the `@opencode/plugin` dev pin. The root README index
+version cells carry no version literal, so they produce no findings.
 
-The contract is the finding classes, not a count: `forbidden` semver literals
-in the index version cells (source-manifest versions the release runner writes
-and then restores, per `docs/RELEASE.md`) and any version or host-path strings
-the configured `forbidden` patterns catch in AGENTS.md files. At the time the
-six-finding list was written those policy files were preserved byte-for-byte by
-this adoption: the root file is this repository's active policy surface and the
-package files are package-owned policy with their own installation sources, so
-relocating those facts exceeded the seam and the findings stayed report-only
-rather than suppressed. See [docs-structure.md](docs-structure.md) for where
-the gate's files live.
+The contract is the finding classes, not a count: `forbidden` semver literals in AGENTS.md
+policy notes (the dev pin is a manifest fact), and any version, host-path or machine-variable
+strings the configured `forbidden` patterns catch in `README.md` or `AGENTS.md` files.
+See [docs-structure.md](docs-structure.md) for where the gate's files live.

@@ -87,31 +87,14 @@ function amendConfig(text, id) {
   const allows = scanObjects(text).filter(isSkillAllow);
   if (allows.some((object) => field(object, 'resource') === id)) return text;
 
-  if (allows.length) {
-    const last = allows[allows.length - 1];
-    const lineStart = text.lastIndexOf('\n', last.start - 1) + 1;
-    const indent = /^[ \t]*/.exec(text.slice(lineStart, last.start))?.[0] || '    ';
-    const trailing = /^\s*,/.exec(text.slice(last.end))?.[0];
-    const insertAt = trailing ? last.end + trailing.length : last.end;
-    const block = [
-      trailing ? '' : ',',
-      '\n',
-      `${indent}{`,
-      `${indent}  "action": "skill",`,
-      `${indent}  "resource": "${id}",`,
-      `${indent}  "effect": "allow"`,
-      `${indent}}${trailing ? ',' : ''}`,
-    ].join('');
-    return text.slice(0, insertAt) + block + text.slice(insertAt);
-  }
-
   const match = /"permissions"\s*:\s*\[/.exec(text);
   if (!match) throw new Error('opencode.jsonc has no permissions array');
+  const open = match.index + match[0].length - 1;
   let inString = false;
   let escaped = false;
   let depth = 0;
   let close = -1;
-  for (let i = match.index + match[0].length - 1; i < text.length; i++) {
+  for (let i = open; i < text.length; i++) {
     const c = text[i];
     if (inString) {
       if (escaped) escaped = false;
@@ -127,21 +110,28 @@ function amendConfig(text, id) {
     }
   }
   if (close === -1) throw new Error('unterminated permissions array');
-  const open = match.index + match[0].length - 1;
-  const lineStart = text.lastIndexOf('\n', close - 1) + 1;
-  const before = text.slice(0, lineStart).replace(/[ \t\r\n]+$/, '');
-  const content = text.slice(open + 1, lineStart).trim();
-  const needsComma = content.length > 0 && !content.endsWith(',');
-  const indent = '    ';
-  const block = [
-    needsComma ? ',' : '',
-    `\n${indent}{`,
+
+  const openLineStart = text.lastIndexOf('\n', open) + 1;
+  const baseIndent = /^[ \t]*/.exec(text.slice(openLineStart, open))?.[0] || '';
+  const closeLineStart = text.lastIndexOf('\n', close - 1) + 1;
+  const closePrefix = text.slice(closeLineStart, close);
+  const closeIndent = /^[ \t]*$/.test(closePrefix) ? closePrefix : baseIndent;
+  const indent = closeIndent + '  ';
+  const entry = [
+    `${indent}{`,
     `${indent}  "action": "skill",`,
     `${indent}  "resource": "${id}",`,
     `${indent}  "effect": "allow"`,
     `${indent}}`,
-  ].join('');
-  return before + block + '\n' + text.slice(lineStart);
+  ].join('\n');
+  const existing = text.slice(open + 1, close);
+  const trimmed = existing.replace(/\s+$/, '');
+  const hasExisting = trimmed.trim().length > 0;
+  const trailingComma = trimmed.endsWith(',');
+  const body = hasExisting
+    ? `${trimmed}${trailingComma ? '' : ','}\n${entry}\n${closeIndent}`
+    : `\n${entry}\n${closeIndent}`;
+  return text.slice(0, open + 1) + body + text.slice(close);
 }
 
 function amendRouter(text, id, phrase) {
@@ -175,10 +165,11 @@ export function createEvolve({ pkgRoot, configDir, runDoctor, readText, writeTex
     if (typeof id !== 'string' || !ID_RE.test(id)) {
       return fail(emit, `invalid id '${id}'; expected ${ID_RE}`, 2);
     }
-    if (typeof title !== 'string' || !title.trim()) return fail(emit, 'title is required');
-    if (typeof description !== 'string' || !description.trim()) {
-      return fail(emit, 'description is required');
-    }
+    const resolvedTitle = typeof title === 'string' && title.trim() ? title.trim() : id;
+    const resolvedDescription = typeof description === 'string' && description.trim()
+      ? description.trim()
+      : `Evolved ${kind} ${id}`;
+
 
     const targets = [];
     if (kind === 'skill') {
@@ -200,7 +191,7 @@ export function createEvolve({ pkgRoot, configDir, runDoctor, readText, writeTex
       });
     }
     if (kind === 'playbook') {
-      const phrase = String(title).replace(/[\r\n|]/g, '-').trim() || id;
+      const phrase = String(resolvedTitle).replace(/[\r\n|]/g, '-').trim() || id;
       amendments.push({
         path: abs('skills', 'playbook', 'SKILL.md'),
         amend: (text) => amendRouter(text, id, phrase),
@@ -211,8 +202,8 @@ export function createEvolve({ pkgRoot, configDir, runDoctor, readText, writeTex
     try {
       vars = {
         id,
-        title,
-        description,
+        title: resolvedTitle,
+        description: resolvedDescription,
         body: bodyText(body, readText),
       };
     } catch (error) {

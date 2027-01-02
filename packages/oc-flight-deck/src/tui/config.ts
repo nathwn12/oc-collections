@@ -351,7 +351,7 @@ function readGoLabel(value: unknown, fallback: string, path: string, issues: str
     issues.push(`${path} must be a string; using the default`);
     return fallback;
   }
-  const text = value.trim();
+  const text = normalizeText(value, path, issues);
   if (text.length === 0) {
     issues.push(`${path} must not be empty; using the default`);
     return fallback;

@@ -1,7 +1,7 @@
 {
   "name": "oc-phone-link",
   "version": "2.7.0",
-  "description": "Drive OpenCode from an Android phone on the same Wi-Fi: in-server beacon, pinned TLS, 6-digit pair code, native Windows tray.",
+  "description": "Drive OpenCode from an Android phone on the same Wi-Fi: in-server beacon, pinned TLS, a 6-digit one-time pair code, a bundled silent Windows x64 tray app the plugin spawns, no QR.",
   "license": "MIT",
   "author": "nathwn12",
   "keywords": [
@@ -48,14 +48,14 @@
   ],
   "scripts": {
     "check": "node --check index.js && node --check beacon.mjs && node --check cli.mjs && node --test beacon.test.mjs cli.test.mjs",
-    "test": "node --test beacon.test.mjs",
+    "test": "node --test beacon.test.mjs cli.test.mjs",
     "prepublishOnly": "node ../../scripts/check-version-cell.mjs . && bun run check"
   },
   "peerDependencies": {
     "@opencode/plugin": ">=2.3.2 <3"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.6.7"
+    "@opencode/plugin": "2.7.0"
   },
   "peerDependenciesMeta": {
     "@opencode/plugin": {
